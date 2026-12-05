@@ -2,10 +2,8 @@ import type { Frame, Loop } from "../../../../desktop-rune/host/rune-jsx/props";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { StellaCharacter } from "../../../../desktop-rune/ui/kit/StellaCharacter";
 import { alpha, hex, useTokens } from "../../../../desktop-rune/ui/theme";
-import { GlassSheen } from "../../../../desktop-rune/ui/shell/glass";
 import { glyph } from "../icons";
-import { TEXT, useRn, type RnColors } from "../rn";
-import { phoneGlass } from "../rn";
+import { Button, TEXT, useRn, type RnColors } from "../kit";
 
 // packages/mobile's EmptyState: Stella's mark in a soft halo, with the page's motif around it
 // (a clock dial with a sweeping hand, app tiles orbiting, files fanned above), one line, and a
@@ -194,7 +192,6 @@ export function EmptyState({ id, motif, message, action, live = true }: { id: st
   const c = useRn();
   const themeKey = `${t.themeId}:${t.dark ? "d" : "l"}`;
   const low = motif === "files" || motif === "mail";
-  const m = phoneGlass(t);
   return (
     <col id={id} role="status" grow={1} minH={0} align="center" justify="center" px={32} pb={56}>
       <box w={ART} h={ART} shrink={false} inert enter={{ opacity: 0, dur: 0.52 }}>
@@ -212,15 +209,9 @@ export function EmptyState({ id, motif, message, action, live = true }: { id: st
           {message}
         </text>
         {action ? (
-          <row id={`${id}-action`} role="button" label={action.label} focusable h={40} px={18} gap={7} align="center" radius={20} fx={m.fx} fill={m.fill} border={m.border} pressScale={0.97} onPress={action.onPress}>
-            <GlassSheen radius={20} />
-            <Icon icon={glyph("chat")} size={14} color={c.accent} />
-            <text {...TEXT.emptyAction} color={c.text}>
-              {action.label}
-            </text>
-          </row>
+          <Button id={`${id}-action`} variant="primary" size="md" icon={glyph("chat")} label={action.label} onPress={action.onPress} />
         ) : (
-          <box h={40} />
+          <box h={44} />
         )}
       </col>
     </col>

@@ -1787,6 +1787,8 @@
         "relative": "Tương đối",
         "strong": "Đậm"
       },
+      "backgroundColorLabel": "Màu nền",
+      "backgroundLabel": "Nền",
       "chatStorage": {
         "description": "Truy cập các cuộc trò chuyện của bạn trên mọi thiết bị. Tắt để giữ lịch sử trò chuyện riêng chỉ trên thiết bị này. Khi bật lại, những cuộc trò chuyện đó sẽ không được tải lên. Các nhà cung cấp AI vẫn xử lý tin nhắn của bạn."
       },

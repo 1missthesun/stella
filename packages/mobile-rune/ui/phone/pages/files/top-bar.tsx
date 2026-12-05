@@ -4,7 +4,7 @@ import { uiState } from "@/platform/ui-state";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
 import { glyph } from "../../icons";
-import { useRn } from "../../rn";
+import { useRn } from "../../kit";
 
 // The Files tab's grid/list toggle at the top bar's end (packages/mobile's FilesViewToggle,
 // published with publishTopBarAccessory while there are files), and the chosen view, kept across

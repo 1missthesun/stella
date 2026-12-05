@@ -4,9 +4,9 @@ import { backendClient } from "@/platform/backend/backend-client";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { glyph } from "../../icons";
-import { rt } from "../../rn";
-import { notifySuccess, tapLight } from "../../chat-settings/kit";
-import { Actions, Card, CARD_TEXT, PrimaryAction, SecondaryAction, SettledCard, useOnboardingColors } from "../kit";
+import { rt, Button } from "../../kit";
+import { notifySuccess, tapLight } from "../../kit";
+import { Actions, Card, CARD_TEXT, SettledCard, useOnboardingColors } from "../card";
 import { useAppVisible } from "../use-app-visible";
 
 const STATUS_POLL_MS = 3000;
@@ -111,10 +111,10 @@ export function GmailCard({ active, answered, onAnswer }: { active: boolean; ans
       ) : null}
       <Actions>
         {connected ? (
-          <PrimaryAction id="phone-onboarding-gmail-continue" label={t("mobile.common.continue")} onPress={() => onAnswer("done")} disabled={!active} />
+          <Button variant="primary" grow id="phone-onboarding-gmail-continue" label={t("mobile.common.continue")} onPress={() => onAnswer("done")} disabled={!active} />
         ) : (
           <>
-            <PrimaryAction
+            <Button variant="primary" grow
               id="phone-onboarding-gmail-connect"
               label={phase === "waiting" ? t("mobile.onboarding.gmail.waiting") : t("mobile.onboarding.gmail.connect")}
               icon={glyph("mail")}
@@ -122,7 +122,7 @@ export function GmailCard({ active, answered, onAnswer }: { active: boolean; ans
               busy={phase === "opening"}
               disabled={!active}
             />
-            <SecondaryAction id="phone-onboarding-gmail-skip" label={t("mobile.onboarding.gmail.skip")} onPress={() => onAnswer("skipped")} disabled={!active} />
+            <Button variant="secondary" id="phone-onboarding-gmail-skip" label={t("mobile.onboarding.gmail.skip")} onPress={() => onAnswer("skipped")} disabled={!active} />
           </>
         )}
       </Actions>

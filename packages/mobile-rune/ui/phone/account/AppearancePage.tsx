@@ -2,11 +2,11 @@ import { useMemo } from "react";
 import { isHiddenOverlay, resolveThemeColors } from "../../../../theme";
 import { useTheme, useThemeControl } from "@/context/theme-context";
 import { useT } from "@/shared/i18n";
-import { Hairline, useRn } from "../rn";
-import { ACCOUNT_TEXT, tapLight, WordPicker } from "./kit";
+import { radius } from "../../../../desktop-rune/ui/theme";
+import { Hairline, SectionLabel, Segmented, tapLight, TEXT, useRn } from "../kit";
 
-// packages/mobile's AppearanceSubView: System / Light / Dark as words, the themes as swatches four
-// to a row, then the background's Soft / Flat and Relative / Strong.
+// packages/mobile's AppearanceSubView: System / Light / Dark, the themes as swatches four to a row,
+// then the background's Soft / Flat and its colour's Relative / Strong, each under its name.
 
 type ColorMode = "system" | "light" | "dark";
 type GradientMode = "soft" | "flat";
@@ -45,8 +45,8 @@ export function AppearancePage() {
 
   return (
     <col pt={2}>
-      <WordPicker
-        variant="words"
+      <Segmented
+        id="phone-appearance-mode"
         label={t("mobile.settings.appearanceSection")}
         options={modes}
         value={theme.colorMode}
@@ -83,12 +83,12 @@ export function AppearancePage() {
                     control.setTheme(th.id);
                   }}
                 >
-                  <box w={42} h={42} radius={21} borderWidth={2} border={active ? c.text : "transparent"} center>
-                    <box w={34} h={34} radius={17} fill={preview.background} border={preview.border} borderWidth={0.5} center>
-                      <box w={15} h={15} radius={7.5} fill={preview.primary} />
+                  <box w={42} h={42} radius={radius.full} borderWidth={2} border={active ? c.text : "transparent"} center>
+                    <box w={34} h={34} radius={radius.full} fill={preview.background} border={preview.border} borderWidth={0.5} center>
+                      <box w={15} h={15} radius={radius.full} fill={preview.primary} />
                     </box>
                   </box>
-                  <text {...ACCOUNT_TEXT.swatchName} color={active ? c.text : c.textMuted} textAlign="center" maxLines={1}>
+                  <text {...TEXT.swatchName} color={active ? c.text : c.textMuted} textAlign="center" maxLines={1}>
                     {th.name}
                   </text>
                 </col>
@@ -103,9 +103,10 @@ export function AppearancePage() {
 
       <Hairline space={20} />
 
-      <col gap={12}>
-        <WordPicker
-          variant="words"
+      <col gap={10}>
+        <SectionLabel>{t("mobile.settings.backgroundLabel")}</SectionLabel>
+        <Segmented
+          id="phone-appearance-background"
           label={t("mobile.settings.useBackgroundLabel", { name: t(theme.gradientMode === "soft" ? "mobile.settings.background.soft" : "mobile.settings.background.flat") })}
           options={gradients}
           disabled={theme.flat}
@@ -115,8 +116,10 @@ export function AppearancePage() {
             control.setGradientMode(next);
           }}
         />
-        <WordPicker
-          variant="words"
+        <box h={10} />
+        <SectionLabel>{t("mobile.settings.backgroundColorLabel")}</SectionLabel>
+        <Segmented
+          id="phone-appearance-background-color"
           label={t("mobile.settings.useBackgroundColorLabel", { name: t(theme.gradientColor === "relative" ? "mobile.settings.backgroundColor.relative" : "mobile.settings.backgroundColor.strong") })}
           options={gradientColors}
           disabled={surfaceColorDisabled}

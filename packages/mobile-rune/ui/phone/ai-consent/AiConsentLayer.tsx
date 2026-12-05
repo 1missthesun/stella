@@ -5,7 +5,7 @@ import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
 import { ThemeProvider, useTokens } from "../../../../desktop-rune/ui/theme";
 import { isSelfHostedLaunch } from "../../../js/servers";
 import { usePhoneInsets } from "../insets";
-import { rt, useRn } from "../rn";
+import { rt, useRn } from "../kit";
 import { aiConsent, useAiConsentAsking, useAiConsentRoute } from "./ai-consent";
 
 // The AI data-sharing ask (App Review 5.1.1(i)/5.1.2(i)) as a short sheet from the bottom: what is

@@ -6,11 +6,11 @@ import { useLocale, useT, useTPlural } from "@/shared/i18n";
 import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "@/shared/lib/stella-send-message";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { glyph } from "../../icons";
-import { GUTTER } from "../../rn";
+import { GUTTER } from "../../kit";
 import { EmailItem, type EmailItemHandlers, type PendingKind } from "./EmailItem";
 import { emailTarget, useEmailTarget } from "./email-target";
 import { EmailSettings } from "./EmailSettings";
-import { Btn, formatWhen, HAIR, T, tapLight, useEmailColors } from "./kit";
+import { Btn, formatWhen, HAIR, T, tapLight, useEmailColors } from "./parts";
 
 const SECTION_ORDER: readonly { key: EmailPageSection; titleKey: string }[] = [
   { key: "needs_you", titleKey: "email.section.needsYou" },

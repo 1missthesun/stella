@@ -1807,6 +1807,8 @@
         "relative": "Relativo",
         "strong": "Intenso"
       },
+      "backgroundColorLabel": "Cor de fundo",
+      "backgroundLabel": "Fundo",
       "chatStorage": {
         "description": "Acesse suas conversas em todos os dispositivos. Desative para manter um histórico separado apenas neste dispositivo. Ao reativar, essas conversas não serão enviadas. Os provedores de IA continuam processando suas mensagens."
       },

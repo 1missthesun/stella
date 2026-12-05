@@ -18,10 +18,10 @@ import { StellaCharacter } from "../../../../desktop-rune/ui/kit/StellaCharacter
 import { alpha } from "../../../../desktop-rune/ui/theme";
 import { computerMode } from "../../computer/computer-mode";
 import { useAppVisible } from "../../saved-values/visible";
-import { tapLight } from "../account/kit";
+import { tapLight } from "../kit";
 import { glyph } from "../icons";
 import { usePhoneInsets } from "../insets";
-import { rt, useRn } from "../rn";
+import { rt, useRn } from "../kit";
 import { useWindowSize } from "../stage";
 import { INITIAL_VOICE_SNAPSHOT, PhoneVoiceSession, type VoiceSnapshot } from "./phone-voice-session";
 import type { VoiceChatRequest } from "./voice-protocol";

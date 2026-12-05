@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
 import { glyph } from "../../icons";
-import { rt, useRn } from "../../rn";
+import { rt, useRn } from "../../kit";
 import type { ThumbnailKind } from "./model";
 import { TextThumbnail } from "./TextThumbnail";
 import { useFileThumbnail, useThumbnailFade } from "./thumbnails";

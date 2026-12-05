@@ -3,7 +3,7 @@ import { useT, useTPlural } from "@/shared/i18n";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
 import { contextMenu } from "../../../../../desktop-rune/ui/chat/context-menu";
 import { glyph } from "../../icons";
-import { GUTTER, PRESS, rt, useRn } from "../../rn";
+import { GUTTER, PRESS, rt, useRn } from "../../kit";
 import { frameFill } from "./FileThumbnail";
 import type { FolderEntry, FolderPeek } from "./model";
 import { TextThumbnail } from "./TextThumbnail";

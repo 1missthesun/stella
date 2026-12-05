@@ -11,7 +11,7 @@ import { Icon, Icons } from "../../../../../desktop-rune/ui/kit";
 import { alpha, useTokens } from "../../../../../desktop-rune/ui/theme";
 import { phoneSheet } from "../../ask";
 import { glyph } from "../../icons";
-import { GUTTER, PRESS, rt, TEXT, useRn } from "../../rn";
+import { GUTTER, PRESS, rt, TEXT, useRn } from "../../kit";
 import { EmptyState } from "../EmptyState";
 
 const SPINNER = `<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="2.4"/><path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>`;

@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { rt } from "../../rn";
+import { rt } from "../../kit";
 
 // packages/mobile's files/TextThumbnail: a text file's opening drawn as a page, laid out for a
 // 300 pt page and scaled to the sheet. Markdown and plain text read as prose, CSV and TSV as a

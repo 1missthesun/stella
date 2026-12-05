@@ -17,8 +17,8 @@ import { Icon } from "../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../desktop-rune/ui/theme";
 import { currentStorefront, isUsStorefront, refreshStorefront, useStorefront, US_STOREFRONT } from "../../../js/replace/ui/global/billing/store-checkout";
 import { glyph } from "../icons";
-import { Dot, Hairline, rt, SectionLabel, TextAction, useRn, type RnColors } from "../rn";
-import { LinkAction, PrimaryButton, Spinner, TNUM, tapLight } from "./kit";
+import { Dot, Hairline, rt, SectionLabel, TextAction, useRn, type RnColors } from "../kit";
+import { Button, PrimaryButton, Spinner, TNUM, tapLight } from "../kit";
 
 // packages/mobile's SubscriptionSection.jsx: the drawer's summary (the plan, a usage bar and when
 // it resets) and the Subscription page (current plan and usage, then every plan with its price,
@@ -394,7 +394,7 @@ export function SubscriptionPage() {
           {details}
         </text>
         {canSubscribe || change ? (
-          <col mt={8}>{primary ? <PrimaryButton id={`phone-account-plan-${key}-action`} label={actionLabel} disabled={starting} onPress={onAction} /> : <LinkAction label={actionLabel} disabled={starting} onPress={onAction} />}</col>
+          <col mt={8}>{primary ? <PrimaryButton id={`phone-account-plan-${key}-action`} label={actionLabel} disabled={starting} onPress={onAction} /> : <row><Button id={`phone-account-plan-${key}-action`} size="sm" label={actionLabel} disabled={starting} onPress={onAction} /></row>}</col>
         ) : null}
       </col>
     );

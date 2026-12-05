@@ -7,11 +7,11 @@ import { nativeSignIn, type NativeSignInResult } from "../../../../../desktop-ru
 import { rune } from "../../../../../desktop-rune/ui/chat/engine";
 import { Icon, Icons, type IconData } from "../../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
-import { errorText, notifySuccess, Spinner, tapLight } from "../../chat-settings/kit";
+import { errorText, notifySuccess, Spinner, tapLight, Button } from "../../kit";
 import { glyph } from "../../icons";
-import { rt } from "../../rn";
+import { rt } from "../../kit";
 import { onboardingGlyph } from "../glyphs";
-import { Actions, Card, CardLabel, CARD_TEXT, PrimaryAction, SecondaryAction, SettledCard, SPRING_LAYOUT, useOnboardingColors } from "../kit";
+import { Actions, Card, CardLabel, CARD_TEXT, SettledCard, SPRING_LAYOUT, useOnboardingColors } from "../card";
 
 type EngineSpec = { provider: EngineProvider; icon: () => IconData; name: string; descKey: string; pasteHintKey: string; placeholderKey: string; againKey: string };
 
@@ -252,10 +252,10 @@ function SignInBlock({ active }: { active: boolean }) {
         {t("mobile.onboarding.account.signInBody")}
       </text>
       {apple ? (
-        <PrimaryAction id="phone-onboarding-sign-in-apple" label={t("mobile.login.continueWithApple")} busy={pending === "apple"} disabled={!active || pending !== null} grow={false} onPress={() => void run("apple", apple)} />
+        <Button variant="primary" id="phone-onboarding-sign-in-apple" label={t("mobile.login.continueWithApple")} busy={pending === "apple"} disabled={!active || pending !== null}  onPress={() => void run("apple", apple)} />
       ) : null}
       {google ? (
-        <SecondaryAction id="phone-onboarding-sign-in-google" label={pending === "google" ? t("mobile.login.openingGoogle") : t("mobile.login.continueWithGoogle")} disabled={!active || pending !== null} onPress={() => void run("google", () => google(null))} />
+        <Button variant="secondary" id="phone-onboarding-sign-in-google" label={pending === "google" ? t("mobile.login.openingGoogle") : t("mobile.login.continueWithGoogle")} disabled={!active || pending !== null} onPress={() => void run("google", () => google(null))} />
       ) : null}
       {error ? (
         <text role="alert" {...CARD_TEXT.rowDesc} color={c.danger}>
@@ -332,9 +332,9 @@ export function AccountCard({ active, answered, signedIn, email, onAnswer }: { a
 
       <Actions>
         {anythingDone ? (
-          <PrimaryAction id="phone-onboarding-account-continue" label={t("mobile.common.continue")} onPress={() => onAnswer("done")} disabled={!active} />
+          <Button variant="primary" grow id="phone-onboarding-account-continue" label={t("mobile.common.continue")} onPress={() => onAnswer("done")} disabled={!active} />
         ) : (
-          <SecondaryAction id="phone-onboarding-account-skip" label={t("mobile.onboarding.account.skip")} onPress={() => onAnswer("skipped")} disabled={!active} grow />
+          <Button variant="secondary" id="phone-onboarding-account-skip" label={t("mobile.onboarding.account.skip")} onPress={() => onAnswer("skipped")} disabled={!active} grow />
         )}
       </Actions>
     </Card>

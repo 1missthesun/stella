@@ -5,10 +5,10 @@ import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendView } from "@/platform/backend/use-backend-view";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useT } from "@/shared/i18n";
-import { GUTTER } from "../../rn";
+import { GUTTER } from "../../kit";
 import { EmptyState } from "../EmptyState";
 import { EmailView } from "./EmailView";
-import { Spinner, useEmailColors } from "./kit";
+import { Spinner, useEmailColors } from "./parts";
 
 // packages/mobile's EmailPage, pushed over the Apps tab: the sign-in, connect, reconnect and
 // turn-on gates, then the triaged inbox (needs you, waiting, handled) and its settings.

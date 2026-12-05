@@ -7,8 +7,8 @@ import { connectComputer } from "../../computer/ConnectComputer";
 import { phoneAlert, phoneSheet } from "../ask";
 import { glyph, type GlyphName } from "../icons";
 import { phoneNav } from "../nav";
-import { useRn } from "../rn";
-import { errorText, openMenu, Switcher, tapLight, type MenuChoice } from "./kit";
+import { useRn } from "../kit";
+import { errorText, openMenu, Switcher, tapLight, type MenuChoice } from "../kit";
 import {
   enableAccountComputer,
   useAccountComputers,

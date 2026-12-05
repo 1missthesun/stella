@@ -1787,6 +1787,8 @@
         "relative": "Relatif",
         "strong": "Tegas"
       },
+      "backgroundColorLabel": "Warna latar belakang",
+      "backgroundLabel": "Latar belakang",
       "chatStorage": {
         "description": "Akses obrolan Anda di semua perangkat. Nonaktifkan untuk menyimpan riwayat obrolan terpisah hanya di perangkat ini. Saat diaktifkan kembali, obrolan tersebut tidak akan diunggah. Penyedia AI tetap memproses pesan Anda."
       },

@@ -1807,6 +1807,8 @@
         "relative": "Relativo",
         "strong": "Intenso"
       },
+      "backgroundColorLabel": "Colore di sfondo",
+      "backgroundLabel": "Sfondo",
       "chatStorage": {
         "description": "Accedi alle tue chat da tutti i dispositivi. Disattiva per mantenere una cronologia separata solo su questo dispositivo. Riattivandolo, quelle chat non verranno caricate. I fornitori di IA continuano a elaborare i tuoi messaggi."
       },

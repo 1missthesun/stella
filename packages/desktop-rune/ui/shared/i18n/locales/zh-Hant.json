@@ -1787,6 +1787,8 @@
         "relative": "相對",
         "strong": "濃烈"
       },
+      "backgroundColorLabel": "背景顏色",
+      "backgroundLabel": "背景",
       "chatStorage": {
         "description": "在所有裝置上存取你的聊天。關閉後，聊天記錄只會單獨保存在這台裝置上。重新開啟時，那些聊天不會上傳。AI 供應商仍會處理你的訊息。"
       },

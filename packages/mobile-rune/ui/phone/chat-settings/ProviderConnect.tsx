@@ -5,8 +5,8 @@ import { openExternalUrl } from "@/platform/desktop/open-external";
 import { engine } from "../../../../desktop-rune/ui/kit/engine";
 import { phoneAlert } from "../ask";
 import { glyph } from "../icons";
-import { rt, TextAction, useRn } from "../rn";
-import { errorText, LineField, Note, notifyError, notifySuccess, PrimaryButton, tapLight } from "./kit";
+import { rt, TextAction, useRn } from "../kit";
+import { errorText, LineField, Note, notifyError, notifySuccess, PrimaryButton, tapLight } from "../kit";
 
 // packages/mobile's chat-settings/ProviderConnect: a provider's sign-in (a device code to enter,
 // or a page whose code is pasted back) and its API key form.

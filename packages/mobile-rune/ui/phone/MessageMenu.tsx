@@ -8,7 +8,7 @@ import { rune } from "../../../desktop-rune/ui/chat/engine";
 import type { HeldMessage } from "../../../desktop-rune/ui/chat/held-bubble";
 import { glyph, type GlyphName } from "./icons";
 import { selectableMarkdownText } from "../../../desktop-rune/ui/chat/selectable-markdown-text";
-import { rt, useRn } from "./rn";
+import { rt, useRn } from "./kit";
 import { usePhoneInsets } from "./insets";
 import { useWindowSize } from "./stage";
 import { responseReport } from "./ReportResponseSheet";

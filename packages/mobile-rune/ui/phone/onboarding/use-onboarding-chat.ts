@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/shared/i18n";
-import { tapLight } from "../chat-settings/kit";
+import { tapLight } from "../kit";
 import { ONBOARDING_STEPS, phoneOnboarding, type OnboardingAnswer, type OnboardingProgress, type OnboardingStep } from "./state";
 
 // packages/mobile's use-onboarding-chat: Stella types, says the step's line with its card under

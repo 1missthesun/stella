@@ -1,6 +1,6 @@
 /// <reference path="../../js/natives.d.ts" />
 import { Component, type ReactNode } from "react";
-import { rt } from "./rn";
+import { rt } from "./kit";
 
 // What the phone shows when its UI fails to start or a render error takes the whole tree down,
 // instead of an empty screen: what went wrong, and a reload. Plain elements and fixed colours, so

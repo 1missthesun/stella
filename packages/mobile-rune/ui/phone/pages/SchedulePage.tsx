@@ -12,7 +12,7 @@ import { Icon } from "../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../desktop-rune/ui/theme";
 import { glyph, type GlyphName } from "../icons";
 import { phoneAlert, phoneSheet, useStartChatWith } from "../ask";
-import { GUTTER, TEXT, useRn } from "../rn";
+import { GUTTER, TEXT, useRn } from "../kit";
 import { EmptyState } from "./EmptyState";
 import { timeOfDay, upcomingSection } from "./list-sections";
 

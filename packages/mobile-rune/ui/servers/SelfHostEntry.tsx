@@ -4,7 +4,7 @@ import { Icon } from "../../../desktop-rune/ui/kit";
 import { useTokens } from "../../../desktop-rune/ui/theme";
 import { usePhoneInsets } from "../phone/insets";
 import { glyph } from "../phone/icons";
-import { rt, useRn } from "../phone/rn";
+import { rt, useRn } from "../phone/kit";
 import { connectComputer } from "../computer/ConnectComputer";
 import { connectServer } from "./ConnectServer";
 

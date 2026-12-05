@@ -1817,6 +1817,8 @@
         "relative": "Relativní",
         "strong": "Výrazné"
       },
+      "backgroundColorLabel": "Barva pozadí",
+      "backgroundLabel": "Pozadí",
       "chatStorage": {
         "description": "Mějte chaty po ruce na všech zařízeních. Vypnutím zachováte samostatnou historii chatů jen na tomto zařízení. Po opětovném zapnutí se tyto chaty nenahrají. Poskytovatelé AI vaše zprávy nadále zpracovávají."
       },

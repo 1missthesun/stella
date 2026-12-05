@@ -3,7 +3,7 @@ import { useT } from "@/shared/i18n";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { useTokens } from "../../../../desktop-rune/ui/theme";
 import { GlassSheen } from "../../../../desktop-rune/ui/shell/glass";
-import { phoneGlass, rt } from "../rn";
+import { phoneGlass, rt } from "../kit";
 import { onboardingGlyph } from "./glyphs";
 
 const FIELD = rt(16, 400, -0.1);

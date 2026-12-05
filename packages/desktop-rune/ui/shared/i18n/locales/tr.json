@@ -1797,6 +1797,8 @@
         "relative": "Göreli",
         "strong": "Güçlü"
       },
+      "backgroundColorLabel": "Arka plan rengi",
+      "backgroundLabel": "Arka plan",
       "chatStorage": {
         "description": "Sohbetlerinize tüm cihazlarınızdan erişin. Yalnızca bu cihazda ayrı bir sohbet geçmişi tutmak için kapatın. Geri açtığınızda bu sohbetler yüklenmez. Yapay zekâ sağlayıcıları mesajlarınızı yine de işler."
       },

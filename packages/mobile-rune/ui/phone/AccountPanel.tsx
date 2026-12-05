@@ -16,7 +16,6 @@ import { Icon } from "../../../desktop-rune/ui/kit";
 import { AiPlansPage, useAiPlansSummary } from "./account/AiPlansPage";
 import { AppearancePage } from "./account/AppearancePage";
 import { FeedbackSheet } from "./account/FeedbackSheet";
-import { DrawerPage, Rise, tapLight } from "./account/kit";
 import { AndroidPermissionRow } from "./account/NotificationsPage";
 import { MemoryPage } from "./account/MemoryPage";
 import { SavedLoginsPage } from "./account/SavedLoginsPage";
@@ -28,9 +27,9 @@ import { SubscriptionPage, SubscriptionSummaryCard } from "./account/Subscriptio
 import { phoneAlert, phoneSheet } from "./ask";
 import { glyph } from "./icons";
 import type { PhoneInsets } from "./insets";
-import { DrawerTitle, Hairline, NavRow, PanelPageHeader, PRESS, SectionLabel, TEXT, Toggle, ToggleRow, useRn } from "./rn";
+import { Button, DISABLED, DrawerPage, DrawerTitle, Hairline, NavRow, PanelPageHeader, PRESS, Rise, SectionLabel, SettingsRow, TEXT, tapLight, Toggle, useRn } from "./kit";
 import { useWarmMount } from "./stage";
-import { takeAccountPage, useAccountPageRequest, useDrawerBack } from "./nav";
+import { takeAccountPage, useAccountPageRequest, useDrawerBack, useDrawerSubpage } from "./nav";
 
 // packages/mobile's SettingsContent in the left drawer: who is signed in, the plan, Appearance and
 // Voice up front, then a "More" fold (collapsed on every opening) holding the technical rows
@@ -60,11 +59,9 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
   const t = useT();
   const [page, setPage] = useState<Page>("root");
   const [moved, setMoved] = useState(false);
-  const [backs, setBacks] = useState(0);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [more, setMore] = useState(false);
-  const [rise, setRise] = useState({ open, gen: 0 });
-  if (rise.open !== open) setRise({ open, gen: open ? rise.gen + 1 : rise.gen });
+  const [firstMount] = useState(open);
   if (!showing && (page !== "root" || moved || more)) {
     setPage("root");
     setMoved(false);
@@ -86,11 +83,11 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
   const go = (next: Page) => {
     tapLight();
     setMoved(true);
-    if (next === "root") setBacks((n) => n + 1);
     setPage(next);
   };
 
   useDrawerBack("account", open && page !== "root", () => go("root"));
+  useDrawerSubpage("account", page !== "root");
 
   const pageTitle =
     page === "subscription"
@@ -103,15 +100,15 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
           ? t("mobile.savedLogins.section")
           : page === "server"
             ? t("mobile.selfHost.serverSection")
-            : t("mobile.cloudHome.title");
+            : t("settings.memory.title");
 
   return (
     <col grow={1} minH={0} w="full">
       {/* Stays mounted under a sub-page, so coming back finds it where it was scrolled to. */}
-      <DrawerPage key="root" id="phone-account-root" insets={insets} hidden={page !== "root"} shownAgain={backs}>
+      <DrawerPage key="root" id="phone-account-root" insets={insets} hidden={page !== "root"}>
         <AccountRoot
-          play={open && !moved}
-          odd={rise.gen % 2 === 1}
+          open={open}
+          fromClosed={firstMount}
           more={more}
           onMore={() => {
             tapLight();
@@ -123,7 +120,7 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
       </DrawerPage>
       {page === "root" ? null : (
         <DrawerPage key={`sub:${page}`} id={`phone-account-${page}`} insets={insets} enter="right">
-          <PanelPageHeader back={t("mobile.nav.account")} onBack={() => go("root")} title={pageTitle} />
+          <PanelPageHeader backLabel={t("mobile.common.back")} onBack={() => go("root")} title={pageTitle} />
           {page === "subscription" ? <SubscriptionPage /> : null}
           {page === "ai-plans" ? <AiPlansPage /> : null}
           {page === "appearance" ? <AppearancePage /> : null}
@@ -138,15 +135,15 @@ function AccountPages({ showing, open, insets }: { showing: boolean; open: boole
 }
 
 function AccountRoot({
-  play,
-  odd,
+  open,
+  fromClosed,
   more,
   onMore,
   onOpen,
   onFeedback,
 }: {
-  play: boolean;
-  odd: boolean;
+  open: boolean;
+  fromClosed: boolean;
   more: boolean;
   onMore: () => void;
   onOpen: (page: Page) => void;
@@ -213,6 +210,17 @@ function AccountRoot({
     }
   };
 
+  const confirmSignOut = async () => {
+    const choice = await phoneSheet({
+      title: t("mobile.settings.signOutLabel"),
+      actions: [{ id: "sign-out", label: t("mobile.settings.signOut") }],
+      destructive: "sign-out",
+      cancel: t("mobile.common.cancel"),
+      alert: true,
+    });
+    if (choice === "sign-out") await signOut();
+  };
+
   const runDelete = async (): Promise<void> => {
     setDeleting(true);
     let scheduled: boolean;
@@ -269,11 +277,11 @@ function AccountRoot({
 
   return (
     <>
-      <Rise i={i++} play={play} odd={odd}>
+      <Rise i={i++} open={open} fromClosed={fromClosed}>
         <DrawerTitle>{t("mobile.nav.account")}</DrawerTitle>
       </Rise>
 
-      <Rise i={i++} play={play} odd={odd}>
+      <Rise i={i++} open={open} fromClosed={fromClosed}>
         <box h={22} />
         {signedIn ? (
           <row id="phone-account-identity" minH={48} py={4} gap={12} align="center">
@@ -327,20 +335,20 @@ function AccountRoot({
       </Rise>
 
       {signedIn && billing ? (
-        <Rise i={i++} play={play} odd={odd}>
+        <Rise i={i++} open={open} fromClosed={fromClosed}>
           <Hairline space={18} />
           <SubscriptionSummaryCard onPress={() => onOpen("subscription")} />
         </Rise>
       ) : null}
 
       {signedIn ? (
-        <Rise i={i++} play={play} odd={odd}>
+        <Rise i={i++} open={open} fromClosed={fromClosed}>
           <Hairline space={18} />
           <NavRow id="phone-account-ai-plans" label={t("settings.tabs.ai")} trailing={aiPlans} chevron onPress={() => onOpen("ai-plans")} />
         </Rise>
       ) : null}
 
-      <Rise i={i++} play={play} odd={odd}>
+      <Rise i={i++} open={open} fromClosed={fromClosed}>
         <Hairline space={20} />
         <SectionLabel>{t("settings.groups.app")}</SectionLabel>
         <col gap={2} mt={2}>
@@ -352,14 +360,14 @@ function AccountRoot({
             onPress={() => onOpen("appearance")}
           />
           {voiceAvailable ? (
-            <ToggleRow label={t("settings.voiceAgent.title")}>
+            <SettingsRow label={t("settings.voiceAgent.title")}>
               <Toggle id="phone-account-voice" label={t("settings.voiceAgent.title")} value={voiceOn} onChange={(next) => void setRealtimeVoiceVisible(next)} />
-            </ToggleRow>
+            </SettingsRow>
           ) : null}
         </col>
       </Rise>
 
-      <Rise i={i++} play={play} odd={odd}>
+      <Rise i={i++} open={open} fromClosed={fromClosed}>
         <Hairline space={20} />
         <MoreToggle open={more} label={t("settings.nav.more")} onPress={onMore} />
         <Fold open={more}>
@@ -377,35 +385,20 @@ function AccountRoot({
             ) : null}
             <NavRow id="phone-account-server" label={t("mobile.selfHost.serverSection")} trailing={serverName} onPress={() => onOpen("server")} />
             {signedIn ? (
-              <row minH={54} py={6} gap={12} align="center">
-                <col grow={1} minW={0} gap={3}>
-                  <text {...TEXT.toggleLabel} color={c.text} maxLines={1}>
-                    {t("cloudBrowser.settings.defaultProfile")}
-                  </text>
-                  <text {...TEXT.rowSub} color={c.textMuted} maxLines={2}>
-                    {t("cloudBrowser.settings.description")}
-                  </text>
-                </col>
-                <box
+              <SettingsRow label={t("cloudBrowser.settings.defaultProfile")} sub={t("cloudBrowser.settings.description")} labelLines={1} subLines={2}>
+                <Button
                   id="phone-account-reset-browser"
-                  role="button"
-                  label={t("cloudBrowser.settings.reset")}
-                  focusable={!resetting}
-                  disabled={resetting}
-                  opacity={resetting ? 0.5 : 1}
-                  pressScale={0.97}
-                  onPress={resetting ? undefined : () => void resetCloudBrowser()}
-                >
-                  <text {...TEXT.danger} color={c.danger}>
-                    {resetting ? t("cloudBrowser.settings.resetting") : t("cloudBrowser.settings.reset")}
-                  </text>
-                </box>
-              </row>
+                  size="sm"
+                  label={resetting ? t("cloudBrowser.settings.resetting") : t("cloudBrowser.settings.reset")}
+                  busy={resetting}
+                  onPress={() => void resetCloudBrowser()}
+                />
+              </SettingsRow>
             ) : null}
             {signedIn && diagnosticsSharing.available() ? (
-              <ToggleRow label={t("mobile.settings.shareDiagnostics")} sub={t("mobile.settings.shareDiagnosticsSub")}>
+              <SettingsRow label={t("mobile.settings.shareDiagnostics")} sub={t("mobile.settings.shareDiagnosticsSub")}>
                 <Toggle id="phone-account-diagnostics" label={t("mobile.settings.shareDiagnostics")} value={sharingDiagnostics} onChange={(next) => diagnosticsSharing.set(next)} />
-              </ToggleRow>
+              </SettingsRow>
             ) : null}
           </col>
 
@@ -416,15 +409,14 @@ function AccountRoot({
               <NavRow
                 id="phone-account-feedback"
                 label={t("sidebar.feedback")}
-                subtle
                 onPress={() => {
                   tapLight();
                   onFeedback();
                 }}
               />
             ) : null}
-            <NavRow id="phone-account-terms" label={t("mobile.settings.termsOfService")} subtle external onPress={() => openExternalUrl(`${SITE_URL}/terms`)} />
-            <NavRow id="phone-account-privacy" label={t("mobile.settings.privacyPolicy")} subtle external onPress={() => openExternalUrl(`${SITE_URL}/privacy`)} />
+            <NavRow id="phone-account-terms" label={t("mobile.settings.termsOfService")} external onPress={() => openExternalUrl(`${SITE_URL}/terms`)} />
+            <NavRow id="phone-account-privacy" label={t("mobile.settings.privacyPolicy")} external onPress={() => openExternalUrl(`${SITE_URL}/privacy`)} />
           </col>
 
           {signedIn && !selfHosted ? (
@@ -434,14 +426,14 @@ function AccountRoot({
               label={t("mobile.settings.deleteAccountLabel")}
               focusable={!busy}
               disabled={busy}
-              minH={44}
+              minH={50}
               mt={10}
               align="center"
-              selfAlign="start"
-              pressScale={0.97}
+              opacity={busy ? DISABLED : 1}
+              {...PRESS}
               onPress={busy ? undefined : () => void confirmDelete()}
             >
-              <text {...TEXT.danger} color={c.danger}>
+              <text {...TEXT.navLabel} color={c.text} grow={1} maxLines={1}>
                 {deleting ? t("mobile.settings.deletingAccount") : t("mobile.settings.deleteAccount")}
               </text>
             </row>
@@ -450,7 +442,7 @@ function AccountRoot({
       </Rise>
 
       {signedIn ? (
-        <Rise i={i++} play={play} odd={odd}>
+        <Rise i={i++} open={open} fromClosed={fromClosed}>
           <Hairline space={20} />
           <row
             id="phone-account-sign-out"
@@ -458,13 +450,13 @@ function AccountRoot({
             label={t("mobile.settings.signOutLabel")}
             focusable={!busy}
             disabled={busy}
-            minH={44}
+            minH={50}
             align="center"
-            opacity={busy ? 0.42 : 1}
+            opacity={busy ? DISABLED : 1}
             {...PRESS}
-            onPress={busy ? undefined : () => void signOut()}
+            onPress={busy ? undefined : () => void confirmSignOut()}
           >
-            <text {...TEXT.signOut} color={c.text}>
+            <text {...TEXT.navLabel} color={c.text} grow={1} maxLines={1}>
               {signingOut ? t("mobile.settings.signingOut") : t("mobile.settings.signOut")}
             </text>
           </row>
@@ -480,8 +472,8 @@ const FOLD_S = 0.26;
 function MoreToggle({ open, label, onPress }: { open: boolean; label: string; onPress: () => void }) {
   const c = useRn();
   return (
-    <row id="phone-account-more" role="button" label={label} expanded={open} focusable minH={46} align="center" gap={8} {...PRESS} onPress={onPress}>
-      <text {...TEXT.subtleNavLabel} color={c.textMuted} grow={1} maxLines={1}>
+    <row id="phone-account-more" role="button" label={label} expanded={open} focusable minH={50} align="center" gap={8} {...PRESS} onPress={onPress}>
+      <text {...TEXT.navLabel} color={c.textMuted} grow={1} maxLines={1}>
         {label}
       </text>
       <box shrink={false} rotate={open ? Math.PI : 0} motion={{ dur: FOLD_S, bounce: 0 }}>

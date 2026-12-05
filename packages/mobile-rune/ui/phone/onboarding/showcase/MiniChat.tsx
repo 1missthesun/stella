@@ -4,9 +4,9 @@ import { StellaCharacter } from "../../../../../desktop-rune/ui/kit/StellaCharac
 import { alpha, font, useTokens } from "../../../../../desktop-rune/ui/theme";
 import type { Presence } from "../../../../../desktop-rune/host/rune-jsx/props";
 import { glyph } from "../../icons";
-import { rt } from "../../rn";
+import { rt } from "../../kit";
 import { onboardingGlyph } from "../glyphs";
-import { useOnboardingColors } from "../kit";
+import { useOnboardingColors } from "../card";
 import type { ShowcaseIcon } from "./chapters";
 
 // packages/mobile's showcase MiniChat: a small Stella thread drawn inside the demo's stage.

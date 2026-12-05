@@ -13,14 +13,14 @@ import { GlassSheen } from "../../../../desktop-rune/ui/shell/glass";
 import type { Layout, Loop, ScrollPos } from "../../../../desktop-rune/host/rune-jsx/props";
 import { useComputerMode } from "../../computer/computer-mode";
 import { useAccountComputers, usePairedComputers } from "../chat-settings/destination";
-import { phoneGlass, rt } from "../rn";
+import { phoneGlass, rt, haptic } from "../kit";
 import { AccountCard } from "./cards/AccountCard";
 import { ComputerCard } from "./cards/ComputerCard";
 import { GmailCard } from "./cards/GmailCard";
 import { HelloCard } from "./cards/HelloCard";
 import { ReadyCard } from "./cards/ReadyCard";
 import { ThemeCard } from "./cards/ThemeCard";
-import { haptic } from "./kit";
+
 import { OnboardingComposer } from "./OnboardingComposer";
 import { ShowcaseCard } from "./showcase/ShowcaseCard";
 import { phoneOnboarding, type OnboardingStep } from "./state";

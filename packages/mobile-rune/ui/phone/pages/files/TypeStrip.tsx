@@ -1,4 +1,4 @@
-import { GUTTER, rt, useRn } from "../../rn";
+import { GUTTER, rt, useRn } from "../../kit";
 
 // packages/mobile's files/FileTypeStrip: the file types present, as big words in a sideways row,
 // the chosen one at full strength.

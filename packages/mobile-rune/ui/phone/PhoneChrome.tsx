@@ -7,10 +7,10 @@ import { alpha, useTokens } from "../../../desktop-rune/ui/theme";
 import { TopInsetContext } from "../../../desktop-rune/ui/shell/top-inset";
 import { elementPortal } from "../../../desktop-rune/host/reconciler";
 import { usePhoneInsets, type PhoneInsets } from "./insets";
-import { PHONE_TABS, phoneNav, usePhoneNav, type PhoneDrawer, type PhoneTab } from "./nav";
+import { PHONE_TABS, phoneNav, useDrawerOnSubpage, usePhoneNav, type PhoneDrawer, type PhoneTab } from "./nav";
 import { glyph, tabIcon } from "./icons";
 import { useDropUnaskedViews } from "./unasked-views";
-import { GlassCircle, BRAND_TOP, BRAND_ROW, TEXT, useRn } from "./rn";
+import { GlassCircle, BRAND_TOP, BRAND_ROW, TEXT, useRn } from "./kit";
 import { StatusPill } from "./StatusPill";
 import { PhoneVoiceScreen } from "./voice/VoiceScreen";
 import { DRAWER_RADIUS, DRAWER_SCALE, drawerTravel, held, PAGE_RADIUS, pageBlurTracks, pageTracks, PANEL_DIM, panelBlurTracks, revealTracks, sideOf, signOf, setStageBackground, blurMaterial, stageFollow, useDrawerHost, useStage, useWindowSize, veilTrack, type Stage, type StageTracks } from "./stage";
@@ -294,6 +294,8 @@ function FloatingChevron({ side, insets }: { side: Exclude<PhoneDrawer, null>; i
   const t = useTokens();
   const tr = useT();
   const { drawer, shown } = usePhoneNav();
+  // An inner page of the drawer brings its own back control: the chevron steps aside meanwhile.
+  const sub = useDrawerOnSubpage(side);
   const size = useWindowSize();
   const travel = drawerTravel(size.w);
   const ours = shown === side;
@@ -328,10 +330,12 @@ function FloatingChevron({ side, insets }: { side: Exclude<PhoneDrawer, null>; i
       hidden={!ours}
       inert={!open}
     >
+      <box opacity={sub ? 0 : 1} scale={sub ? 0.86 : 1} motion={{ dur: 0.18, bounce: 0 }} inert={sub}>
       <GlassCircle id={`phone-drawer-${sideOf(side)}-chevron-button`} label={open ? tr("mobile.common.back") : side === "account" ? tr("mobile.nav.account") : tr("mobile.nav.chatSettingsLabel")} onPress={() => phoneNav.closeDrawer()}>
         <Icon icon={glyph(sideOf(side) === "start" ? "chevron-left" : "chevron-right")} size={20} color={t.c.textStrong} absolute={{ left: iconInset, top: iconInset }} stage={chevStage} motion={INSTANT} />
         <Icon icon={rest} size={20} color={t.c.textStrong} absolute={{ left: iconInset, top: iconInset }} stage={restStage} motion={INSTANT} />
       </GlassCircle>
+      </box>
     </box>
   );
 }

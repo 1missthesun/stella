@@ -17,8 +17,8 @@ import {
   type SavedValuesTrustView,
 } from "../../saved-values/trust";
 import { phoneAlert, phoneSheet } from "../ask";
-import { rt, TEXT, useRn } from "../rn";
-import { tapLight } from "./kit";
+import { rt, TEXT, useRn } from "../kit";
+import { tapLight } from "../kit";
 
 // packages/mobile's SavedLoginsSection (the drawer's Saved logins page) and SavedLoginsCards: the
 // devices that hold this account's saved logins, a device asking to join (a code to compare on
@@ -137,7 +137,7 @@ function DeviceRow({ device, sameName, busy, onRemove }: { device: SavedValuesLi
           pressScale={0.97}
           onPress={busy ? undefined : onRemove}
         >
-          <text {...TEXT.danger} color={c.danger}>
+          <text {...TEXT.textAction} color={c.danger}>
             {t("mobile.savedLogins.remove")}
           </text>
         </box>

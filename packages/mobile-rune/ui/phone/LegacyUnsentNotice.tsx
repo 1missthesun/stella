@@ -11,7 +11,7 @@ import { legacyUnsent, type LegacyUnsent } from "../../js/legacy-unsent";
 import { phoneP2p } from "../../js/p2p";
 import { useComputerMode } from "../computer/computer-mode";
 import { usePhoneInsets } from "./insets";
-import { rt, useRn } from "./rn";
+import { rt, useRn } from "./kit";
 
 // Messages to a paired computer the app this one replaced hadn't sent yet (js/legacy-unsent.ts): a
 // line above the composer while any are left (in a computer's chat, only that computer's), and a

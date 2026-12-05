@@ -2,7 +2,8 @@ import { useT } from "@/shared/i18n";
 import { Icon, Icons, type IconData } from "../../../../../desktop-rune/ui/kit";
 import { glyph } from "../../icons";
 import { onboardingGlyph } from "../glyphs";
-import { Card, CardLabel, CARD_TEXT, IconTile, PrimaryAction, rowEnter, useOnboardingColors } from "../kit";
+import { Button } from "../../kit";
+import { Card, CardLabel, CARD_TEXT, IconTile, rowEnter, useOnboardingColors } from "../card";
 
 const STARTERS: { key: string; icon: () => IconData }[] = [
   { key: "plan", icon: () => glyph("clock") },
@@ -55,7 +56,7 @@ export function ReadyCard({ active, fresh, onStart }: { active: boolean; fresh: 
           );
         })}
       </col>
-      <PrimaryAction id="phone-onboarding-start" label={t("mobile.onboarding.ready.start")} onPress={() => onStart()} disabled={!active} grow={false} />
+      <Button variant="primary" id="phone-onboarding-start" label={t("mobile.onboarding.ready.start")} onPress={() => onStart()} disabled={!active} />
     </Card>
   );
 }

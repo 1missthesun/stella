@@ -4,9 +4,9 @@ import { useT } from "@/shared/i18n";
 import { isHiddenOverlay, resolveThemeColors } from "../../../../../theme";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
 import { glyph } from "../../icons";
-import { rt } from "../../rn";
-import { tapLight } from "../../chat-settings/kit";
-import { Actions, Card, CardLabel, PrimaryAction, SecondaryAction, SettledCard, useOnboardingColors } from "../kit";
+import { rt, Button } from "../../kit";
+import { tapLight } from "../../kit";
+import { Actions, Card, CardLabel, SettledCard, useOnboardingColors } from "../card";
 
 type ColorMode = "system" | "light" | "dark";
 type ThemeEntry = ReturnType<typeof useTheme>["themes"][number];
@@ -140,9 +140,9 @@ export function ThemeCard({ active, answered, onAnswer }: { active: boolean; ans
       </col>
 
       <Actions>
-        <PrimaryAction id="phone-onboarding-theme-done" label={t("mobile.onboarding.theme.confirm")} onPress={() => onAnswer(changed ? "done" : "skipped")} disabled={!active} />
+        <Button variant="primary" grow id="phone-onboarding-theme-done" label={t("mobile.onboarding.theme.confirm")} onPress={() => onAnswer(changed ? "done" : "skipped")} disabled={!active} />
         {changed ? (
-          <SecondaryAction
+          <Button variant="secondary"
             id="phone-onboarding-theme-reset"
             label={t("mobile.onboarding.theme.reset")}
             disabled={!active}

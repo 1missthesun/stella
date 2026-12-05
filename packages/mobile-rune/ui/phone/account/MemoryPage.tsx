@@ -4,8 +4,7 @@ import { useBackendView } from "@/platform/backend/use-backend-view";
 import { useCloudMemoryPreference } from "@/features/cloud/use-cloud-memory-preference";
 import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
 import { useT } from "@/shared/i18n";
-import { Toggle, useRn } from "../rn";
-import { ACCOUNT_TEXT, LinkAction, Note, PrimaryButton, SettingsRow, Spinner } from "./kit";
+import { Button, Note, PrimaryButton, SettingsRow, Spinner, TEXT, Toggle, useRn } from "../kit";
 
 // packages/mobile's CloudHomeSettings (the drawer's Memory row): whether Stella uses saved
 // memories, and whether this account shares anonymous usage metrics.
@@ -44,7 +43,7 @@ export function MemoryPage({ signedIn, onSignIn }: { signedIn: boolean; onSignIn
   if (!signedIn) {
     return (
       <col gap={8}>
-        <text {...ACCOUNT_TEXT.stateTitle} color={c.text}>
+        <text {...TEXT.stateTitle} color={c.text}>
           {t("mobile.cloudHome.signInTitle")}
         </text>
         <Note>{t("mobile.cloudHome.signInBody")}</Note>
@@ -73,8 +72,10 @@ export function MemoryPage({ signedIn, onSignIn }: { signedIn: boolean; onSignIn
       </col>
       {memory.issue ? (
         <col gap={8} mt={20}>
-          <Note danger>{t(memory.issue === "load" ? "settings.errors.loadMemory" : "settings.errors.saveMemory")}</Note>
-          <LinkAction label={t("common.tryAgain")} onPress={() => void memory.retry()} />
+          <Note tone="danger">{t(memory.issue === "load" ? "settings.errors.loadMemory" : "settings.errors.saveMemory")}</Note>
+          <row>
+            <Button size="sm" label={t("common.tryAgain")} onPress={() => void memory.retry()} />
+          </row>
         </col>
       ) : null}
     </col>

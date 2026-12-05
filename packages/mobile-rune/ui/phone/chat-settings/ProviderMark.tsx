@@ -1,6 +1,6 @@
 import { STELLA_STAR_PATH } from "@stella/contracts/stella-mark";
 import { Icon, Icons, type IconData } from "../../../../desktop-rune/ui/kit";
-import { useRn } from "../rn";
+import { useRn } from "../kit";
 
 // packages/mobile's chat-settings/ProviderMark: Stella's gradient star, Claude's clay mark, a
 // provider's colour mark or its glyph in the text colour, or an empty rounded square.

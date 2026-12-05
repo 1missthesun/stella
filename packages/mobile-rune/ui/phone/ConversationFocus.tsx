@@ -9,7 +9,7 @@ import { alpha, useTokens } from "../../../desktop-rune/ui/theme";
 import { phoneBottomBarBase, usePhoneComposerReach, usePhoneSafeBottom, usePhoneSafeTop } from "../../../desktop-rune/ui/shell/phone";
 import { usePhoneInsets } from "./insets";
 import { usePhoneNav } from "./nav";
-import { GlassCircle, rt } from "./rn";
+import { GlassCircle, rt } from "./kit";
 
 // The phone's focus on one message or agent (an activity row, a reply's quote): packages/mobile's
 // ReplyViewer in its FileViewerPanel. A panel floats over the chat from just under the status bar

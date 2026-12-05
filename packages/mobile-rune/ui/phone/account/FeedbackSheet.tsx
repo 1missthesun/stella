@@ -4,7 +4,7 @@ import { FEEDBACK_CONTACT_MAX_CHARS, FEEDBACK_MAX_CHARS } from "@stella/contract
 import { useCurrentUser } from "@/global/auth/hooks/use-current-user";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useT } from "@/shared/i18n";
-import { rt, useRn } from "../rn";
+import { rt, useRn } from "../kit";
 import type { PhoneInsets } from "../insets";
 
 // packages/mobile's FeedbackSheet: a page sheet over the drawer with the message, a contact

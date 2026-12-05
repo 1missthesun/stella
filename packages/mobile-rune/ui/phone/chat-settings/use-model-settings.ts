@@ -19,7 +19,7 @@ import { publishCloudExecutionSelection } from "@/features/cloud/cloud-execution
 import { useT } from "@/shared/i18n";
 import { phoneAlert } from "../ask";
 import { computersReachableFrom, type PhoneDestination } from "./destination";
-import { errorText, notifyError } from "./kit";
+import { errorText, notifyError } from "../kit";
 
 // packages/mobile's lib/use-cloud-model-settings on the desktop's backend client: the account's
 // brains (Stella, Claude Code, ChatGPT, Google Antigravity on a computer, and the providers it

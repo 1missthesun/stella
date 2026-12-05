@@ -14,7 +14,7 @@ import { contextMenu } from "../../../../desktop-rune/ui/chat/context-menu";
 import { useViewIcon } from "../../../../desktop-rune/ui/views/ViewRenderer";
 import { glyph } from "../icons";
 import { useStartChatWith } from "../ask";
-import { Dot, GUTTER, rt, TEXT, useRn } from "../rn";
+import { Dot, GUTTER, rt, TEXT, useRn } from "../kit";
 import { topBarOverride } from "../topbar-override";
 import { EmptyState } from "./EmptyState";
 import { MusicLibraryList, MusicSection } from "../../../../desktop-rune/ui/shell/sidebar-sections/MusicSection";

@@ -111,27 +111,18 @@ function FeedbackForm({ insets, onClose }: { insets: PhoneInsets; onClose: () =>
           <text {...F.description} color={c.textMuted}>
             {accountEmail ? t("shell.sidebar.feedback.description") : t("shell.sidebar.feedback.descriptionSignedOut")}
           </text>
-          {/* The placeholder is drawn here, wrapped over as many lines as it needs: the native text
-              view's own placeholder is one line tall and clipped a longer one to "…what you'…". */}
-          <box w="full">
-            <input
-              id="phone-feedback-input"
-              w="full"
-              label={t("shell.sidebar.feedback.fieldLabel")}
+          <input
+            id="phone-feedback-input"
+            label={t("shell.sidebar.feedback.fieldLabel")}
+            placeholder={t("shell.sidebar.feedback.placeholder")}
             value={text}
             onInput={(v) => setText(v.slice(0, FEEDBACK_MAX_CHARS))}
             readOnly={sending}
             multiline
             autoFocus
             minH={160}
-              {...field}
-            />
-            {text ? null : (
-              <text absolute={{ left: field.px, top: field.py, right: field.px }} {...F.input} color={c.textMuted} inert>
-                {t("shell.sidebar.feedback.placeholder")}
-              </text>
-            )}
-          </box>
+            {...field}
+          />
           <text {...F.count} color={c.textMuted} selfAlign="end">
             {`${text.length.toLocaleString()} / ${FEEDBACK_MAX_CHARS.toLocaleString()}`}
           </text>

@@ -251,6 +251,14 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
     let placeholderColor = color(m["placeholderColor"]) ?? .placeholderText
     var placeholderAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: placeholderColor]
     if let tr = (m["tracking"] as? NSNumber)?.doubleValue { placeholderAttrs[.kern] = tr }
+    if field.textView != nil {
+      // A multi-line field's placeholder wraps over as many lines as it needs, on the text's own
+      // line height, so its lines sit where typed lines (and Rune's stand-in) would.
+      let wrap = para.mutableCopy() as! NSMutableParagraphStyle
+      wrap.lineBreakMode = .byWordWrapping
+      placeholderAttrs[.paragraphStyle] = wrap
+      placeholderAttrs[.baselineOffset] = baselineOffset
+    }
     field.placeholder.font = font
     field.placeholder.textColor = placeholderColor
     field.placeholder.attributedText = (m["placeholder"] as? String).map { NSAttributedString(string: $0, attributes: placeholderAttrs) }
@@ -270,7 +278,11 @@ final class NativeFields: NSObject, UITextViewDelegate, UITextFieldDelegate {
     let b = f.view.bounds
     let lh = CGFloat((f.look["lineHeight"] as? NSNumber)?.doubleValue ?? 20)
     if f.textView != nil {
-      f.placeholder.frame = CGRect(x: pad[3], y: pad[0], width: max(0, b.width - pad[1] - pad[3]), height: lh)
+      // As tall as its wrapped lines, never past the field's own padded box.
+      let w = max(0, b.width - pad[1] - pad[3])
+      let fit = f.placeholder.attributedText.map { ceil($0.boundingRect(with: CGSize(width: w, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) } ?? lh
+      let room = max(lh, b.height - pad[0] - pad[2])
+      f.placeholder.frame = CGRect(x: pad[3], y: pad[0], width: w, height: min(max(lh, fit), room))
     } else {
       f.placeholder.frame = CGRect(x: pad[3], y: 0, width: max(0, b.width - pad[1] - pad[3]), height: b.height)
     }

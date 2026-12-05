@@ -22,6 +22,15 @@ import type {
 } from "@stella/contracts/agent-engine";
 import { normalizeReasoningEffortLevel } from "@stella/contracts/reasoning-effort";
 import {
+  claudeModelFamilyOf,
+  claudeModelLimitFamilyOf,
+  claudeModelLimitStandInText,
+  ClaudeModelLimits,
+  claudeRejectedRateLimitOf,
+  claudeUsageLimitOf,
+  type ClaudeModelFamily,
+} from "@stella/contracts/claude-usage-limit";
+import {
   CLAUDE_CODE_PLAIN_TOOL_NAMES_ENV,
   CLAUDE_CODE_STELLA_SERVER_NAME,
 } from "@stella/contracts/claude-code-tool-names";
@@ -547,6 +556,14 @@ export const resolveClaudeReasoningArgs = (
 export const resolveClaudeModelArgs = (model: string): string[] =>
   model === "default" ? [] : ["--model", model];
 
+/**
+ * Per Claude account, in this container: the model families whose own weekly limit is reached (Opus's, Fable's), so
+ * a turn on one runs on a stand-in until it resets instead of failing while the plan's other models have room.
+ */
+const cloudModelLimits = new ClaudeModelLimits();
+/** Per Claude account, the family its "default" pick last ran on. */
+const cloudDefaultFamilies = new Map<string, ClaudeModelFamily>();
+
 export type CloudClaudeRoleProfile = {
   role: CloudCliTurnRole;
   sessionKey: string;
@@ -717,7 +734,8 @@ export const buildCloudClaudeTakeoverArgs = (options: {
   "stream-json",
   "--replay-user-messages",
   ...(options.includePartialMessages ? ["--include-partial-messages"] : []),
-  ...resolveClaudeModelArgs(options.model),
+  // A resumed session otherwise keeps the model it last ran on: a usage-limit stand-in's, or an earlier pick's.
+  ...(options.model === "default" && options.resume ? ["--model", "default"] : resolveClaudeModelArgs(options.model)),
   ...resolveClaudeReasoningArgs(options.reasoningEffort),
   "--dangerously-skip-permissions",
   "--strict-mcp-config",
@@ -2028,25 +2046,52 @@ const runNativeAgentTurnSignedIn = async (options: {
   let keeper = options.keeper;
   const hidden = options.handoff ? (text: string) => options.handoff!.controller.isNudge(text) : undefined;
   let sentInputPrompt = inputPrompt;
+  const account = options.claudeAccount.email;
+  const pickedFamily = (): ClaudeModelFamily | undefined =>
+    claudeModelFamilyOf(options.execution.model) ??
+    (options.execution.model === "default" ? cloudDefaultFamilies.get(account) : undefined);
+  const standingIn = (() => {
+    const family = pickedFamily();
+    const found = family ? cloudModelLimits.standIn(account, family) : undefined;
+    return family && found ? { family, ...found } : undefined;
+  })();
+  if (standingIn) {
+    console.info(`[cloud-claude] ${claudeModelLimitStandInText({ limited: standingIn.family, standIn: standingIn.standIn, resetsAt: standingIn.resetsAt })}`);
+  }
+  let execution = standingIn ? { ...options.execution, model: standingIn.standIn } : options.execution;
+  let rejectedLimit: { type?: string; resetsAt?: number } | undefined;
   let record = createNativeTranscript({
     prompt: options.prompt,
     inputPrompt: () => sentInputPrompt,
-    execution: options.execution,
+    execution,
     ...(hidden ? { hidden } : {}),
   });
   let freshSessionId: string | undefined;
   const onStreamEvent = (event: ClaudeStreamJsonEvent) => {
+    const rejected = claudeRejectedRateLimitOf(event);
+    if (rejected) rejectedLimit = rejected;
+    if (
+      execution === options.execution &&
+      options.execution.model === "default" &&
+      event.type === "system" &&
+      event.subtype === "init" &&
+      typeof event.model === "string"
+    ) {
+      const family = claudeModelFamilyOf(event.model);
+      if (family) cloudDefaultFamilies.set(account, family);
+    }
     record.observe(event);
     options.onStreamEvent?.(event);
     // Only whole messages change the turn's steps, not partial-message events.
     if (event.type === "assistant" || event.type === "user") options.onSteps?.((stepOptions) => record.steps(stepOptions));
   };
-  const run = () =>
-    runCloudClaude({
+  const run = () => {
+    rejectedLimit = undefined;
+    return runCloudClaude({
       profile: options.profile,
       inputPrompt,
       systemPrompt: options.systemPrompt,
-      execution: options.execution,
+      execution,
       claudeAccount: options.claudeAccount,
       stateRoot,
       toolHost,
@@ -2073,6 +2118,7 @@ const runNativeAgentTurnSignedIn = async (options: {
           }
         : {}),
     });
+  };
   let result = await run();
   if (
     options.profile.role === "orchestrator" &&
@@ -2108,7 +2154,27 @@ const runNativeAgentTurnSignedIn = async (options: {
     record = createNativeTranscript({
       prompt: options.prompt,
       inputPrompt: () => sentInputPrompt,
-      execution: options.execution,
+      execution,
+      ...(hidden ? { hidden } : {}),
+    });
+    result = await run();
+  }
+  // Only the running model's own weekly limit (Opus's, Fable's) refused the turn: it runs again on the next model down
+  // that has room, as on the desktop. Claude Code never switches models on a usage limit itself.
+  for (let moves = 0; moves < 2 && result.error && !result.kept && !options.cancellation?.aborted; moves += 1) {
+    const limit = claudeUsageLimitOf(result.error);
+    const family = limit && !limit.monthly ? claudeModelLimitFamilyOf(rejectedLimit?.type, result.error) : undefined;
+    const ran = claudeModelFamilyOf(execution.model) ?? pickedFamily();
+    if (!limit || !family || (ran !== undefined && ran !== family)) break;
+    const found = cloudModelLimits.note(account, family, rejectedLimit?.resetsAt ?? limit.resetsAt ?? Date.now() + 30 * 60_000);
+    if (!found) break;
+    console.info(`[cloud-claude] ${claudeModelLimitStandInText({ limited: family, standIn: found.standIn, resetsAt: found.resetsAt })}`);
+    execution = { ...options.execution, model: found.standIn };
+    sentInputPrompt = inputPrompt;
+    record = createNativeTranscript({
+      prompt: options.prompt,
+      inputPrompt: () => sentInputPrompt,
+      execution,
       ...(hidden ? { hidden } : {}),
     });
     result = await run();
@@ -2153,7 +2219,7 @@ const runNativeAgentTurnSignedIn = async (options: {
       prompt: options.prompt,
       steered: result.steered,
       finalText: result.finalText || result.error || "",
-      execution: options.execution,
+      execution,
       usage: result.usage,
       ...(result.error ? { error: result.error } : {}),
     });

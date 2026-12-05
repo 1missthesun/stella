@@ -9,7 +9,8 @@ import {
   claudeModelFamilyOf,
   claudeModelLimitFamilyOf,
   claudeModelLimitStandInText,
-  CLAUDE_MODEL_LIMIT_STAND_INS,
+  claudeRejectedRateLimitOf,
+  ClaudeModelLimits,
   type ClaudeModelFamily,
   formatClaudeUsageLimitReset,
   USAGE_LIMIT_BACKGROUND_NOTE,
@@ -2260,11 +2261,10 @@ class ClaudeCodeSessionRuntime {
   idleTimers = new Map<string, () => void>();
   usageLimitWakers = new Map<string, () => void>();
   /**
-   * Per Claude login, the model families whose own weekly limit is reached, until when. Turns on such a family run on
-   * a stand-in (`CLAUDE_MODEL_LIMIT_STAND_INS`) until the limit resets, instead of pausing while the plan's other
-   * models have room.
+   * Per Claude login, the model families whose own weekly limit is reached: turns on one run on a stand-in until it
+   * resets, instead of pausing while the plan's other models have room.
    */
-  modelLimits = new Map<string, Map<ClaudeModelFamily, number>>();
+  modelLimits = new ClaudeModelLimits();
   wakeUsageLimitHolds(select: (sessionKey: string) => boolean = () => true): number {
     let woken = 0;
     for (const [sessionKey, wake] of [...this.usageLimitWakers]) {
@@ -2965,23 +2965,6 @@ class ClaudeCodeSessionRuntime {
     if (session.resolvedModel?.alias === alias) return claudeModelFamilyOf(session.resolvedModel.model);
     return request.stellaAppDir ? claudeModelFamilyOf(readClaudeCodeResolvedModels(request.stellaAppDir)[alias]) : undefined;
   }
-  /** The stand-in for a family whose own weekly limit is reached on this login, while it is; undefined otherwise. */
-  modelLimitStandIn(loginKey: string, family: ClaudeModelFamily): { standIn: string; resetsAt: number } | undefined {
-    const limits = this.modelLimits.get(loginKey);
-    const until = limits?.get(family);
-    if (!limits || until === undefined) return undefined;
-    const now = serverNow();
-    if (until <= now) {
-      limits.delete(family);
-      return undefined;
-    }
-    for (const standIn of CLAUDE_MODEL_LIMIT_STAND_INS[family] ?? []) {
-      const standInFamily = claudeModelFamilyOf(standIn);
-      const standInUntil = standInFamily ? limits.get(standInFamily) : undefined;
-      if (standInUntil === undefined || standInUntil <= now) return { standIn, resetsAt: until };
-    }
-    return undefined;
-  }
   noteModelLimitStandIn(
     session: ClaudeCodeSession,
     request: ClaudeCodeTurnRequest,
@@ -3005,7 +2988,7 @@ class ClaudeCodeSessionRuntime {
   applyModelLimitStandIn(session: ClaudeCodeSession, request: ClaudeCodeTurnRequest, loginKey: string) {
     if (session.modelOverride) return;
     const family = this.requestedModelFamily(session, request);
-    const found = family ? this.modelLimitStandIn(loginKey, family) : undefined;
+    const found = family ? this.modelLimits.standIn(loginKey, family) : undefined;
     if (!family || !found) return;
     session.modelOverride = found.standIn;
     this.noteModelLimitStandIn(session, request, family, found);
@@ -3030,11 +3013,7 @@ class ClaudeCodeSessionRuntime {
     const ran = claudeModelFamilyOf(session.modelOverride) ?? this.requestedModelFamily(session, request);
     if (ran !== undefined && ran !== family) return false;
     const resetsAt = rejected?.resetsAt ?? limit.resetsAt ?? serverNow() + USAGE_LIMIT_UNKNOWN_RESET_HOLD_MS;
-    const loginKey = session.claudeLoginEmail ?? session.claudeLoginConfigDir ?? "";
-    const limits = this.modelLimits.get(loginKey) ?? new Map<ClaudeModelFamily, number>();
-    limits.set(family, resetsAt);
-    this.modelLimits.set(loginKey, limits);
-    const found = this.modelLimitStandIn(loginKey, family);
+    const found = this.modelLimits.note(session.claudeLoginEmail ?? session.claudeLoginConfigDir ?? "", family, resetsAt);
     if (!found) return false;
     session.modelOverride = found.standIn;
     this.noteModelLimitStandIn(session, request, family, found);
@@ -3681,15 +3660,8 @@ class ClaudeCodeSessionRuntime {
             : [],
         });
       }
-      if (parsedLine.type === "rate_limit_event") {
-        const info = asObject(parsedLine.rate_limit_info);
-        if (info?.status === "rejected") {
-          session.rejectedRateLimit = {
-            ...(typeof info.rateLimitType === "string" ? { type: info.rateLimitType } : {}),
-            ...(typeof info.resetsAt === "number" && Number.isFinite(info.resetsAt) ? { resetsAt: info.resetsAt * 1000 } : {}),
-          };
-        }
-      }
+      const rejectedRateLimit = claudeRejectedRateLimitOf(parsedLine);
+      if (rejectedRateLimit) session.rejectedRateLimit = rejectedRateLimit;
       if (
         parsedLine.type === "system" &&
         parsedLine.subtype === "init" &&

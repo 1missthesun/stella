@@ -409,6 +409,55 @@ export const CLAUDE_MODEL_LIMIT_STAND_INS: Readonly<Partial<Record<ClaudeModelFa
   opus: ["sonnet"],
 };
 
+/** Claude Code's refused-request limit from its `rate_limit_event` stream line (resetsAt in ms), or null for any other line. */
+export const claudeRejectedRateLimitOf = (event: unknown): { type?: string; resetsAt?: number } | null => {
+  if (!event || typeof event !== "object" || (event as { type?: unknown }).type !== "rate_limit_event") return null;
+  const info = (event as { rate_limit_info?: unknown }).rate_limit_info;
+  if (!info || typeof info !== "object") return null;
+  const { status, rateLimitType, resetsAt } = info as Record<string, unknown>;
+  if (status !== "rejected") return null;
+  return {
+    ...(typeof rateLimitType === "string" ? { type: rateLimitType } : {}),
+    ...(typeof resetsAt === "number" && Number.isFinite(resetsAt) ? { resetsAt: resetsAt * 1000 } : {}),
+  };
+};
+
+/** A model-only limit Claude Code reports as already reset while still refusing is checked again after this long. */
+const MODEL_LIMIT_RECHECK_MS = 5 * 60_000;
+
+/**
+ * Per Claude login, the model families whose own weekly limit is reached, until when, and the stand-in a turn on one
+ * of them runs on meanwhile (`CLAUDE_MODEL_LIMIT_STAND_INS`), so it isn't paused while the plan's other models have room.
+ */
+export class ClaudeModelLimits {
+  private readonly byLogin = new Map<string, Map<ClaudeModelFamily, number>>();
+
+  /** Notes `family`'s own limit on `login` until `resetsAt`; the stand-in to move to, or undefined when none has room. */
+  note(login: string, family: ClaudeModelFamily, resetsAt: number, now = serverNow()): { standIn: string; resetsAt: number } | undefined {
+    const limits = this.byLogin.get(login) ?? new Map<ClaudeModelFamily, number>();
+    limits.set(family, Math.max(resetsAt, now + MODEL_LIMIT_RECHECK_MS));
+    this.byLogin.set(login, limits);
+    return this.standIn(login, family, now);
+  }
+
+  /** The stand-in for `family` while its own limit is reached on `login`; undefined otherwise. */
+  standIn(login: string, family: ClaudeModelFamily, now = serverNow()): { standIn: string; resetsAt: number } | undefined {
+    const limits = this.byLogin.get(login);
+    const until = limits?.get(family);
+    if (!limits || until === undefined) return undefined;
+    if (until <= now) {
+      limits.delete(family);
+      return undefined;
+    }
+    for (const standIn of CLAUDE_MODEL_LIMIT_STAND_INS[family] ?? []) {
+      const standInFamily = claudeModelFamilyOf(standIn);
+      const standInUntil = standInFamily ? limits.get(standInFamily) : undefined;
+      if (standInUntil === undefined || standInUntil <= now) return { standIn, resetsAt: until };
+    }
+    return undefined;
+  }
+}
+
 const FAMILY_NAMES: Readonly<Record<ClaudeModelFamily, string>> = { fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
 
 export const claudeModelFamilyName = (family: ClaudeModelFamily): string => FAMILY_NAMES[family];

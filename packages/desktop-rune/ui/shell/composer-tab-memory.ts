@@ -198,6 +198,16 @@ export const composerTabMemory = {
     pendingEdits.set(conversationId, next);
     scheduleDraftCommit();
   },
+  /** Every chat's kept draft, oldest first. */
+  entries(): Array<[string, TabComposerMemory]> {
+    const ids = new Set([...Object.keys(texts.get()), ...pendingEdits.keys()]);
+    const kept: Array<[string, TabComposerMemory]> = [];
+    for (const id of ids) {
+      const memory = composerTabMemory.get(id);
+      if (memory) kept.push([id, memory]);
+    }
+    return kept;
+  },
   take(conversationId: string): TabComposerMemory | undefined {
     const text = getEffectiveText(conversationId);
     if (!text) return undefined;

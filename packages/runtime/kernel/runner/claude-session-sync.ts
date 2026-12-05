@@ -773,6 +773,8 @@ export const createClaudeSessionSync = (options: {
       const supersedes = repo.olderSessions(row.threadId, row.sessionId, CLAUDE_SESSION_SUPERSEDES_MAX).filter(isClaudeSessionId);
       if (supersedes.length > 0 && backend.supersede) {
         await withTimeout(backend.supersede({ threadId: row.threadId, sessionId: row.sessionId, supersedes })).catch((error: unknown) => {
+          // Another account signed in: the row stays tag-dirty, so this runs again once its own account is back.
+          if (isAccountFenced(error)) throw error;
           logger.warn("claude-session-sync.supersede-failed", { error: String(error) });
         });
       }
@@ -1101,6 +1103,10 @@ export const createClaudeSessionSync = (options: {
           pendingEnd: null,
         },
       });
+    }
+    // Checked again with no await before the rows are written: another account may have claimed the thread meanwhile.
+    if (repo.otherThreadOwner(manifest.threadId, scope) !== null) {
+      throw new Error("This Claude Code session belongs to another Stella account on this computer.");
     }
     for (const entry of seeded) {
       repo.putFile(manifest.threadId, manifest.sessionId, entry.path, entry.state);

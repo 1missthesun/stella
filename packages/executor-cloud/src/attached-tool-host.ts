@@ -701,27 +701,26 @@ export const runAttachedToolHost = (
       type OpenKeeper = {
         client: CodeKeeperClient;
         allowedToolNames: string[];
-        codeAgentTools: readonly PiRemoteToolSpec[];
+        /** The worker's agent tools, or undefined while unknown (the listing failed): asked again by the next code call. */
+        codeAgentTools: readonly PiRemoteToolSpec[] | undefined;
       };
+      const agentToolsOf = (listed: Awaited<ReturnType<typeof conversationTool>> | null): readonly PiRemoteToolSpec[] | undefined =>
+        listed?.ok && "tools" in listed && Array.isArray(listed.agentTools)
+          ? listed.agentTools.filter((tool) => CODE_AGENT_TOOLS.includes(tool.name))
+          : undefined;
+      const listConversationTools = () =>
+        conversationTool({ turnId: input.turnId, op: "list" }).catch((error: unknown) => {
+          console.error(`conversation tools unlisted: ${asError(error).message}`);
+          return null;
+        });
       let keeper: Promise<OpenKeeper> | undefined;
       let keeperOpened: OpenKeeper | undefined;
       const openKeeper = (): Promise<OpenKeeper> =>
         (keeper ??= (async () => {
-          const listed = await conversationTool({
-            turnId: input.turnId,
-            op: "list",
-          }).catch((error: unknown) => {
-            console.error(
-              `conversation tools unlisted: ${asError(error).message}`,
-            );
-            return null;
-          });
+          const listed = await listConversationTools();
           const remoteTools =
             listed?.ok && "tools" in listed ? [...listed.tools] : [];
-          const codeAgentTools =
-            listed?.ok && "tools" in listed && Array.isArray(listed.agentTools)
-              ? listed.agentTools.filter((tool) => CODE_AGENT_TOOLS.includes(tool.name))
-              : [];
+          const codeAgentTools = agentToolsOf(listed);
           const client = await attachCodeKeeper({
             threadId: input.threadId,
             conversationId: input.conversationId!,
@@ -862,7 +861,13 @@ export const runAttachedToolHost = (
         if (!codeMode) {
           return { error: "code runs only for a task's workspace." };
         }
-        const { client, allowedToolNames, codeAgentTools } = await openKeeper();
+        const opened = await openKeeper();
+        // A listing that failed (or a server that sent none) leaves the agent tools unknown: ask once more per call.
+        if (!opened.codeAgentTools) {
+          const again = agentToolsOf(await listConversationTools());
+          if (again) opened.codeAgentTools = again;
+        }
+        const { client, allowedToolNames, codeAgentTools } = opened;
         // Quiesce interrupts it, which aborts the keeper's call (the cell carries on as a background job).
         const fiber = Effect.runFork(
           Effect.tryPromise({
@@ -874,7 +879,7 @@ export const runAttachedToolHost = (
                 {
                   ...context,
                   allowedToolNames,
-                  ...(codeAgentTools.length > 0 ? { codeAgentTools } : {}),
+                  ...(codeAgentTools ? { codeAgentTools } : {}),
                   requestId: toolCallId,
                 },
                 signal,

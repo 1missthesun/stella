@@ -27,9 +27,14 @@ const sandboxKey = (key: string, slot: DiskClass, sandbox: string): string => `$
 
 /** Cloud apps are retired: drop the releases, source copies, build attempts and previews they kept in this world. */
 const dropRetiredAppReleases = (storage: DurableObjectStorage): void => {
-  const keys = [...storage.kv.list({ prefix: "workspace-app" })].map(([key]) => key);
-  for (const key of keys) storage.kv.delete(key);
-  if (keys.length > 0) log("info", "world_retired_app_releases_dropped", { keys: keys.length });
+  let dropped = 0;
+  for (;;) {
+    const keys = [...storage.kv.list({ prefix: "workspace-app", limit: 32 })].map(([key]) => key);
+    if (keys.length === 0) break;
+    for (const key of keys) storage.kv.delete(key);
+    dropped += keys.length;
+  }
+  if (dropped > 0) log("info", "world_retired_app_releases_dropped", { keys: dropped });
 };
 
 export class WorldStore extends DurableObject<Env> {

@@ -18,7 +18,8 @@
  * form) matches the system prompt gives the reply: step N is the Nth answer since the trigger, so a step with tools is
  * followed by the next step once their results are in. Past the last step, or with no rule matching, the reply is
  * text only (`fallback`, else "Done." past a rule's steps or a line naming the trigger), which ends the turn. In text and string args,
- * {{trigger}} is the trigger and {{result}} the latest tool result's text.
+ * {{trigger}} is the trigger and {{result}} the latest tool result's text. A report quotes the brief it answers, so a
+ * rule meant for the brief can match the report too: key rules on words only the message they answer has.
  */
 
 export const DRAFT_COPY_ENV = "STELLA_DRAFT_COPY";

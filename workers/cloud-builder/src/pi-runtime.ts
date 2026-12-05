@@ -75,8 +75,8 @@ import {
   AGENT_MOVE_CLOUD,
   deviceRefusal,
   deviceStanding,
+  moveEnds,
   movedAgentBrief,
-  movedAgentWhere,
   offlineMoveRefusal,
   switchedBrainBrief,
   type AgentMove,
@@ -1791,7 +1791,7 @@ export class PiConversationRuntime {
       threadId: move.threadId,
       conversationId: authority.conversationId,
       targetDeviceId: move.deviceId,
-      prompt: movedAgentBrief("Stella's cloud", movedAgentWhere(move.deviceId, move.name), brief),
+      prompt: movedAgentBrief("Stella's cloud", moveEnds({ name: "Stella's cloud" }, move).where, brief),
       ...(model ? { model } : {}),
     });
     this.#options.log("pi_agent_moved", { threadId: move.threadId, to: move.deviceId });

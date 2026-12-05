@@ -121,7 +121,7 @@ import {
 import { resolveCurrentDeviceId } from "./devices.js";
 import { setAgentLogHolder } from "./agent-logs.js";
 import { resolveCloudSpawnExecution } from "../../cloud-spawn-model.js";
-import { relocatedAgentBrief } from "@stella/agent/stella/relocated-brief";
+import { moveEnds, relocatedAgentBrief } from "@stella/agent/stella/relocated-brief";
 import { AGENT_LOG_CLOUD_HOLDER, agentLogDeviceHolder } from "@stella/contracts/backend/agent-logs";
 import { array, boolean, literal, number, object, optional, string, type Parser } from "../args.js";
 import { RpcError } from "../errors.js";
@@ -1884,8 +1884,10 @@ const moveFromOutside = async (ctx: OwnerContext, args: MoveArgs): Promise<MoveR
     conversationId: args.conversationId,
     targetDeviceId: target?.deviceId ?? CLOUD_DESTINATION,
     prompt: relocatedAgentBrief({
-      from: name,
-      where: receipt.where,
+      ...moveEnds(
+        { name, deviceId: fromDeviceId },
+        target ? { name: target.label?.trim() || target.deviceId, deviceId: target.deviceId } : { name: "Stella's cloud", deviceId: CLOUD_DESTINATION },
+      ),
       ...(mover ? { by: { label: mover.description || "An agent", threadId: mover.thread_id } } : {}),
       why: AGENT_MOVE_REASON_TEXT[why],
       entries: facts.history.entries,

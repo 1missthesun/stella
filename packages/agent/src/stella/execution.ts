@@ -68,13 +68,9 @@ export type AgentMove = {
   inPlace?: true;
 };
 
-/** Where a moved agent runs now, as its move notes say it: "on <computer>" or "in Stella's cloud". */
-export const movedAgentWhere = (deviceId: string, name: string): string =>
-  deviceId === AGENT_MOVE_CLOUD ? "in Stella's cloud" : `on ${name}`;
-
 export const movedAgentBrief = (from: string, where: string, brief: string, held: readonly string[] = [], model?: string): string =>
   [
-    `[You moved yourself here from ${from} with switch_to${model ? `, now on ${model}` : ""}: you run ${where} now, and your conversation so far is above. Files in your old working folder stayed on ${from}, and anything you had running there did not come with you. This is your brief, not a new message from anyone.]`,
+    `[You moved yourself here from ${from} with switch_to${model ? `, now on ${model}` : ""}: you run ${where} now, and your conversation so far is above. Files in your old working folder stayed there, and anything you had running there did not come with you. This is your brief, not a new message from anyone.]`,
     brief,
     ...held,
   ].join("\n\n");
@@ -96,7 +92,7 @@ export const switchedBrainBrief = (model: string, brief: string): string =>
 export const switchedByStarterNote = (model: string): string =>
   `[Whoever started you switched you to ${model}; your conversation so far is above, and any run on your old model was interrupted. Carry on from the message below.]`;
 
-export { relocatedAgentBrief } from "./relocated-brief.js";
+export { moveEnds, relocatedAgentBrief } from "./relocated-brief.js";
 
 export type DeviceStanding = {
   name: string;

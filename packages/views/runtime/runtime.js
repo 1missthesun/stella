@@ -20,8 +20,11 @@ const __sv_main = (() => {
    */
   let renderEpoch = 0;
 
-  function h(type, props) {
-    const count = arguments.length - 2;
+  // `h` and `jsx` take their children as rest parameters, not from `arguments`: the VM checks what is stored
+  // into an object for cycles by walking it, and the arguments object makes the props it holds count as
+  // stored, so `all.children = …` walked every element's whole subtree (a 2,000-row list, each render).
+  function h(type, props, ...kids) {
+    const count = kids.length;
     const all = {};
     let key = null;
     if (props) {
@@ -34,12 +37,8 @@ const __sv_main = (() => {
         }
       }
     }
-    if (count === 1) all.children = arguments[2];
-    else if (count > 1) {
-      const children = new Array(count);
-      for (let i = 0; i < count; i++) children[i] = arguments[i + 2];
-      all.children = children;
-    }
+    if (count === 1) all.children = kids[0];
+    else if (count > 1) all.children = kids;
     return { $$v: 1, type, props: all, key, $$e: renderEpoch };
   }
 
@@ -47,20 +46,16 @@ const __sv_main = (() => {
    * `h` for the view's own JSX (`__h`): Sucrase hands every element a fresh props object literal of its own,
    * so we can extract `key` in place rather than cloning the props object via `h()`.
    */
-  function jsx(type, props) {
+  function jsx(type, props, ...kids) {
     let key = null;
     const all = props || {};
     if (props && props.key !== undefined) {
       if (props.key !== null) key = props.key;
       delete all.key;
     }
-    const count = arguments.length - 2;
-    if (count === 1) all.children = arguments[2];
-    else if (count > 1) {
-      const children = new Array(count);
-      for (let i = 0; i < count; i++) children[i] = arguments[i + 2];
-      all.children = children;
-    }
+    const count = kids.length;
+    if (count === 1) all.children = kids[0];
+    else if (count > 1) all.children = kids;
     return { $$v: 1, type, props: all, key, $$e: renderEpoch };
   }
 
@@ -238,10 +233,25 @@ const __sv_main = (() => {
       return;
     }
     if (Array.isArray(node)) {
+      // A list row (`rowsSite`) the last render made, unchanged, is its wire ref (`renderRow` for the rest).
+      const plain = contextChangedDepth === 0 && cacheableHostDepth === 0 && inSlotDepth === 0 && formStack.length === 0 && textStack.length === 0;
       for (let i = 0; i < node.length; i++) {
         const c = node[i];
-        // A list row (`rowsSite`): one the last render made, unchanged, is its wire ref.
-        if (c !== null && typeof c === "object" && c.$$rowE !== undefined && renderRow(c, c.$$rowE, path, out)) continue;
+        if (c !== null && typeof c === "object") {
+          const e = c.$$rowE;
+          if (e !== undefined) {
+            if (plain && e.hit === renderEpoch && e.seen !== renderEpoch && e.parent === path) {
+              const ref = e.ref;
+              if (ref !== null && ref.sent && ref.wireRef !== null) {
+                e.seen = renderEpoch;
+                out.push(ref.wireRef);
+                subtreeHasAutoRef = true;
+                continue;
+              }
+            }
+            if (renderRow(c, e, path, out)) continue;
+          }
+        }
         renderInto(c, childPath(path, c, i), out);
       }
       return;
@@ -707,21 +717,24 @@ const __sv_main = (() => {
     // row neither (it holds the newest callback, for its handlers).
     // Its rows and elements by index are the last render's arrays, changed in place where a row is made again:
     // the VM walks what is stored into an array for cycles, so a row it skips stores nothing.
-    const occ = { cb, caps: same ? prev.caps : snapOf(captures), rows: prev !== undefined ? prev.rows : [], els: prev !== undefined ? prev.els : [], n: 0, replaced: null, same };
+    // Rows hold the site's `holder`, which holds its newest callback (for their handlers).
+    const holder = prev !== undefined ? prev.holder : { cb };
+    holder.cb = cb;
+    const occ = { cb, holder, caps: same ? prev.caps : snapOf(captures), rows: prev !== undefined ? prev.rows : [], els: prev !== undefined ? prev.els : [], replaced: null, same };
     list.push(occ);
+    const rows = occ.rows;
+    const epoch = renderEpoch;
+    const skips = same && !memoCheck;
     return function (item, i) {
-      if (i >= occ.n) occ.n = i + 1;
-      const pe = occ.rows[i];
-      if (pe !== undefined && pe.hit !== renderEpoch && pe.made !== renderEpoch) {
-        if (occ.same && pe.ok && sameSnap(pe.snap, item)) {
-          if (!memoCheck) {
-            if (pe.item !== item) pe.item = item;
-            pe.cb = cb;
-            pe.hit = renderEpoch;
-            return occ.els[i];
-          }
-          return checkedRow(occ, pe, item, i);
+      const pe = rows[i];
+      if (pe !== undefined && pe.hit !== epoch && pe.made !== epoch) {
+        const s = pe.snap;
+        if (skips && pe.ok && (s === item ? s === null || typeof s !== "object" : sameSnap(s, item))) {
+          if (pe.item !== item) pe.item = item;
+          pe.hit = epoch;
+          return occ.els[i];
         }
+        if (memoCheck && same && pe.ok && sameSnap(s, item)) return checkedRow(occ, pe, item, i);
         return madeRow(occ, pe, cb(item, i), item, i);
       }
       return madeRow(occ, undefined, cb(item, i), item, i);
@@ -730,7 +743,7 @@ const __sv_main = (() => {
 
   /** A row the callback just made: its entry, tagged on the element when it can be skipped later. */
   function madeRow(occ, pe, el, item, i) {
-    const e = { snap: snapOf(item), item, i, cb: occ.cb, ok: false, hit: 0, seen: 0, made: renderEpoch, ref: null, prev: pe === undefined ? null : pe, parent: null };
+    const e = { snap: snapOf(item), item, i, holder: occ.holder, ok: false, hit: 0, seen: 0, made: renderEpoch, ref: null, prev: pe === undefined ? null : pe, parent: null };
     if (pe !== undefined) (occ.replaced || (occ.replaced = [])).push(pe);
     if (el !== null && typeof el === "object" && el.$$v === 1 && el.$$e === renderEpoch && el.key !== null && el.type && el.type.$$host !== undefined && el.$$rowE === undefined) el.$$rowE = e;
     occ.rows[i] = e;
@@ -776,7 +789,7 @@ const __sv_main = (() => {
       current = null;
       let made;
       try {
-        made = e.cb(e.item, e.i);
+        made = e.holder.cb(e.item, e.i);
       } finally {
         current = saved;
       }
@@ -841,12 +854,14 @@ const __sv_main = (() => {
           const no = list[k];
           if (no.replaced !== null) for (let i = 0; i < no.replaced.length; i++) dropRow(no.replaced[i]);
           no.replaced = null;
-          // Rows past this render's last item go.
+          // Rows past this render's last item (none this render made or skipped) go.
           const rows = no.rows;
-          if (rows.length > no.n) {
-            for (let i = no.n; i < rows.length; i++) if (rows[i] !== undefined) dropRow(rows[i]);
-            rows.length = no.n;
-            no.els.length = no.n;
+          let n = rows.length;
+          while (n > 0 && (rows[n - 1] === undefined || (rows[n - 1].hit !== renderEpoch && rows[n - 1].made !== renderEpoch))) n--;
+          if (n < rows.length) {
+            for (let i = n; i < rows.length; i++) if (rows[i] !== undefined) dropRow(rows[i]);
+            rows.length = n;
+            no.els.length = n;
           }
         }
       }
@@ -879,7 +894,7 @@ const __sv_main = (() => {
       current = null;
       let el;
       try {
-        el = e.cb(e.item, e.i);
+        el = e.holder.cb(e.item, e.i);
       } finally {
         current = saved;
       }
@@ -2996,15 +3011,15 @@ const __sv_main = (() => {
       return all[0];
     },
   };
-  function cloneElement(element, props) {
+  function cloneElement(element, props, ...kids) {
     const all = { ...element.props };
     let key = element.key;
     if (props) for (const k in props) {
       if (k === "key") key = props.key;
       else all[k] = props[k];
     }
-    if (arguments.length === 3) all.children = arguments[2];
-    else if (arguments.length > 3) all.children = Array.prototype.slice.call(arguments, 2);
+    if (kids.length === 1) all.children = kids[0];
+    else if (kids.length > 1) all.children = kids;
     return { $$v: 1, type: element.type, props: all, key };
   }
   const passThrough = (props) => props.children === undefined ? null : props.children;

@@ -1,3 +1,4 @@
+/// <reference path="../../../../js/natives.d.ts" />
 import { useState } from "react";
 import { useT } from "@/shared/i18n";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
@@ -29,8 +30,9 @@ const SEARCH_LOOK = rt(17, 500, -0.2);
 const STACK_GAP = 10;
 
 /**
- * The field's glass, drawing the filter button's circle as its second shape: the composer's tint,
- * edge and shadow on both, one surface as the chat's composer and its scroll button are. The button
+ * The field's glass, drawing the filter button's circle as its second shape: the composer's tint
+ * and edge on both, one surface as the chat's composer and its scroll button are, with no shadow:
+ * over the page's own background, faded in under the stack, it only drew a grey halo. The button
  * had glass of its own, which drew nothing beside the field's in this page (only its glyph showed,
  * lost over a white thumbnail). A merge radius under the gap keeps the two shapes apart.
  */
@@ -38,7 +40,7 @@ function searchGlass(t: Tokens, buttonAt: number): Material {
   const m = chromeGlass(t).composer;
   const fx = m.fx as { glass: Glass } | undefined;
   if (!fx) return m;
-  return { ...m, fx: { glass: { ...fx.glass, merge: { x: buttonAt, y: 0, w: SEARCH_HEIGHT, h: SEARCH_HEIGHT, radius: SEARCH_HEIGHT / 2 }, unionK: 2 } } };
+  return { ...m, fx: { glass: { ...fx.glass, shadow: 0, merge: { x: buttonAt, y: 0, w: SEARCH_HEIGHT, h: SEARCH_HEIGHT, radius: SEARCH_HEIGHT / 2 }, unionK: 2 } } };
 }
 
 function FilterButton({ open, narrowed, onPress }: { open: boolean; narrowed: boolean; onPress: () => void }) {
@@ -80,6 +82,7 @@ export function SearchStack({
   const c = useRn();
   const tr = useT();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
   // The field's width before it is first measured: the stack's (24 pt from each side) less the button.
   const windowW = useWindowSize().w;
   const [fieldW, setFieldW] = useState<number | null>(null);
@@ -102,33 +105,40 @@ export function SearchStack({
   const span = SCRIM_TAIL + SEARCH_HEIGHT + SCRIM_BELOW;
   const at = (y: number) => y / span;
   return (
-    <row id="phone-files-search-stack" absolute={{ left: 24, right: 24, bottom: bottom + 4 }} h={SEARCH_HEIGHT} gap={STACK_GAP} align="center" keyboard={{ lift: bottom }}>
-      {/* The files fade into the page's background as they pass under the stack, as the chat does
-          under its top bar, so the glass reads over the page and not a white thumbnail or the dark
-          gutter between two (the filter's glyph vanished and the field's lens smeared them). */}
-      <box
-        id="phone-files-search-scrim"
-        absolute={{ left: -24, right: -24, top: -SCRIM_TAIL, bottom: -SCRIM_BELOW }}
-        inert
-        gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [at(SCRIM_TAIL * 0.5), alpha(bg, 0.4)], [at(SCRIM_TAIL), alpha(bg, 0.86)], [at(SCRIM_TAIL + SEARCH_HEIGHT / 3), bg], [1, bg]] }}
-      />
-      <row id="phone-files-search" grow={1} minW={0} h={SEARCH_HEIGHT} px={16} gap={10} align="center" radius={SEARCH_HEIGHT / 2} fx={glass.fx} fill={glass.fill} border={glass.border} onSize={(size) => setFieldW((w) => (w !== null && Math.abs(w - size.w) < 0.5 ? w : size.w))}>
-        <Icon icon={glyph("search")} size={16} color={c.textMuted} />
-        {/* The phone's fields are native views laid over the page; one on a tab in the background would show through, so it is there only while Files is. */}
-        {active ? (
-          <input id="phone-files-search-input" grow={1} minW={0} h={SEARCH_HEIGHT} value={query} placeholder={tr("mobile.activityHub.files.searchPlaceholder")} placeholderColor={alpha(c.textMuted, 0.8)} label={tr("mobile.activityHub.files.searchPlaceholder")} {...SEARCH_LOOK} color={c.text} caretColor={c.accent} onInput={onQuery} />
-        ) : (
-          <text grow={1} minW={0} {...SEARCH_LOOK} color={query ? c.text : alpha(c.textMuted, 0.8)} maxLines={1}>
-            {query || tr("mobile.activityHub.files.searchPlaceholder")}
-          </text>
-        )}
-        {query.length > 0 ? (
-          <box id="phone-files-search-clear" role="button" label={tr("mobile.activityHub.search.clear")} focusable w={28} h={28} mr={-7} center pressScale={0.9} onPress={() => onQuery("")}>
-            <Icon icon={glyph("xmark")} size={14} color={c.textMuted} />
-          </box>
-        ) : null}
+    <>
+      {/* While the field has the keyboard, a tap on the files only puts the keyboard away: the tap
+          that ends a search never opens the file under it. */}
+      {active && focused ? (
+        <box id="phone-files-search-shield" absolute={{ left: 0, right: 0, top: 0, bottom: 0 }} wheelScrolls="phone-files-scroll" onPress={() => __native.post(JSON.stringify({ cmd: "keyboard.dismiss" }))} />
+      ) : null}
+      <row id="phone-files-search-stack" absolute={{ left: 24, right: 24, bottom: bottom + 4 }} h={SEARCH_HEIGHT} gap={STACK_GAP} align="center" keyboard={{ lift: bottom }}>
+        {/* The files fade into the page's background as they pass under the stack, as the chat does
+            under its top bar, so the glass reads over the page and not a white thumbnail or the dark
+            gutter between two (the filter's glyph vanished and the field's lens smeared them). */}
+        <box
+          id="phone-files-search-scrim"
+          absolute={{ left: -24, right: -24, top: -SCRIM_TAIL, bottom: -SCRIM_BELOW }}
+          inert
+          gradient={{ angle: 180, stops: [[0, alpha(bg, 0)], [at(SCRIM_TAIL * 0.5), alpha(bg, 0.4)], [at(SCRIM_TAIL), alpha(bg, 0.86)], [at(SCRIM_TAIL + SEARCH_HEIGHT / 3), bg], [1, bg]] }}
+        />
+        <row id="phone-files-search" grow={1} minW={0} h={SEARCH_HEIGHT} px={16} gap={10} align="center" radius={SEARCH_HEIGHT / 2} fx={glass.fx} fill={glass.fill} border={glass.border} onSize={(size) => setFieldW((w) => (w !== null && Math.abs(w - size.w) < 0.5 ? w : size.w))}>
+          <Icon icon={glyph("search")} size={16} color={c.textMuted} />
+          {/* The phone's fields are native views laid over the page; one on a tab in the background would show through, so it is there only while Files is. */}
+          {active ? (
+            <input id="phone-files-search-input" grow={1} minW={0} h={SEARCH_HEIGHT} value={query} placeholder={tr("mobile.activityHub.files.searchPlaceholder")} placeholderColor={alpha(c.textMuted, 0.8)} label={tr("mobile.activityHub.files.searchPlaceholder")} {...SEARCH_LOOK} color={c.text} caretColor={c.accent} onInput={onQuery} onFocus={(on) => setFocused(on)} />
+          ) : (
+            <text grow={1} minW={0} {...SEARCH_LOOK} color={query ? c.text : alpha(c.textMuted, 0.8)} maxLines={1}>
+              {query || tr("mobile.activityHub.files.searchPlaceholder")}
+            </text>
+          )}
+          {query.length > 0 ? (
+            <box id="phone-files-search-clear" role="button" label={tr("mobile.activityHub.search.clear")} focusable w={28} h={28} mr={-7} center pressScale={0.9} onPress={() => onQuery("")}>
+              <Icon icon={glyph("xmark")} size={14} color={c.textMuted} />
+            </box>
+          ) : null}
+        </row>
+        <FilterButton open={menuOpen} narrowed={narrowed} onPress={openFilter} />
       </row>
-      <FilterButton open={menuOpen} narrowed={narrowed} onPress={openFilter} />
-    </row>
+    </>
   );
 }

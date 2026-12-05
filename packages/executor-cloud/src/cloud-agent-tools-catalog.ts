@@ -13,6 +13,7 @@ import { cloudGeneralToolNames } from "./cloud-general-tools.js";
 import { cloudAgentMessageTool } from "./cloud-agent-message.js";
 import { cloudAgentHandoffTool } from "./cloud-agent-handoff.js";
 import { cloudAgentMoveTool } from "./cloud-agent-move.js";
+import { CLOUD_AGENT_HELPER_TOOLS, cloudAgentHelperTools } from "./cloud-agent-helpers.js";
 import { CLOUD_HOST_STATE } from "./cloud-process-isolation.js";
 import { resolveOfficeBinPath } from "./cloud-tool-workspace.js";
 import { WORLD_ROOT } from "./workspace-paths.js";
@@ -53,9 +54,8 @@ export const cloudCatalogToolHost = (conversationId: string): ToolHost => {
   });
 };
 
-/** What differs for code in Stella's cloud: no computer use (`sky`) and no helpers of its own. */
-const CLOUD_CODE_NOTE =
-  "In Stella's cloud there is no `sky` (computer use), and `spawn_agent`, `agent_status` and `stop_agent` aren't available: ask your starter with `send_message` for a helper.";
+/** What differs for code in Stella's cloud: no computer use (`sky`). */
+const CLOUD_CODE_NOTE = "In Stella's cloud there is no `sky` (computer use).";
 
 const forCloud = (tool: ToolMetadata): ToolMetadata =>
   tool.name === "request_secure_input"
@@ -76,7 +76,7 @@ const forCloud = (tool: ToolMetadata): ToolMetadata =>
  * cut off goes into the system prompt (`codePrompt`, appended to it by the caller).
  */
 /** The agent tools a cloud worker's cells reach (`tools.<name>`), run by its turn's executor. */
-const CLOUD_CODE_AGENT_TOOLS = ["send_message", "switch_to", CONTEXT_HANDOFF_TOOL] as const;
+const CLOUD_CODE_AGENT_TOOLS = ["send_message", "switch_to", CONTEXT_HANDOFF_TOOL, ...CLOUD_AGENT_HELPER_TOOLS] as const;
 
 export const resolveCloudAgentToolCatalog = (toolHost: Pick<ToolHost, "getToolCatalog">) => {
   const byName = new Map(
@@ -88,7 +88,9 @@ export const resolveCloudAgentToolCatalog = (toolHost: Pick<ToolHost, "getToolCa
     .filter((tool): tool is ToolMetadata => Boolean(tool))
     .map(forCloud)
     // The cloud's context handoff, reached like the rest as `tools.handoff({ notes })`.
-    .concat(cloudAgentHandoffTool);
+    .concat(cloudAgentHandoffTool)
+    // Helpers of its own (`tools.spawn_agent(...)`, `tools.agent_status(...)`, `tools.stop_agent(...)`), as on a computer.
+    .concat(cloudAgentHelperTools);
   const code = byName.get("code");
   if (!code) throw new Error("The cloud tool catalog has no code tool.");
   const codeTool: ToolMetadata = {

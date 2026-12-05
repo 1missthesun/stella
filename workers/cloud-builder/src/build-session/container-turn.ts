@@ -162,6 +162,7 @@ import {
 import { agentRulesSection } from "./agent-rules.js";
 import { CLOUD_AGENT_MOVE_TOOL } from "@stella/executor-cloud/cloud-agent-move-protocol";
 import { CLOUD_AGENT_MESSAGE_TOOL } from "@stella/executor-cloud/cloud-agent-message-protocol";
+import { CLOUD_AGENT_HELPER_TOOLS } from "@stella/executor-cloud/cloud-agent-helpers-protocol";
 
 export type ContainerTurnHost = Pick<
   BuildSessionInternals,
@@ -304,7 +305,7 @@ export const buildCloudGeneralAgentSystemPrompt = (options: {
     renderStellaPrompt(WORKER_PROMPT, {
       env: "cloud",
       tools: stellaPromptTools(
-        [...cloudGeneralToolNames(), CLOUD_AGENT_MOVE_TOOL, CLOUD_AGENT_MESSAGE_TOOL],
+        [...cloudGeneralToolNames(), CLOUD_AGENT_MOVE_TOOL, CLOUD_AGENT_MESSAGE_TOOL, ...CLOUD_AGENT_HELPER_TOOLS],
         { history: true, memory: false },
       ),
     }),

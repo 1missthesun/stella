@@ -59,6 +59,7 @@ import {
 import type { AgentBackgroundWork } from "./code-wake-protocol.js";
 import { backgroundWakers, backgroundWorkOf, type AgentToolReply, type CodeKeeperRpc, type KeeperBackground, type PostReply } from "./code-keeper-protocol.js";
 import { CLOUD_AGENT_MOVE_TOOL, runCloudAgentMove } from "./cloud-agent-move.js";
+import { isCloudAgentHelperTool, runCloudAgentHelper } from "./cloud-agent-helpers.js";
 import { cloudAgentBrief, createCloudAgentHandoff } from "./cloud-agent-handoff.js";
 import { CONTEXT_HANDOFF_TOOL } from "@stella/contracts/context-handoff";
 import {
@@ -414,8 +415,10 @@ export const runAgentTurn = (
       });
       const history = input.history ?? [];
       const brief = cloudAgentBrief(history, input.prompt, history[0]?.seq === 1);
-      // The agent tools a cell calls (`tools.send_message(...)`, `tools.switch_to(...)`) run here, in this turn.
+      // The agent tools a cell calls (`tools.send_message(...)`, `tools.switch_to(...)`, `tools.spawn_agent(...)`) run here,
+      // in this turn.
       const nestedSends = new Map<string, number>();
+      const nestedHelperCalls = new Map<string, number>();
       const agentTool = async (rpc: Extract<CodeKeeperRpc, { op: "agent-tool" }>): Promise<AgentToolReply> => {
         const replyOf = (result: Awaited<ReturnType<typeof messenger.run>>): AgentToolReply =>
           result.error !== undefined
@@ -434,6 +437,15 @@ export const runAgentTurn = (
           return replyOf(await messenger.run(`${rpc.callId}#${sent}`, rpc.args));
         }
         if (rpc.name === CLOUD_AGENT_MOVE_TOOL) return replyOf(await runCloudAgentMove(postJson, input.turnId, rpc.args));
+        if (isCloudAgentHelperTool(rpc.name)) {
+          // Helpers of its own: its conversation's Stella in the cloud starts, lists and stops them for this task.
+          const key = `${rpc.name}:${rpc.callId}`;
+          const sequence = (nestedHelperCalls.get(key) ?? 0) + 1;
+          nestedHelperCalls.set(key, sequence);
+          return replyOf(
+            await runCloudAgentHelper(postJson, input.turnId, `${rpc.callId}#${rpc.name}#${sequence}`, rpc.name, rpc.args),
+          );
+        }
         return {
           text: `${rpc.name} isn't available to a task running in Stella's cloud; ask your starter with send_message.`,
           isError: true,

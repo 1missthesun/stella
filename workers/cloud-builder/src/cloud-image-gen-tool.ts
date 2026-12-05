@@ -2,13 +2,14 @@ import type { TSchema } from "@sinclair/typebox";
 import { generatedImageFileName } from "@stella/contracts/generated-image-name";
 import { primaryOutputFiles, stellaImageRequest } from "@stella/contracts/media-models";
 import type { MediaJob } from "@stella/contracts/backend/media";
-import { asNonEmptyString, type CloudMediaArtifact, type CloudMediaFailure, type CloudMediaToolContext, downloadArtifact, generatedDrivePath, runCloudMediaJob, saveGeneratedFiles, savedFilesText, throwIfAborted } from "./cloud-media-job.js";
+import { asNonEmptyString, type CloudMediaArtifact, type CloudMediaFailure, type CloudMediaToolContext, type GeneratedFile, generatedDrivePath, openArtifact, runCloudMediaJob, saveGeneratedFiles, savedFilesText, throwIfAborted } from "./cloud-media-job.js";
 import type { ReplayableAgentTool } from "./tool-replay.js";
 
 export const CLOUD_IMAGE_GEN_TOOL_NAME = "image_gen";
 
 const MAX_REFERENCE_ITEMS = 4;
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+/** Images up to this go to the drive inline; larger ones stream from storage. */
+const INLINE_LIMIT_BYTES = 8 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 30_000;
 const DRIVE_OUTPUT_PREFIX = "images";
 const REFERENCE_SIGNING_BUCKET_MS = 60 * 60_000;
@@ -253,25 +254,25 @@ export const createCloudImageGenTool = (
       hasOutputs: (output) => extractRemoteImages(output).length > 0,
       materialize: async (job, reattached) => {
         const images = extractRemoteImages(job.output);
-        const files: Array<{ path: string; name: string; contentType: string; bytes: Uint8Array }> = [];
+        const files: GeneratedFile[] = [];
         for (const [index, image] of images.entries()) {
           throwIfAborted(signal, NOUN);
-          const bytes = await downloadArtifact({
+          const opened = await openArtifact({
             fetchImpl,
             url: image.url,
-            maxBytes: MAX_IMAGE_BYTES,
+            inlineLimitBytes: INLINE_LIMIT_BYTES,
             timeoutMs: DOWNLOAD_TIMEOUT_MS,
             noun: NOUN,
             ...(signal ? { signal } : {}),
           });
-          const mimeType = sniffImageMimeType(bytes);
+          const mimeType = sniffImageMimeType(opened.head);
           if (!mimeType) throw new Error("Image artifact was partial or had an unsupported MIME type.");
           const extension = extensionForMime(mimeType);
           files.push({
             path: generatedDrivePath(context.driveRoot ? `${context.driveRoot}/${DRIVE_OUTPUT_PREFIX}` : DRIVE_OUTPUT_PREFIX, job.jobId, index, extension, job.createdAt ?? now()),
             name: generatedImageFileName({ prompt, index, count: images.length, extension }),
             contentType: mimeType,
-            bytes,
+            ...(opened.bytes ? { bytes: opened.bytes } : { stored: { url: image.url, sizeBytes: opened.sizeBytes } }),
           });
         }
         const saved = await saveGeneratedFiles({
@@ -280,7 +281,7 @@ export const createCloudImageGenTool = (
           toolCallId,
           kind: "image",
           files,
-          inlineLimitBytes: MAX_IMAGE_BYTES,
+          inlineLimitBytes: INLINE_LIMIT_BYTES,
           noun: NOUN,
           ...(signal ? { signal } : {}),
         });

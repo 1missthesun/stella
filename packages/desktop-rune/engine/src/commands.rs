@@ -584,9 +584,18 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
             }
             "window.setFullScreen" => tx.set_full_screen(v.get("on").and_then(|x| x.as_bool()).unwrap_or(true)),
             "window.center" => tx.center_window(),
-            "window.focus" => handle(st).ok_or("window not open")?.focus(),
+            "window.focus" => match handle(st) {
+                Some(h) => h.focus(),
+                // The main window held for its first content opens (and takes the focus) with it.
+                None if crate::windows::main_unopened(st.node) => {}
+                None => return Err("window not open".into()),
+            },
             "window.activate" => handle(st).ok_or("window not open")?.activate(s(&v, "token").to_owned()),
-            "window.show" => handle(st).ok_or("window not open")?.show(),
+            "window.show" => match handle(st) {
+                Some(h) => h.show(),
+                None if crate::windows::main_unopened(st.node) => {}
+                None => return Err("window not open".into()),
+            },
             "window.restore" => {
                 let h = handle(st).ok_or("window not open")?;
                 h.show();

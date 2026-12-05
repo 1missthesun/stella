@@ -95,11 +95,15 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
     gSym[APPEARANCE_REV_SYMBOL] = Number(gSym[APPEARANCE_REV_SYMBOL] ?? 0) + 1;
   });
 
-  // On Windows when a valid UI boot bundle is ready, skip the intermediate splash screen so
-  // the very first painted frame is the real loaded chat + composer UI (the window stays
-  // DWM-cloaked until first content commits). If no boot bundle exists (slow source rebuild),
-  // keep launchFrame so the main window still exists while building.
-  if (process.platform === "win32" && process.env.STELLA_RUNE_LAUNCH_FRAME !== "1" && (await ui.hasBootBundle())) {
+  // When a valid UI boot bundle is ready, skip the intermediate splash screen so the very first
+  // painted frame is the real loaded chat + composer UI: the main window stays hidden until the
+  // host shows it with the live shell (DWM-cloaked on Windows; on Linux an engine with
+  // `open-on-content` maps it only then). If no boot bundle exists (slow source rebuild), keep
+  // launchFrame so the main window still exists while building.
+  const opensOnContent =
+    process.platform === "win32" ||
+    (process.platform === "linux" && (process.env.STELLA_RUNE_ENGINE_FEATURES ?? "").split(/[\s,]+/).includes("open-on-content"));
+  if (opensOnContent && process.env.STELLA_RUNE_LAUNCH_FRAME !== "1" && (await ui.hasBootBundle())) {
     const monaSans = join(import.meta.dir, "../ui/theme/fonts/mona-sans.ttf");
     void engine.fonts({ files: [monaSans] }).catch(() => {});
     bootMark("launch-frame-skipped");
@@ -110,6 +114,7 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
   }
 
   let servicesBooted = false;
+  let mainWindow: { isVisible(): boolean } | null = null;
   if (SERVICES) {
     scopeDisposerMethod(UiEventListeners.prototype, "on");
     const { window: win } = await bootInitialHostRuntime({
@@ -117,6 +122,7 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
       exit: quit,
       bootFile: options.runtimeBootFile ?? null,
     });
+    mainWindow = win;
     const contents = win.webContents;
     const stableApi = desktopApiVault.forContents(contents);
 
@@ -193,9 +199,9 @@ export async function runHost(options: { bundled?: boolean; runtimeBootFile?: st
   bootMark("ui-loaded");
   const store = createStore(app.initialState?.() ?? {});
   const g = globalThis as any;
-  const READS = ["get", "useStore", "now", "snapshot", "pressedByKeys", "modalOpen", "peers", "computerForConversation", "nearby", "confirming"];
+  const READS = ["get", "useStore", "now", "snapshot", "pressedByKeys", "modalOpen", "peers", "computerForConversation", "nearby", "confirming", "presented"];
   const uiEngine = bridge.engineApi(bridge.request, bridge.command);
-  g.stella = scopeUiFacing({ store, useStore: makeUseStore(store), command, now, engine: uiEngine, on: onEngineEvent, windowPortal, pressedByKeys, modalOpen, setPressOnDown, setElementStyler, commitAsSwap }, READS);
+  g.stella = scopeUiFacing({ store, useStore: makeUseStore(store), command, now, engine: uiEngine, on: onEngineEvent, windowPortal, pressedByKeys, modalOpen, setPressOnDown, setElementStyler, commitAsSwap, presented: () => mainWindow?.isVisible() ?? true }, READS);
   if (servicesBooted) {
     g.stella.host = scopeUiFacing(uiHostVault.facade, READS);
     g.stella.views = scopeUiFacing(viewsHostVault.facade, ["snapshot", "isViewPath", "isShown", "logs", "syncState", "history", "previewing", "helperStatus"]);

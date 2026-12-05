@@ -23,6 +23,8 @@ declare global {
     commitAsSwap?: typeof import("../host/reconciler").commitAsSwap;
     /** Whether a modal layer (a dialog, menu, popover) is open: something that asks the user waits for none. */
     modalOpen?: () => boolean;
+    /** Whether the main window is on screen: false while a launch holds it hidden for the live shell. Absent on a host from before it. */
+    presented?: () => boolean;
     /** The runtime's default conversation, when the host runs Stella's services. */
     chat?: { conversationId: string; send(text: string): Promise<void> };
     /** Main's windows, their desktop API and message boxes, when the host runs Stella's services. */

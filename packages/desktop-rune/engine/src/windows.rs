@@ -346,6 +346,8 @@ fn size_of(p: &Props) -> (f32, f32) {
 
 /// Whether the host's tree has a main window yet.
 pub static MAIN_BOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Whether the TS host has sent anything yet (set by the bridge reader): it is up and building its first content.
+pub static HOST_SPOKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The main window opened hidden and waits for the host's first content to come on screen
 /// (`hidden_until_content`); cleared by the show that opens it.
 pub static OPENS_ON_CONTENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1116,8 +1118,41 @@ fn flush_outbox() {
     }
 }
 
+/// Whether `node` is the main window and has no native window yet: a Wayland main window held
+/// hidden for the host's first content (`hidden_until_content`) until the host shows it.
+pub fn main_unopened(node: u32) -> bool {
+    engine::read(|e| e.main_node == Some(node) && e.main_handle.is_none())
+}
+
+/// Whether the held main window's native window was asked for (`open_held_main`, the fallback open).
+pub static MAIN_OPEN_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A main window held hidden for the host's first content (`hidden_until_content`) has no window
+/// on Wayland until it shows, so no handle to show: the host's show opens it through the app, which
+/// makes the window and its surface and draws the content already there. Asked once, whatever
+/// consumed the launch's first-open claim (a quiet relaunch's fallback): the window still opens
+/// when the host later shows it. The launch's own open takes the focus as a visible window would,
+/// unless the host shows it inactive.
+#[cfg(target_os = "linux")]
+fn open_held_main(node: u32) {
+    let Some(inactive) = engine::read(|e| {
+        let n = e.tree.get(node)?;
+        (e.main_node == Some(node) && e.main_handle.is_none() && opens(&n.props)).then_some(n.props.activate == Some(false))
+    }) else {
+        return;
+    };
+    let Some(app) = crate::services::APP.get() else { return };
+    if MAIN_OPEN_ASKED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let launch = OPENS_ON_CONTENT.swap(false, std::sync::atomic::Ordering::AcqRel);
+    if launch && !inactive && !opens_inactive() { app.open() } else { app.show() }
+}
+
 /// Applies window props that can change after opening.
 fn apply_window_props(node: u32, tx: &mut Tx) {
+    #[cfg(target_os = "linux")]
+    open_held_main(node);
     let Some((p, applied, handle)) = engine::read(|e| {
         let n = e.tree.get(node)?;
         let slot = e.windows.get(&node)?;

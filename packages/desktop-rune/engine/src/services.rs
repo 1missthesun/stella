@@ -273,6 +273,18 @@ pub fn shortcut(cmd: &str, v: &Value) -> Result<Value, String> {
 /// given on the Dock icon; Windows shows its count over the main window's taskbar button in
 /// desktop-ui's badge red (`ChatMessageAlerts`' overlay), with `description` for screen readers;
 /// Linux has no badge yet.
+/// The badge asked for before the main window had a native window (see `badge`).
+#[cfg(not(target_os = "macos"))]
+static PENDING_BADGE: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+/// Gives the main window, once it has a native window, the badge asked for before it had one.
+pub fn apply_pending_badge() {
+    #[cfg(not(target_os = "macos"))]
+    if let Some(v) = PENDING_BADGE.lock().unwrap_or_else(|x| x.into_inner()).take() {
+        let _ = badge(&v);
+    }
+}
+
 pub fn badge(v: &Value) -> Result<Value, String> {
     let label = s(v, "label");
     #[cfg(target_os = "macos")]
@@ -287,7 +299,12 @@ pub fn badge(v: &Value) -> Result<Value, String> {
     #[cfg(not(target_os = "macos"))]
     {
         let count = v.get("count").and_then(|c| c.as_u64()).or_else(|| label.trim_end_matches('+').parse().ok()).unwrap_or(0);
-        let handle = crate::engine::read(|e| e.main_handle.clone()).ok_or("app.setBadge: no main window")?;
+        // A Wayland main window held for its first content has no window yet: it takes the badge
+        // when it opens (`apply_pending_badge`).
+        let Some(handle) = crate::engine::read(|e| e.main_handle.clone()) else {
+            *PENDING_BADGE.lock().unwrap_or_else(|x| x.into_inner()) = Some(v.clone());
+            return Ok(json!(cfg!(target_os = "windows")));
+        };
         let description = v.get("description").and_then(Value::as_str).filter(|d| !d.is_empty()).unwrap_or(label);
         handle.set_taskbar(rune::Taskbar::new().badge(count.min(u64::from(u32::MAX)) as u32, description).badge_color([0xE5, 0x48, 0x4D]));
         Ok(json!(cfg!(target_os = "windows")))

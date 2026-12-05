@@ -466,11 +466,12 @@ fn process_alive(pid: u32) -> bool {
 /// `audio-stream`: `audio.play {stream: true}` plays bytes as `audio.feed` hands them over (audio.rs).
 /// `local-dictation`: `dictation.*` local Phonon-2.5 speech-to-text engine on Windows and Linux (dictation.rs).
 /// `local-dictation-v2`: supports `.sphn` v2 streaming-layer models (<=100 MB RAM, <0.05 s cold load).
-/// `wake-word`: `wake.start`/`wake.stop` listen for "Hey Stella" on the default microphone (wake.rs). Space-separated.
+/// `wake-word`: `wake.start`/`wake.stop` listen for "Hey Stella" on the default microphone (wake.rs).
+/// `open-on-content`: the main window opens hidden until the host shows it, on Linux too (`hidden_until_content`). Space-separated.
 #[cfg(not(target_os = "macos"))]
-const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream local-dictation local-dictation-v2 wake-word fx-prewarm";
+const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream local-dictation local-dictation-v2 wake-word fx-prewarm open-on-content";
 #[cfg(target_os = "macos")]
-const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream wake-word fx-prewarm";
+const ENGINE_FEATURES: &str = "layer-pages mic-prepare webview-sync-safe audio-stream wake-word fx-prewarm open-on-content";
 
 /// The Rune app folder (packages/desktop-rune) the host runs from.
 pub fn rune_root() -> String {
@@ -509,7 +510,10 @@ fn spawn_ts() -> Boot {
     let (tx, rx) = mpsc::channel();
     let waker: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
     let w2 = waker.clone();
-    std::thread::Builder::new().name("ts-bridge".into()).spawn(move || protocol::read_loop_with(from_host, tx, w2, views::take_fast)).expect("bridge thread");
+    std::thread::Builder::new().name("ts-bridge".into()).spawn(move || protocol::read_loop_with(from_host, tx, w2, |ops: &mut Vec<protocol::Op>| {
+        windows::HOST_SPOKE.store(true, std::sync::atomic::Ordering::Release);
+        views::take_fast(ops)
+    })).expect("bridge thread");
     Boot { rx, to_host, child, waker }
 }
 
@@ -579,10 +583,9 @@ fn host_command(root: &str, bun: &str, host: &str, exe: Option<&std::path::Path>
 /// The main window comes on screen with the host's first content, which shows it
 /// (`apply_window_props`), not with the empty frame before it; or a second after launch when
 /// the host has sent none. On Windows Rune keeps a shown window cloaked until that frame lands,
-/// so it appears with the launch screen instead of the engine's empty dark frame. Linux windows
-/// map with their first buffer, which is the host's when it is ready in time. That first show is
+/// and a hidden Wayland window has no surface until it shows, so it appears with the host's first
+/// content (the live chat on a warm launch) instead of the engine's empty frame. That first show is
 /// the launch's open, so it takes the focus as a window opened visible would.
-#[cfg(any(target_os = "macos", windows))]
 fn hidden_until_content(mut options: rune::WindowOptions, p: &props::Props) -> rune::WindowOptions {
     if p.visible.is_some() {
         return options;
@@ -591,6 +594,15 @@ fn hidden_until_content(mut options: rune::WindowOptions, p: &props::Props) -> r
     windows::OPENS_ON_CONTENT.store(true, std::sync::atomic::Ordering::Release);
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(1));
+        // A host that is up (it has spoken) is building its first content, slowly on a busy
+        // machine: give it longer before opening the engine's empty frame, which its own
+        // hidden-until-shown window would then hide again.
+        if windows::HOST_SPOKE.load(std::sync::atomic::Ordering::Acquire) {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
+            while std::time::Instant::now() < until && !windows::MAIN_BOUND.load(std::sync::atomic::Ordering::Acquire) {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
         if !windows::MAIN_BOUND.load(std::sync::atomic::Ordering::Acquire)
             && windows::OPENS_ON_CONTENT.swap(false, std::sync::atomic::Ordering::AcqRel)
             && let Some(app) = services::APP.get()
@@ -598,6 +610,7 @@ fn hidden_until_content(mut options: rune::WindowOptions, p: &props::Props) -> r
             // An update's relaunch of a minimized or hidden Stella shows nothing until the host does.
             match windows::quiet_relaunch() {
                 Some("minimized" | "hidden") => {}
+                _ if windows::MAIN_OPEN_ASKED.swap(true, std::sync::atomic::Ordering::AcqRel) => {}
                 _ if windows::opens_inactive() => app.show(),
                 _ => app.open(),
             }
@@ -670,10 +683,10 @@ fn main() {
     }
     // Start the TS host before the window and GPU: Bun boots while Rune prewarms the GPU.
     let boot = spawn_ts();
-    // On Windows, prewarm the DX12 GPU device, Rune's WarmRenderer, and FxRenderer (frosted
-    // glass) on a background thread during the ~300 ms idle window while Bun boots, so Host::open()
-    // takes them ready instead of stalling ~150 ms between commit applied and Frame 1.
-    #[cfg(windows)]
+    // Prewarm the GPU device (DX12 on Windows, Vulkan on Linux), Rune's WarmRenderer and FxRenderer
+    // (frosted glass) on a background thread during the ~300 ms idle window while Bun boots, so
+    // Host::open() takes them ready instead of compiling pipelines before Frame 1. (macOS prewarms
+    // its Metal device in Rune's event loop; `warm_gpu` is a no-op there.)
     {
         rune::render::warm_gpu(wgpu::Features::empty());
         let root = rune_root();
@@ -743,7 +756,6 @@ fn main() {
         options.position = Some(at);
         options.logical_position = None;
     }
-    #[cfg(any(target_os = "macos", windows))]
     let options = hidden_until_content(options, &p);
     // An update's relaunch of a minimized or hidden Stella: the window maps when the host shows it.
     #[cfg(target_os = "linux")]
@@ -796,9 +808,18 @@ fn main() {
             if let Some(n) = e.main_node
                 && let Some(slot) = e.windows.get_mut(&n)
             {
+                // A main window whose native window came after its props (a Wayland window held for
+                // its first content) applies them now: visibility, a parked minimize, size limits.
+                if slot.handle.is_none() {
+                    slot.dirty = true;
+                }
                 slot.handle = Some(h);
             }
         });
+        if let Some(n) = engine::read(|e| e.main_node) {
+            engine::wake(n);
+        }
+        services::apply_pending_badge();
     })
     .on_frame_encoded(|f| {
         METRICS.lock().unwrap_or_else(|e| e.into_inner()).on_frame(f);

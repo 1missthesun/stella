@@ -36,6 +36,12 @@ export function dismissLaunchSplash(): void {
   if (phase === "exiting" || phase === "gone") return;
   clearTimeout(rescueTimer);
   reportCloudReadiness("cloud.shell-live");
+  // A launch holds the main window hidden until its page has settled (main's window manager): a
+  // splash nobody has seen goes at once, so the window never opens on it fading out.
+  if (globalThis.stella?.presented?.() === false) {
+    set("gone");
+    return;
+  }
   set("exiting");
   setTimeout(() => set("gone"), LAUNCH_SPLASH_EXIT_MS);
 }

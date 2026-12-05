@@ -15,7 +15,7 @@ export const cloudAgentToolContext = (args: {
   ...(args.allowedToolNames
     ? { allowedToolNames: [...args.allowedToolNames] }
     : {}),
-  ...(args.codeAgentTools?.length ? { codeAgentTools: args.codeAgentTools } : {}),
+  ...(args.codeAgentTools ? { codeAgentTools: args.codeAgentTools } : {}),
   executionHost: "sandbox",
   conversationId: args.threadId,
   deviceId: "cloud",

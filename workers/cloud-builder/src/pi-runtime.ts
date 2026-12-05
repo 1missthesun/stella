@@ -2162,9 +2162,9 @@ export class PiConversationRuntime {
    * The agent tools a worker's cells reach (`tools.spawn_agent`, ...), as its agent resolves them now, with their
    * schemas: the keeper's `tools.$describe` and `tools.$search` know them only from this list.
    */
-  async #codeAgentTools(threadId: string): Promise<PiRemoteToolSpec[]> {
+  async #codeAgentTools(threadId: string): Promise<PiRemoteToolSpec[] | undefined> {
     const active = this.#runOf(threadId);
-    if (!active) return [];
+    if (!active) return undefined;
     try {
       const { harness } = await this.open();
       const conversation = await harness.conversation(active.run.agentConversationId as ConversationId, BACKGROUND_CONTEXT);
@@ -2177,8 +2177,9 @@ export class PiConversationRuntime {
           parameters: JSON.parse(JSON.stringify(tool.parameters ?? {})) as Record<string, unknown>,
         }));
     } catch (error) {
+      // Unknown, not none: the keeper asks again with its next code call.
       this.#options.report(error);
-      return [];
+      return undefined;
     }
   }
 
@@ -2200,7 +2201,8 @@ export class PiConversationRuntime {
           description: tool.description,
           parameters: tool.parameters as unknown as Record<string, unknown>,
         }));
-      return answer({ ok: true, tools: listed, agentTools: await this.#codeAgentTools(held.threadId) });
+      const agentTools = await this.#codeAgentTools(held.threadId);
+      return answer({ ok: true, tools: listed, ...(agentTools ? { agentTools } : {}) });
     }
     const name = typeof payload.name === "string" ? payload.name : "";
     const callId = typeof payload.callId === "string" ? payload.callId : "";

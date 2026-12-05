@@ -21,8 +21,13 @@ use serde_json::Value as J;
 use crate::props::{C, Props};
 use crate::windows::Win;
 
-/// A drawn glass slot's look: its layer (time zeroed unless it animates), slot and read reach.
-type Look = (FxLayer, FxSlot, Option<[f32; 4]>);
+/// A drawn glass slot's look: its layer (time zeroed unless it animates), slot, read reach, and
+/// where it reads its blur (`FxRenderer::blur_place`: an atlas that grew or was trimmed under it
+/// draws it a level apart here and there).
+type Look = (FxLayer, FxSlot, Option<[f32; 4]>, Option<rune_fx::BlurPlace>);
+/// A drawn glass slot: its effect node, layer and role (a morphing menu's glass and its content
+/// lens share the node and layer).
+type SlotKey = (u32, u32, u32);
 
 const LAYER: f32 = 1.0;
 const LIGHT: f32 = 2.0;
@@ -800,13 +805,13 @@ pub struct Comp {
     ahead_for: Option<(DeviceKey, wgpu::TextureFormat)>,
     /// What each drawn glass slot looked like in the last frame, by effect node and layer: a
     /// partial frame redraws only the slots whose look changed (`Renderer::set_effect_damage`).
-    looks: HashMap<(u32, u32), Look>,
+    looks: HashMap<SlotKey, Look>,
     /// Where each drawn slot painted in the last frame (`paint_extent`), with its layer: a slot
     /// whose look changes redraws there and where it paints now, and nowhere else.
-    painted: HashMap<(u32, u32), (usize, [f32; 4])>,
+    painted: HashMap<SlotKey, (usize, [f32; 4])>,
     /// The drawn slots of the last frame in drawing order: a slot whose old place had the same
     /// slots under it clears its old extent from its own place up, any other from the bottom.
-    order: Vec<(u32, u32)>,
+    order: Vec<SlotKey>,
     /// Sliding glass velocity tracker, by element key/node (for matched pill liquid inertia).
     slides: HashMap<String, SlideTrack>,
     /// Interactive pointer-press jelly ripple states, by effect node.
@@ -2299,14 +2304,26 @@ impl Compositor<Win> for Comp {
         let clear = f.rt.clear_color();
         // A layer that draws nothing (a group member its lead draws) needs no copy, and a lens
         // reads only around what it draws: the union of its group and the path of its morph.
+        // Its blur and measure read further, all of their lane (`FxRenderer::staging_reads`):
+        // a partial frame redraws that too, or the blur takes in the last frame's finished
+        // picture past what it redrew (a glass over it, its own shadow) where the whole frame
+        // reads what lies below.
+        let join = |a: [f32; 4], b: Option<[f32; 4]>| b.map_or(a, |b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
         crate::windows::backdrop_reads(
             f.ui,
             shown
                 .iter()
                 .filter_map(|o| match (layers[o.layer].opacity > 0.0, &reaches[o.layer]) {
                     (false, _) => Some((o.instance, None)),
-                    (true, Some(r)) => Some((o.instance, Some(r.px()))),
-                    (true, None) => None,
+                    (true, Some(r)) => Some((o.instance, Some(join(r.px(), gpu.fx.staging_reads(o.layer))))),
+                    (true, None) => {
+                        // What its element asked (Rune reads a reach past its rect, or the whole
+                        // frame below 2), widened the same way.
+                        let i = f.rt.instances.get(o.instance as usize)?;
+                        let fx = gpu.fx.staging_reads(o.layer)?;
+                        let reach = i.params[0] - 2.0;
+                        (reach >= 0.0).then(|| (o.instance, Some(join([i.rect[0] - reach, i.rect[1] - reach, i.rect[0] + i.rect[2] + reach, i.rect[1] + i.rect[3] + reach], Some(fx)))))
+                    }
                 })
                 .chain(swap_at.zip(swap_word.read)),
         );
@@ -2335,12 +2352,12 @@ impl Compositor<Win> for Comp {
         // reads), redrawn, copied and presented, instead of the whole window. Swaps and lit
         // surfaces, whose drawing their slots don't bound, still draw whole frames.
         {
-            let mut looks: HashMap<(u32, u32), Look> = HashMap::with_capacity(shown.len());
-            let mut painted: HashMap<(u32, u32), (usize, [f32; 4])> = HashMap::with_capacity(shown.len());
+            let mut looks: HashMap<SlotKey, Look> = HashMap::with_capacity(shown.len());
+            let mut painted: HashMap<SlotKey, (usize, [f32; 4])> = HashMap::with_capacity(shown.len());
             let mut changed: Vec<u32> = Vec::new();
             let mut reach: Vec<(u32, [f32; 4])> = Vec::new();
             let mut offered: Vec<u32> = Vec::new();
-            let mut order: Vec<(u32, u32)> = Vec::with_capacity(shown.len());
+            let mut order: Vec<SlotKey> = Vec::with_capacity(shown.len());
             // A glass painting where its instance doesn't (its shape outside its quad, as while
             // it morphs from its button) is drawn by a partial frame only where a rectangle meets
             // its quad: its whole extent is redrawn whenever any is, and one whose quad its clip
@@ -2348,7 +2365,7 @@ impl Compositor<Win> for Comp {
             let mut unbounded = false;
             for o in &shown {
                 let Some(i) = f.rt.instances.get(o.instance as usize) else { continue };
-                let key = (effect_mark(i), i.uv[0].to_bits());
+                let key = (effect_mark(i), i.uv[0].to_bits(), i.uv[1].to_bits());
                 let below_same = self.order.get(order.len()) == Some(&key) && self.order[..order.len()] == order[..];
                 order.push(key);
                 let mut layer = layers[o.layer].clone();
@@ -2357,7 +2374,7 @@ impl Compositor<Win> for Comp {
                 }
                 let extent = paint_extent(&layer, reaches[o.layer].as_ref(), i);
                 let last = self.painted.get(&key).copied();
-                let look: Look = (layer, slots[o.layer], reaches[o.layer].as_ref().map(Reach::px));
+                let look: Look = (layer, slots[o.layer], reaches[o.layer].as_ref().map(Reach::px), gpu.fx.blur_place(o.layer));
                 let outside = past_quad(&layers[o.layer], i);
                 if outside.is_some_and(|quad_shows| !quad_shows) {
                     unbounded = true;
@@ -2385,16 +2402,26 @@ impl Compositor<Win> for Comp {
                     reach.push((0, *was));
                 }
             }
+            // A glass that came or went, or began or stopped blurring (rune-fx packs the blur
+            // atlas's lanes again), or joined a group (the chat's jump-to-latest button, still
+            // clear, into the composer's): a partial frame, which restages the glass it reaches
+            // rectangle by rectangle and draws the rest from their held lanes, draws some a level
+            // or more apart from the whole frame (the top bar's pills). That one frame draws
+            // whole. A glass whose own place, shape or frost changes redraws by itself, its new
+            // lane in its look (`FxRenderer::blur_place`).
+            let frosted = |looks: &HashMap<SlotKey, Look>, k: &SlotKey| looks.get(k).is_some_and(|l| l.3.is_some());
+            let repacked = looks.len() != self.looks.len()
+                || looks.keys().chain(self.looks.keys()).any(|k| !looks.contains_key(k) || !self.looks.contains_key(k) || frosted(&looks, k) != frosted(&self.looks, k));
             self.looks = looks;
             self.painted = painted;
             self.order = order;
             // Phones keep whole frames for moving glass (their engine may pin a Rune without
             // `set_effect_damage_within`): only a steady frame vouches there, as before.
             #[cfg(any(target_os = "ios", target_os = "android"))]
-            let exact = !moving && !layer_animating && !swapping && !swap_busy && lights.is_empty();
+            let exact = !moving && !layer_animating && !swapping && !swap_busy && lights.is_empty() && !repacked;
             // A swap's slot says itself whether it may (`swapfx::Swap::word`).
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
-            let exact = swap_vouch.is_some() && lights.is_empty() && !unbounded;
+            let exact = swap_vouch.is_some() && lights.is_empty() && !unbounded && !repacked;
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             if let (Some(true), Some(at)) = (swap_vouch, swap_at) {
                 changed.push(at);

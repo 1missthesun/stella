@@ -5,7 +5,7 @@ import type { InputKeyEvent } from "../../host/rune-jsx/props";
 import { Icon, Icons, withStroke, type IconData } from "../kit";
 import { APP_TRACKING } from "../kit/compat";
 import { chromeGlass, GlassSheen } from "../shell/glass";
-import { derive, fontSize, mix, mixOklch, useTokens } from "../theme";
+import { alpha, derive, fontSize, mix, mixOklch, useTokens } from "../theme";
 import { onPhone } from "../shell/phone";
 
 const BUTTON = 32;
@@ -195,6 +195,9 @@ export function ComposerSubmitButton({ animated = false, disabled, children, id,
   const t = useT();
   const canSubmit = !disabled;
   if (onPhone()) {
+    // Nothing to send yet: a neutral grey disk with grey ink, as the phone kit's disabledPrimary
+    // (packages/mobile-rune/ui/phone/kit.tsx), not the blue washed out; the ink keeps 3:1 on the grey.
+    const phoneSendOff = { fill: alpha(tokens.c.textStrong, tokens.dark ? 0.12 : 0.08), ink: alpha(tokens.c.textStrong, tokens.dark ? 0.48 : 0.54) };
     return (
       <box
         role="button"
@@ -205,14 +208,13 @@ export function ComposerSubmitButton({ animated = false, disabled, children, id,
         pad={PHONE_HIT_PAD}
         mx={-PHONE_HIT_PAD}
         my={-PHONE_HIT_PAD}
-        opacity={canSubmit ? 1 : 0.4}
         scale={animated && !canSubmit ? 0.92 : 1}
         motion={animated ? { dur: 0.2, bounce: 0 } : { dur: 0.15, bounce: 0 }}
         onPress={canSubmit ? onPress : undefined}
         keepsKeyboard={keepsKeyboard}
       >
-        <box id={id} w={BUTTON} h={BUTTON} center radius={BUTTON / 2} fill={tokens.c.primary}>
-          {children ?? <Icon icon={withStroke(Icons.stella.ArrowUp, phoneIcons().sendStroke)} size={phoneIcons().send} color={tokens.c.primaryForeground} />}
+        <box id={id} w={BUTTON} h={BUTTON} center radius={BUTTON / 2} fill={canSubmit ? tokens.c.primary : phoneSendOff.fill} motion={{ dur: 0.15, bounce: 0 }}>
+          {children ?? <Icon icon={withStroke(Icons.stella.ArrowUp, phoneIcons().sendStroke)} size={phoneIcons().send} color={canSubmit ? tokens.c.primaryForeground : phoneSendOff.ink} />}
         </box>
       </box>
     );

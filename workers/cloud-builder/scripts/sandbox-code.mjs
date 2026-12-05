@@ -39,7 +39,7 @@ const EXECUTOR_ENTRYPOINTS = [
   "packages/executor-cloud/src/code-keeper.ts",
   "packages/executor-cloud/src/claude-post-tool-use-hook.ts",
   "packages/executor-cloud/src/world-tree-cli.ts",
-  "packages/runtime/kernel/tools/identity-file-write-cli.ts",
+  "packages/runtime/kernel/tools/identity-file-io-cli.ts",
 ];
 
 // Native, binary, optional, or large cold-path packages stay external and resolve

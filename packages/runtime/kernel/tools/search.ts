@@ -1,4 +1,3 @@
-import { promises as fs } from "fs";
 import path from "path";
 import { spawn } from "child_process";
 import { StringDecoder } from "node:string_decoder";
@@ -8,15 +7,24 @@ import { invalidateRipgrepPathCache, resolveRipgrepPath } from "./ripgrep.js";
 import {
   expandHomePath,
   toolContextHome,
-  toPosix,
-  globToRegExp,
-  walkFiles,
-  readFileSafe,
   truncate,
   MAX_OUTPUT,
   MAX_OUTPUT_LINES,
 } from "./utils.js";
 import { isBlockedPath } from "./command-safety.js";
+import {
+  type FileSearchRequest,
+  searchFilesInProcess,
+} from "./file-search-fallback.js";
+import {
+  listDirectoryAsTask,
+  searchFilesAsTask,
+  statAsTask,
+  taskChildEnv,
+  taskIoIdentity,
+} from "./identity-file-io.js";
+import { isolateToolProcessLaunch } from "./process-isolation.js";
+import type { ToolProcessIdentity } from "./types.js";
 
 // Keep slightly more than truncate()'s display budget so truncate() still
 // observes overflow on clean line boundaries while bounding memory and stopping
@@ -41,6 +49,7 @@ const spawnRipgrepOnce = (
   args: string[],
   cwd: string,
   timeoutMs?: number,
+  identity?: ToolProcessIdentity | null,
 ) =>
   new Promise<{
     ok: boolean;
@@ -50,10 +59,21 @@ const spawnRipgrepOnce = (
     error?: string;
     enoent?: boolean;
   }>((resolve) => {
-    const child = spawn(ripgrepPath, args, {
+    // A task whose tools run in a more privileged process searches as itself: ripgrep follows a link named on its
+    // command line, so as this process it could read whatever a link in the task's workspace points at.
+    const launch = isolateToolProcessLaunch({
+      command: ripgrepPath,
+      commandArgs: args,
+      ...(identity ? { identity } : {}),
+    });
+    const child = spawn(launch.command, launch.args, {
       cwd,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      ...(identity ? { env: taskChildEnv(identity) } : {}),
+      ...(launch.nativeIdentity
+        ? { uid: launch.nativeIdentity.uid, gid: launch.nativeIdentity.gid }
+        : {}),
     });
     const stdoutDecoder = new StringDecoder("utf8");
     const stderrDecoder = new StringDecoder("utf8");
@@ -208,7 +228,7 @@ const runRipgrep = async (
       error: "ripgrep is unavailable",
     };
   }
-  let result = await spawnRipgrepOnce(ripgrepPath, args, cwd, timeoutMs);
+  let result = await spawnRipgrepOnce(ripgrepPath, args, cwd, timeoutMs, taskIoIdentity(context));
   if (result.enoent) {
     invalidateRipgrepPathCache();
     ripgrepPath = await resolveRipgrepPath(context).catch(() => null);
@@ -220,7 +240,7 @@ const runRipgrep = async (
         error: "ripgrep is unavailable",
       };
     }
-    result = await spawnRipgrepOnce(ripgrepPath, args, cwd, timeoutMs);
+    result = await spawnRipgrepOnce(ripgrepPath, args, cwd, timeoutMs, taskIoIdentity(context));
   }
   return result;
 };
@@ -344,15 +364,13 @@ const editDistance = (left: string, right: string): number => {
   return previous[right.length] ?? Math.max(left.length, right.length);
 };
 
-const findSimilarPaths = async (missingPath: string): Promise<string[]> => {
+const findSimilarPaths = async (
+  missingPath: string,
+  context?: ToolContext,
+): Promise<string[]> => {
   const parent = path.dirname(missingPath);
   const target = path.basename(missingPath).toLowerCase();
-  let entries: string[];
-  try {
-    entries = await fs.readdir(parent);
-  } catch {
-    return [];
-  }
+  const entries = await listDirectoryAsTask(context, parent);
   return entries
     .map((entry) => {
       const normalized = entry.toLowerCase();
@@ -420,11 +438,9 @@ export const handleGrep = async (
     return { error: "Path is outside the shared session workspace." };
   }
 
-  let baseStat: Awaited<ReturnType<typeof fs.stat>>;
-  try {
-    baseStat = await fs.stat(basePath);
-  } catch {
-    const similar = await findSimilarPaths(basePath);
+  const baseKind = await statAsTask(context, basePath);
+  if (!baseKind) {
+    const similar = await findSimilarPaths(basePath, context);
     return {
       error:
         `Path not found: ${basePath}` +
@@ -434,7 +450,15 @@ export const handleGrep = async (
     };
   }
 
-  const searchCwd = baseStat.isDirectory() ? basePath : path.dirname(basePath);
+  // ripgrep is given the absolute path, so its folder only matters as where it starts; a task's search starts in its
+  // own workspace rather than wherever a link in it points.
+  const ioIdentity = taskIoIdentity(context);
+  const searchCwd =
+    ioIdentity && scopedRoot
+      ? scopedRoot
+      : baseKind === "directory"
+        ? basePath
+        : path.dirname(basePath);
 
   const rgArgs: string[] = [];
   if (outputMode === "files_with_matches") rgArgs.push("-l");
@@ -476,49 +500,22 @@ export const handleGrep = async (
     };
   }
 
-  const files = baseStat.isFile() ? [basePath] : await walkFiles(basePath);
-  let regex: RegExp;
-  try {
-    regex = new RegExp(pattern, caseInsensitive ? "gi" : "g");
-  } catch (error) {
-    return {
-      error: `Invalid regular expression '${pattern}': ${(error as Error).message}. Escape metacharacters to search for literal text.`,
-    };
-  }
-  const results: string[] = [];
-
-  const globRegex = glob ? globToRegExp(toPosix(glob)) : null;
-
-  for (const file of files) {
-    if (globRegex) {
-      const rel = toPosix(path.relative(basePath, file));
-      if (!globRegex.test(rel)) continue;
-    }
-    try {
-      const read = await readFileSafe(file);
-      if (!read.ok) continue;
-      const lines = read.content.split("\n");
-      let matchCount = 0;
-      lines.forEach((line, index) => {
-        if (regex.test(line)) {
-          matchCount += 1;
-          if (outputMode === "content") {
-            results.push(`${file}:${index + 1}:${line}`);
-          }
-        }
-        regex.lastIndex = 0;
-      });
-      if (matchCount > 0) {
-        if (outputMode === "files_with_matches") {
-          results.push(file);
-        } else if (outputMode === "count") {
-          results.push(`${file}:${matchCount}`);
-        }
-      }
-    } catch {
-    }
-    if (results.length >= maxResults) break;
-  }
+  // Without ripgrep the files are walked and read here; for a task whose tools run in a more privileged process,
+  // by the task's own user (identity-file-io.ts).
+  const searchRequest: FileSearchRequest = {
+    basePath,
+    baseIsFile: baseKind === "file",
+    pattern,
+    caseInsensitive,
+    ...(glob ? { glob } : {}),
+    outputMode,
+    maxResults,
+  };
+  const searched = ioIdentity
+    ? await searchFilesAsTask(context, searchRequest)
+    : await searchFilesInProcess(searchRequest);
+  if ("error" in searched) return { error: searched.error };
+  const results = searched.results;
 
   if (results.length === 0) {
     return { result: `No matches found for pattern: ${pattern}` };

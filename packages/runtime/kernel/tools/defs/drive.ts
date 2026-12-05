@@ -9,6 +9,7 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { BackendClient, backendTokenSubject } from "@stella/contracts/backend/client";
 import type { ToolDefinition, ToolContext, ToolResult } from "../types.js";
 import { writeWorkspaceBytesNoFollow } from "../workspace-file-boundary.js";
+import { scopedFileAccess } from "../identity-file-io.js";
 import {
   DRIVE_TOOL_DESCRIPTION,
   DRIVE_TOOL_NAME,
@@ -96,10 +97,15 @@ const publishToSandbox = async (
   downloadedPath: string,
   outputPath: string,
 ): Promise<void> => {
-  const identity = context.toolProcessIdentity!;
-  const root = context.toolWorkspaceRoot ?? context.stellaDataDir!;
   const bytes = await fs.readFile(downloadedPath);
-  await writeWorkspaceBytesNoFollow(outputPath, root, bytes, {
+  const access = scopedFileAccess(context);
+  if (access) {
+    // Written by the task's own user (identity-file-io.ts), like every other file the task's tools write.
+    await access.write(outputPath, bytes, { exclusive: true });
+    return;
+  }
+  const identity = context.toolProcessIdentity!;
+  await writeWorkspaceBytesNoFollow(outputPath, context.stellaDataDir!, bytes, {
     exclusive: true,
     owner: { uid: identity.uid, gid: identity.gid },
   });

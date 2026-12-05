@@ -115,8 +115,6 @@ export type LocalCronJobRecord = {
   occurrence?: LocalCronOccurrence
   /** The last occurrence key handed out; keys only grow, so two firings never share one. */
   lastOccurrenceKey?: number
-  /** A watch's check attempt whose staged baseline is not yet settled (kept or dropped). */
-  watchCheck?: LocalWatchCheck
   /** An event watch on this computer: where its source left off, so a restart resumes instead of replaying. */
   eventCursor?: string
   /** A webhook's verification secret Stella made, on the create result only. */
@@ -140,24 +138,6 @@ export type LocalCronOccurrence = {
   /** Tries that ended without an answer (the worker went away or could not start). */
   attempts: number
   retryAtMs?: number
-}
-
-/**
- * One run of a watch's check script. The script never touches the watch's baseline: it runs from a copy of
- * itself in the attempt's own folder, beside a copy of its baseline, so whichever way it finds its state file
- * (STELLA_SCHEDULE_SCRIPT_PATH or its own path), a script left running by a host that died can only ever write
- * a copy nobody will keep. `committed` is saved in the same write as the check's outcome (its finding, or the job
- * moving on); only then is the copy put in place as the new baseline, and only over the baseline it started from.
- */
-export type LocalWatchCheck = {
-  /** Names the attempt's folder; never reused. */
-  id: string
-  /** The script the attempt ran, whose baseline (`<scriptPath>.state.json`) the copy replaces once committed. */
-  scriptPath: string
-  startedAtMs: number
-  /** sha256 of the baseline when the attempt started (null: there was none). A baseline that changed since is kept. */
-  baseline: string | null
-  committed?: boolean
 }
 
 export type LocalHeartbeatConfigRecord = {

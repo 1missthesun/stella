@@ -307,14 +307,12 @@ exist yet. cloud-builder and model-gateway bind to each other, so the very
 first deploy needs one extra step:
 
 ```bash
-cd workers/app-compiler    && bun run deploy:dev     # builds cloud apps; no public URL
-cd ../browser-gateway      && bun run deploy:dev
+cd workers/browser-gateway && bun run deploy:dev
 # First time only: comment out the BILLING entry in model-gateway's "services",
 # deploy, then restore it.
 cd ../model-gateway        && bun run deploy:dev
 cd ../cloud-builder        && bun run deploy:dev     # Docker must be running
 cd ../model-gateway        && bun run deploy:dev     # BILLING restored
-cd ../apps-host            && bun run deploy:dev
 cd ../canvas-share         && bun run deploy         # shares, 1.6
 cd ../sites-host           && bun run deploy:dev     # Stella sites, 1.6
 # telemetry is optional: cd ../telemetry && bun run deploy:dev
@@ -453,9 +451,9 @@ inherits; nothing else in the file leaves the interface. A value already in the
 process environment wins.
 
 **From source** (any platform): see `TESTING.md`. A
-backend named `<prefix>cloud-builder<suffix>` finds its Apps host by name
-(`<prefix>apps-host<suffix>`); any other backend URL also needs
-`VITE_STELLA_APPS_HOST` and `VITE_STELLA_APPS_AUTH_HOST`. Desktop telemetry is
+backend named `<prefix>cloud-builder<suffix>` finds its Apps auth host by name
+(`<prefix>apps-auth<suffix>`); any other backend URL also needs
+`VITE_STELLA_APPS_AUTH_HOST`. Desktop telemetry is
 off unless `STELLA_TELEMETRY_ENDPOINT` points at your telemetry worker
 (`https://<telemetry worker>/v1/events`); a self-hosted backend's tokens are
 never sent to Stella's. `bun install` (the Stella browser) and

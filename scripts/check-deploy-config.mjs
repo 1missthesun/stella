@@ -139,19 +139,6 @@ const check = (worker, env) => {
     }
   }
 
-  if (worker === "cloud-builder") {
-    const appCompiler = envConfig(readConfig("app-compiler"), env);
-    if (appCompiler.workers_dev !== false || appCompiler.preview_urls !== false || appCompiler.routes || appCompiler.route) {
-      problems.push("workers/app-compiler must have no public URL: workers_dev and preview_urls false, no routes.");
-    }
-    const binding = (target.services ?? []).find((service) => service.binding === "APP_COMPILER");
-    if (!binding || binding.service !== appCompiler.name) {
-      problems.push(
-        `cloud-builder APP_COMPILER service binding (${binding?.service ?? "missing"}) does not match workers/app-compiler (${appCompiler.name}).`,
-      );
-    }
-  }
-
   if (worker === "canvas-share" || (worker === "cloud-builder" && production)) {
     const share = readConfig("canvas-share");
     const shareHosts = (share.routes ?? []).map((route) => route.pattern);

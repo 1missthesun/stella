@@ -969,7 +969,6 @@ const isStellaView = (tab: DisplayTab): boolean => tab.payload?.kind === "canvas
 const warmBucketOf = (tab: DisplayTab): "skip" | "frame" | "pdf" | "image" | "media" | "light" => {
   if (isStellaView(tab)) return "skip";
   switch (tab.kind) {
-    case "app":
     case "trash":
       return "skip";
     case "canvas":

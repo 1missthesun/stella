@@ -1,7 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { memo, useCallback, useMemo, useState } from "react";
 import { driveLinkTarget, isCloudWorkspacePath } from "@stella/contracts/cloud-world-paths";
-import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
 import { maybeHandleCanvasShareUrl } from "@/features/canvas-share/open-shared-canvas";
 import { normalizedHttpUrl, openUrlInStellaBrowser } from "@/features/chat/lib/stella-web-links";
 import { openLocalPath, showOpenPathError } from "@/features/chat/lib/open-local-path";
@@ -12,7 +11,7 @@ import { translateNow } from "@/shared/i18n";
 import { derive, useTokens, type Tokens } from "../theme";
 import type { MarkdownBlockKind } from "@/shell/display/markdown-document";
 import { markdownStyle, tableWidthStyle, useCodeActions, useTableActions, type ChatText } from "../kit";
-import { fetchedImageSources, prepareChatMarkdown, stellaAppSlug, stellaFilePath } from "./markdown-source";
+import { fetchedImageSources, prepareChatMarkdown, stellaFilePath } from "./markdown-source";
 import { BUBBLE_FEATURES, CHAT_TABLE_HEADER_WEIGHT, useChatSurfaceLook } from "./chat-text";
 import { rune } from "./engine";
 import { addContextMenu } from "./context-menu";
@@ -128,8 +127,6 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
   const onLink = useCallback(
     (href: string) => {
       if (href.startsWith("#")) return onAnchor?.(href);
-      const slug = stellaAppSlug(href);
-      if (slug) return openCloudAppPanel({ appId: slug });
       const filePath = stellaFilePath(href);
       if (filePath !== null) {
         const driveEntry = driveLinkEntry(filePath, Date.now(), driveOwner);
@@ -149,8 +146,6 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
   const onLinkContextMenu = useCallback(
     ({ href, x, y }: { href: string; x: number; y: number }) => {
       addContextMenu({ x, y }, async (): Promise<MenuSection[]> => {
-        const slug = stellaAppSlug(href);
-        if (slug) return [[{ label: translateNow("contextMenu.open"), run: () => openCloudAppPanel({ appId: slug }) }]];
         const filePath = stellaFilePath(href);
         if (filePath !== null) {
           const driveEntry = driveLinkEntry(filePath, Date.now(), driveOwner);

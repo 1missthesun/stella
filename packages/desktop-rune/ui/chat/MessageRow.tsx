@@ -9,7 +9,6 @@ import { driveLinkPath, driveNameHasExtension } from "@stella/contracts/cloud-wo
 import { replyAttachmentPlacement } from "@stella/contracts/reply-attachments";
 import { isHtmlPagePath } from "@stella/contracts/page-preview";
 import { presentAssistantText } from "@stella/contracts/assistant-internal-text";
-import { extractStellaAppLinkSlugs } from "@stella/contracts/workspace-apps";
 import type { ReplyRef } from "@stella/contracts/reply-refs";
 import { pastedTextPreview, type PastedTextDescriptor } from "@/features/chat/lib/paste-context";
 import type { Attachment, ChannelEnvelope } from "@/features/chat/lib/event-transforms";
@@ -57,7 +56,6 @@ import { WelcomeMessage } from "../features/welcome/WelcomeMessage";
 import { ConnectPlanChoices } from "../features/connect-plan/ConnectPlanChoices";
 import { MessageAttachments, type LeadTile } from "./evidence/MessageAttachments";
 import { FilePills } from "./FilePills";
-import { AppPreviewCard } from "./cards/AppPreviewCard";
 import { AgentUpdateCard } from "@/features/app-source/AppSourceCards";
 import { MapRouteCards } from "./cards/MapRouteCard";
 import { OfficePreviewCard } from "./cards/OfficePreviewCard";
@@ -811,10 +809,6 @@ export const AssistantMessageRow = memo(
         ),
       );
     }, []);
-    const appLinkSlugs = useMemo(
-      () => (hasText && text.includes("stella://app/") ? extractStellaAppLinkSlugs(text) : EMPTY_STRINGS),
-      [hasText, text],
-    );
     if (!assistantRowHasVisibleContent(row)) return null;
     return (
       <col w="full" hoverGroup>
@@ -855,7 +849,6 @@ export const AssistantMessageRow = memo(
             </col>
           ) : null}
           {!hasBody && pillFiles.length > 0 ? <FilePills files={pillFiles} /> : null}
-          {appLinkSlugs.length > 0 ? appLinkSlugs.map((slug) => <AppPreviewCard key={`app:${slug}`} slug={slug} />) : null}
           {row.agentCompletion?.sections.map((section) => <AgentUpdateCard key={`update:${section.agentId}`} agentId={section.agentId} mt={hasBody ? ASSISTANT_RUN_GAP - PART_GAP : 0} />)}
           {hasMapArtifacts && row.mapArtifacts ? <MapRouteCards cards={row.mapArtifacts} /> : null}
           {row.connectPlan ? <ConnectPlanChoices conversationId={conversationId ?? null} {...(row.connectPlan.recommended ? { recommended: row.connectPlan.recommended } : {})} continueAfter /> : null}

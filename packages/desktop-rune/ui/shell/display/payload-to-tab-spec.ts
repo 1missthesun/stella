@@ -6,9 +6,6 @@ import { prefetchDisplayFileBytes } from "@/shared/hooks/use-display-file-data";
 import { MARKDOWN_PREVIEW_MAX_BYTES } from "./preview-parser";
 import { DELIMITED_PREVIEW_MAX_BYTES } from "./parse-delimited-rows";
 
-import { CloudAppViewer } from "@/apps/CloudAppViewer";
-import { cloudAppTitles } from "@/features/cloud/cloud-app-title-store";
-import { cloudAppIdFromLocation } from "@/features/cloud/open-cloud-app-panel";
 import { createElement } from "react";
 import { uiState } from "@/platform/ui-state";
 import type {
@@ -477,16 +474,6 @@ export const payloadToTabSpec = (payload: DisplayTabPayload): DisplayTabSpec => 
   return rememberInFiles(cloudSpec);
 };
 
-const appTabSpec = (id: string): DisplayTabSpec => {
-  const appId = cloudAppIdFromLocation(id) ?? id;
-  return {
-    id,
-    kind: "app",
-    title: cloudAppTitles.getSnapshot().titles[appId] || "Cloud app",
-    render: () => createElement(CloudAppViewer, { appId }),
-  };
-};
-
 const DRIVE_PREFETCH_MAX_BYTES = 32 * 1024 * 1024;
 
 const prefetchPayload = (payload: DisplayTabPayload): void => {
@@ -547,7 +534,6 @@ const prefetchPayload = (payload: DisplayTabPayload): void => {
 };
 
 registerWorkspaceDisplayPayloadAdapter({
-  appTabSpec,
   payloadToTabSpec,
   createSourceDiffTabSpec,
   prefetchPayload,

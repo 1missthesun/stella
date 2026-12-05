@@ -1,5 +1,4 @@
 import { DurableObject } from "cloudflare:workers";
-import { NEW_APPS_RETIRED, WorkspaceApps } from "./workspace-apps.js";
 import { WorldSqlStore } from "./world/store.js";
 import { dependencyBackupPrefix, type StoredDependencyBackup } from "./sandbox-dependencies.js";
 import type { DiskClass } from "./instance-size.js";
@@ -27,7 +26,6 @@ const sandboxKey = (key: string, slot: DiskClass, sandbox: string): string => `$
 
 export class WorldStore extends DurableObject<Env> {
   private readonly world: WorldSqlStore;
-  private readonly apps: WorkspaceApps;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -37,7 +35,6 @@ export class WorldStore extends DurableObject<Env> {
       Date.now,
       ctx.id.toString(),
     );
-    this.apps = new WorkspaceApps(this.world, ctx, env);
     void ctx.blockConcurrencyWhile(() => {
       this.world.initialize();
       return Promise.resolve();
@@ -184,45 +181,10 @@ export class WorldStore extends DurableObject<Env> {
     );
   }
 
-  async tool(call: WorldToolCall) {
-    const result = await (call.name === "Read" ||
-    call.name === "Grep" ||
-    call.name === "glob"
+  tool(call: WorldToolCall) {
+    return call.name === "Read" || call.name === "Grep" || call.name === "glob"
       ? this.world.tool(call)
-      : this.ctx.blockConcurrencyWhile(() => this.world.tool(call)));
-    if (
-      result.ok &&
-      call.name !== "Read" &&
-      call.name !== "Grep" &&
-      call.name !== "glob" &&
-      JSON.stringify(call.arguments).includes("stella.app.json")
-    ) {
-      const apps = await this.apps.reconcile();
-      return {
-        ...result,
-        output:
-          result.output +
-          "\nApp build status: " +
-          JSON.stringify(apps) +
-          (this.apps.refused.length > 0
-            ? `\nNot built (${this.apps.refused.join(", ")}): ${NEW_APPS_RETIRED}`
-            : ""),
-      };
-    }
-    return result;
-  }
-
-  listWorkspaceApps() {
-    return this.apps.reconcile();
-  }
-  workspaceAppPreview(slug: string, revision: string) {
-    return this.apps.preview(slug, revision);
-  }
-  putWorkspaceAppPreview(slug: string, revision: string, bytes: Uint8Array) {
-    return this.apps.putPreview(slug, revision, bytes);
-  }
-  fetchWorkspaceApp(slug: string, request: Request) {
-    return this.apps.fetch(slug, request);
+      : this.ctx.blockConcurrencyWhile(() => this.world.tool(call));
   }
 
   async checkpoint(options: { historyCursor: string }) {
@@ -342,18 +304,9 @@ export class WorldStore extends DurableObject<Env> {
     view?: WorldView,
   ) {
     await this.#viewReady(view);
-    const result = await this.ctx.blockConcurrencyWhile(() =>
+    return await this.ctx.blockConcurrencyWhile(() =>
       this.world.pushChanges(input, view),
     );
-    if (
-      result.revision !== result.previousRevision &&
-      [...input.entries.map((entry) => entry.path), ...input.deleted].some(
-        (path) =>
-          path === "stella.app.json" || path.endsWith("/stella.app.json"),
-      )
-    )
-      await this.apps.reconcile();
-    return result;
   }
 
   async pushDiff(input: {
@@ -361,12 +314,9 @@ export class WorldStore extends DurableObject<Env> {
     deleted: string[];
     baseRevision?: number;
   }) {
-    const result = await this.ctx.blockConcurrencyWhile(() =>
+    return await this.ctx.blockConcurrencyWhile(() =>
       this.world.pushDiff(input),
     );
-    if (input.entries.some((e) => e.path.endsWith("/stella.app.json")))
-      await this.apps.reconcile();
-    return result;
   }
 
   usage() {
@@ -374,19 +324,9 @@ export class WorldStore extends DurableObject<Env> {
   }
 
   async commitShell(input: Parameters<WorldSqlStore["commitShell"]>[0]) {
-    const result = await this.ctx.blockConcurrencyWhile(() =>
+    return await this.ctx.blockConcurrencyWhile(() =>
       this.world.commitShell(input),
     );
-    if (
-      result.status === "committed" &&
-      input.entries.some(
-        (entry) =>
-          entry.path === "stella.app.json" ||
-          entry.path.endsWith("/stella.app.json"),
-      )
-    )
-      await this.apps.reconcile();
-    return result;
   }
 
   async changesSince(revision: number, view?: WorldView) {

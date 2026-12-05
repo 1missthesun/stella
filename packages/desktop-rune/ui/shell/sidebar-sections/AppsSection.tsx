@@ -1,18 +1,17 @@
 import { useNavigate } from "../../app/route-store";
 import { useCallback, useEffect, useState } from "react";
-import { CloudAppsSync } from "@/features/cloud/CloudAppsSync";
-import { useCloudApps, type CloudAppsState } from "@/features/cloud/use-cloud-apps";
+import { useAuthSessionState } from "@/global/auth/hooks/use-auth-session-state";
+import { useCloudConversationSession } from "@/global/auth/hooks/use-cloud-conversation-session";
 import { useLocalOwnerMode } from "@/platform/backend/use-backend-view";
 import { useT } from "@/shared/i18n";
 import { openSignInDialogFrom } from "@/global/auth/sign-in-from";
 import { dispatchComposeText } from "@/shared/lib/stella-orb-chat";
 import type { IndexedView } from "@stella/contracts/backend/view-index";
-import { CloudAppsLibrary } from "../../apps/CloudAppsLibrary";
 import { ViewsLibrary } from "../../apps/ViewsLibrary";
 import { BuiltInApps } from "../../apps/BuiltInApps";
 import { TopInsetContext, useTopInset } from "../top-inset";
 import { useIndexedViews, viewKindOf } from "../../apps/view-kind";
-import { EmptyState, Icon, Icons, Notice, Segmented } from "../../kit";
+import { EmptyState, Icon, Icons, Segmented } from "../../kit";
 import { font, fontSize, look } from "../../theme";
 import { useAppsSection } from "../../global/shared/apps-section.styles";
 
@@ -23,17 +22,18 @@ const LOADING_REVEAL_MS = 400;
 type Shelf = "apps" | "views";
 
 /**
- * The Apps section: Apps lists the views that are apps (tools the user comes back to) and any
- * Cloud Apps; Views keeps every other view (reports, comparisons and other one-offs) to find again.
+ * The Apps section: Apps lists the views that are apps (tools the user comes back to); Views keeps every other view (reports, comparisons and other one-offs) to find again.
  * With nothing in either, it says why.
  */
 export function AppsSection() {
   const s = useAppsSection();
-  const cloudApps = useCloudApps();
+  const { hasConnectedAccount, isLoading } = useAuthSessionState();
+  const { authBootstrapStatus, retryAuthBootstrap, refreshMainConversation } = useCloudConversationSession();
   const views = useIndexedViews();
   const local = useLocalOwnerMode();
   // Signed out, this computer's own store keeps the views it made.
-  const owned = cloudApps.signedIn || local;
+  const owned = hasConnectedAccount || isLoading || local;
+  const retry = authBootstrapStatus === "failed" ? retryAuthBootstrap : refreshMainConversation;
   const [shelf, setShelf] = useState<Shelf>("apps");
   const inset = useTopInset();
   return (
@@ -42,10 +42,9 @@ export function AppsSection() {
       <col {...s.appsSectionScroll} scrollY>
         {shelf === "apps" || !owned ? <BuiltInApps /> : null}
         <TopInsetContext.Provider value={shelf === "apps" || !owned ? 0 : inset}>
-          <AppsLibraryBody state={cloudApps} owned={owned} views={views.value} viewsFailed={views.status === "error"} shelf={shelf} />
+          <AppsLibraryBody owned={owned} views={views.value} viewsFailed={views.status === "error"} retry={retry} shelf={shelf} />
         </TopInsetContext.Provider>
       </col>
-      <CloudAppsSync state={cloudApps} />
     </col>
   );
 }
@@ -75,36 +74,21 @@ function useDelayed(active: boolean, ms: number) {
   return active && elapsed;
 }
 
-function AppsLibraryBody({ state, owned, views, viewsFailed, shelf }: { state: CloudAppsState; owned: boolean; views: readonly IndexedView[] | undefined; viewsFailed: boolean; shelf: Shelf }) {
+function AppsLibraryBody({ owned, views, viewsFailed, retry, shelf }: { owned: boolean; views: readonly IndexedView[] | undefined; viewsFailed: boolean; retry: () => void; shelf: Shelf }) {
   const t = useT();
   const s = useAppsSection();
   const hasViews = (views?.length ?? 0) > 0;
-  // Views lead: the list shows as soon as they are in; Cloud Apps join below when an account still has them.
-  const loading = owned && !hasViews && state.apps.length === 0 && ((views === undefined && !viewsFailed) || (state.signedIn && state.phase === "loading"));
+  const loading = owned && !hasViews && views === undefined && !viewsFailed;
   const showLoading = useDelayed(loading, LOADING_REVEAL_MS);
 
   if (!owned) return <EmptyState motif="apps" title={t("app.apps.signedOutTitle")} body={t("app.apps.signedOutBody")} action={{ label: t("common.signIn"), icon: Icons.stella.LogIn, onClick: () => openSignInDialogFrom("capability") }} />;
-  if (hasViews || state.apps.length > 0) {
+  if (hasViews) {
     const listed = (views ?? []).filter((view) => (viewKindOf(view) === "app") === (shelf === "apps"));
-    // Cloud Apps (from before views) are apps.
-    const cloudApps = shelf === "apps" ? state.apps : [];
-    if (listed.length === 0 && cloudApps.length === 0) return shelf === "apps" ? <AppsEmpty hasViews /> : <EmptyState id="apps-views-empty" motif="views" title={t("app.apps.viewsEmptyTitle")} body={t("app.apps.viewsEmptyBody")} />;
-    return (
-      <>
-        <ViewsLibrary views={listed} />
-        {cloudApps.length > 0 ? <CloudAppsLibrary state={{ ...state, phase: "ready" } as CloudAppsState} heading={t("app.apps.cloudAppsHeading")} /> : null}
-        {state.phase === "error" ? (
-          <row {...s.appsSectionRefreshError}>
-            <Notice size="sm" role="alert" actions={[{ label: t("app.apps.retry"), onPress: state.retry }]}>
-              {t("app.apps.refreshError")}
-            </Notice>
-          </row>
-        ) : null}
-      </>
-    );
+    if (listed.length === 0) return shelf === "apps" ? <AppsEmpty hasViews /> : <EmptyState id="apps-views-empty" motif="views" title={t("app.apps.viewsEmptyTitle")} body={t("app.apps.viewsEmptyBody")} />;
+    return <ViewsLibrary views={listed} />;
   }
   if (!loading && viewsFailed) {
-    return <EmptyState motif="apps" title={t("app.apps.loadErrorTitle")} body={t("app.apps.loadErrorBody")} action={{ label: t("app.apps.retry"), icon: Icons.stella.RefreshCw, onClick: state.retry }} />;
+    return <EmptyState motif="apps" title={t("app.apps.loadErrorTitle")} body={t("app.apps.loadErrorBody")} action={{ label: t("app.apps.retry"), icon: Icons.stella.RefreshCw, onClick: retry }} />;
   }
   if (!loading) {
     return shelf === "views" ? (

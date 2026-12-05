@@ -516,7 +516,7 @@ Only rows near the viewport are built. The list must sit inside a `scrollY` box.
 **Events.**
 - `onMessage({data, targetOrigin})`: the page calls `window.ipc.postMessage(json)`, or
   `window.parent.postMessage(data, origin)` / `window.top.postMessage(…)`. Iframe-style
-  deliverables and Cloud Apps keep working unchanged.
+  deliverables keep working unchanged.
 - `onRequest({rid, scheme, url, method, headers, body})`: answer with
   `engine.webview.respond(rid, {status, headers, body})`, where `body` is a string or bytes.
 - `onNavigate({url, mainFrame})`: main-frame navigations only on Linux (from the document

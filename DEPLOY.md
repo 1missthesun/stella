@@ -95,9 +95,9 @@ What a Preview cannot do yet (Cloudflare limits, 2026-10):
   (`scheduling_policy: "durable_object"`), which Wrangler refuses under
   `previews`. Chat turns, the orchestrator, auth, billing and every HTTP or RPC
   route work. Anything that starts a container (background agents, cloud
-  shell, app builds) still needs dev.
+  shell) still needs dev.
 - **Service bindings reach the dev Workers**: model gateway, browser gateway,
-  app-compiler, telemetry. A Preview can't bind to another Worker's Preview, so a change
+  telemetry. A Preview can't bind to another Worker's Preview, so a change
   that spans cloud-builder and the gateway still needs a dev gateway deploy.
   The gateway's calls back into cloud-builder (`BillingControl`: owner
   enforcement and usage) go to **dev** cloud-builder. For a Preview's owners,
@@ -165,7 +165,7 @@ a git checkout run from source by the native launchers.
 | Phone OTA channel (`dl.stella.sh/mobile-ota/<channel>/`) | `development` | `production` |
 | Desktop | Source checkout / verify harness; dev-backend launchers read `stella-app-dev` | `stella-app-prod` upstream via launchers from R2 `launcher/stable/` |
 
-Other workers: `app-compiler`, `telemetry`, `browser-gateway`, `apps-host` (dev and prod envs),
+Other workers: `telemetry`, `browser-gateway`, `sites-host` (dev and prod envs),
 `canvas-share` (one deployment, `stellashare.app`). Which app-source namespace a
 launcher reads is set by the backend it talks to (`ARTIFACTS` binding in
 cloud-builder's `wrangler.jsonc`).
@@ -190,24 +190,12 @@ its patch or when workspaces link different copies of one patched package (two
 copies of `@earendil-works/pi-durable` in one bundle fail every cloud chat turn
 with "Not a Harness").
 
-Order: **D1 migrations → app-compiler → cloud-builder → model-gateway → the rest.** The gateway
+Order: **D1 migrations → cloud-builder → model-gateway → the rest.** The gateway
 refuses any model it has no price for, and it prices models from
 cloud-builder's catalog. When a release adds or changes a model, deploy
 cloud-builder, wait a couple of minutes for the gateway to refresh its price
 list, then deploy the gateway; skipping the wait failed dev turns for 2–4
 minutes. A deploy kills in-flight container agent turns.
-
-`app-compiler` builds cloud apps (it holds esbuild) and has no public URL:
-cloud-builder calls it over its `APP_COMPILER` Service Binding. Wrangler refuses
-a cloud-builder deploy whose app-compiler doesn't exist, so deploy it first the
-first time, and afterwards whenever `workers/app-compiler`,
-`workers/shared/workspace-app-compiler.ts` or its dependencies change. The two
-run different versions during a deploy, so change the contract in that shared
-file only in ways both can read. Rolling back cloud-builder needs nothing from
-it. While it can't answer, apps that are already open keep working, opening
-another shows "try again in a moment", and a new revision is retried up to
-five times (`workspace_app_compiler_failed` in cloud-builder's logs,
-`app_compile_unavailable` in its own).
 
 model-gateway and telemetry verify desktop sign-ins with keys from
 cloud-builder's `AuthKeys` entrypoint (service binding `AUTH_KEYS`), so
@@ -218,20 +206,18 @@ log `user_jwks_refresh_failed` with the cause.
 
 ```bash
 # dev
-cd workers/app-compiler && env -u CLOUDFLARE_API_TOKEN bun run deploy:dev
-cd ../cloud-builder && bunx wrangler d1 migrations apply stella-v2-dev --remote
+cd workers/cloud-builder && bunx wrangler d1 migrations apply stella-v2-dev --remote
 env -u CLOUDFLARE_API_TOKEN bun run deploy:dev            # cloud-builder
 cd ../model-gateway && env -u CLOUDFLARE_API_TOKEN bun run deploy:dev
-# then telemetry, browser-gateway, apps-host: bun run deploy:dev
+# then telemetry, browser-gateway, sites-host: bun run deploy:dev
 #   telemetry's counts ledger first, from workers/telemetry:
 #   bunx wrangler d1 migrations apply stella-v2-counts-dev --remote
 
 # prod
-cd workers/app-compiler && env -u CLOUDFLARE_API_TOKEN bun run deploy:production
-cd ../cloud-builder && bunx wrangler d1 migrations apply stella-v2-prod --env production --remote
+cd workers/cloud-builder && bunx wrangler d1 migrations apply stella-v2-prod --env production --remote
 env -u CLOUDFLARE_API_TOKEN bun run deploy:production
 cd ../model-gateway && env -u CLOUDFLARE_API_TOKEN bun run deploy:production
-# then telemetry, browser-gateway, apps-host: bun run deploy:production
+# then telemetry, browser-gateway, sites-host: bun run deploy:production
 #   telemetry's counts ledger first, from workers/telemetry:
 #   bunx wrangler d1 migrations apply stella-v2-counts --env production --remote
 # canvas-share (only when it changed): bun run deploy
@@ -587,7 +573,7 @@ used to verify and decrypt. With `NAME_V2` unset nothing changes.
 | Secret | With `_V2` set | Still needs the old name |
 |---|---|---|
 | `BETTER_AUTH_SECRET` | Sessions, JWKS (`$ba$2$` envelope), sign-in handoffs and Slack tokens (`v2.`) use `_V2`. `/api/auth/*` re-signs a session bearer or cookie signed with the old key before Better Auth sees it, and answers with the re-signed token in `set-auth-token`, which desktop, mobile and the website store. A session also re-signs on its daily refresh. | Bare-hex `jwks` rows and `v1.` Slack rows until the admin re-encrypt runs; session tokens not yet re-signed (any session idle 7 days has expired). |
-| `BUILDER_SERVICE_SECRET` | Service bearer, socket tickets, world capabilities, workspace-app URLs, Slack signed tokens and repo capabilities are signed with `_V2` and verified against either. Native-state integrity: the Worker and the container accept a checkpoint sealed under either key and seal the next one under `_V2`. | Capabilities issued before (12 h at most, the Slack repo capability), operator scripts that send the old bearer, native state that has not run a turn since. |
+| `BUILDER_SERVICE_SECRET` | Service bearer, socket tickets, world capabilities, Slack signed tokens and repo capabilities are signed with `_V2` and verified against either. Native-state integrity: the Worker and the container accept a checkpoint sealed under either key and seal the next one under `_V2`. | Capabilities issued before (12 h at most, the Slack repo capability), operator scripts that send the old bearer, native state that has not run a turn since. |
 | `OWNER_SECRETS_KEK` | Provider and engine credentials are written as `v2.` under `_V2`, and a `v1.` row is re-encrypted the next time it is used. A conversation's or thread's journal DEK is re-wrapped (`kek2.`) when that object next starts. | Every credential and journal not touched since. There is no sweep across owners, so keep the old KEK until one exists. |
 
 To rehearse on a Preview, `env -u CLOUDFLARE_API_TOKEN bun run preview -- rotation-secrets --name <name>`

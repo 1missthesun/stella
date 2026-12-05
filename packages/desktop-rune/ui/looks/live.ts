@@ -12,8 +12,6 @@ import { isViewPath } from "@stella/views/paths";
 import { useChatRuntime } from "@/context/use-chat-runtime";
 import { useUiState } from "@/context/ui-state";
 import { deriveTopLevelActivityTasks } from "@/features/chat/lib/event-transforms";
-import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
-import { useCloudApps } from "@/features/cloud/use-cloud-apps";
 import { useFileViewer } from "@/features/workspace-display/file-viewer-store";
 import { useDisplayTabList } from "@/features/workspace-display/tab-store";
 import type { DisplayTabKind } from "@/features/workspace-display/types";
@@ -58,7 +56,6 @@ export function useRecentlyDoneTasks(): DoneTask[] {
 export type AppRow = { key: string; title: string; icon: string | null; lit: boolean; open: () => void };
 export function useAppRows(): AppRow[] {
   const views = useIndexedViews().value;
-  const cloudApps = useCloudApps().apps;
   const viewer = useFileViewer();
   const { tabs } = useDisplayTabList();
   return useMemo(() => {
@@ -74,10 +71,9 @@ export function useAppRows(): AppRow[] {
     });
     return [
       ...all.filter((view) => viewKindOf(view) === "app").map(line),
-      ...cloudApps.map((app) => ({ key: `cloud:${app.appId}`, title: app.title, icon: null, lit: false, open: () => openCloudAppPanel(app) })),
       ...all.filter((view) => viewKindOf(view) !== "app").map(line),
     ];
-  }, [cloudApps, tabs, viewer.fileId, views]);
+  }, [tabs, viewer.fileId, views]);
 }
 
 export type FileRow = { id: string; title: string; kind: DisplayTabKind; payload?: DisplayTabPayload; tabId?: string; lit: boolean; at: number };
@@ -96,7 +92,7 @@ export function useFileRows(): FileRow[] {
     const minimized = new Set(tray.items.filter((item) => item.id !== tray.activeId).map((item) => item.id));
     const now = Date.now();
     for (const tab of tabs) {
-      if (tab.kind === "trash" || tab.kind === "app") continue;
+      if (tab.kind === "trash") continue;
       if (tab.payload?.kind === "canvas-html" && isViewPath(tab.payload.filePath)) continue;
       const open = viewer.fileId === tab.id;
       if (!open && !minimized.has(tab.id)) continue;

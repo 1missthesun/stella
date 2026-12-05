@@ -50,7 +50,6 @@ export type ServerFile = {
   urls?: {
     canvasShare?: string | null;
     sites?: string | null;
-    appsHost?: string | null;
     appsAuthHost?: string | null;
   };
 };
@@ -146,7 +145,6 @@ export const applySelfHostedServerEnv = () => {
     const origin = value ? normalizeServerOrigin(value) : null;
     if (origin && !process.env[key]?.trim()) process.env[key] = origin;
   };
-  set("VITE_STELLA_APPS_HOST", file.urls?.appsHost);
   set("VITE_STELLA_APPS_AUTH_HOST", file.urls?.appsAuthHost);
   if (file.urls?.canvasShare) {
     process.env.VITE_CANVAS_SHARE_BASE_URL = file.urls.canvasShare;
@@ -201,7 +199,6 @@ const serverFileFor = (origin: string, discovery: ServerDiscovery): ServerFile =
   urls: {
     canvasShare: discovery.urls.canvasShare,
     sites: discovery.urls.sites,
-    appsHost: discovery.urls.appsHost,
     appsAuthHost: discovery.urls.appsAuthHost,
   },
 });

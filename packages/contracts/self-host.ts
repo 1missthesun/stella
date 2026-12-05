@@ -32,7 +32,6 @@ export type ServerUrls = {
   auth: string;
   canvasShare: string | null;
   sites: string | null;
-  appsHost: string | null;
   appsAuthHost: string | null;
 };
 
@@ -188,7 +187,6 @@ export const parseServerDiscovery = (value: unknown): ServerDiscovery | null => 
       auth: str(urls.auth) ?? backend,
       canvasShare: str(urls.canvasShare),
       sites: str(urls.sites),
-      appsHost: str(urls.appsHost),
       appsAuthHost: str(urls.appsAuthHost),
     },
   };

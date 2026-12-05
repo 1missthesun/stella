@@ -51,7 +51,7 @@ const isStellaViewTab = (tab: DisplayTab): boolean =>
   tab.payload?.kind === "canvas-html" && isViewPath(tab.payload.filePath);
 
 export const categoryOfDisplayTab = (tab: DisplayTab): DockCategory => {
-  if (tab.kind === "app" || isStellaViewTab(tab)) return "apps";
+  if (isStellaViewTab(tab)) return "apps";
   if (tab.kind === "url") return "browser";
   return "files";
 };

@@ -13,7 +13,6 @@ export type WorkFileSplit = { everyday: readonly WorkFileEntry[]; other: readonl
 const KIND_CATEGORY: Partial<Record<DisplayTabKind, FileCategory>> = {
   canvas: "pages",
   url: "pages",
-  app: "pages",
   markdown: "documents",
   pdf: "documents",
   "office-document": "documents",

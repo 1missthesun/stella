@@ -1,11 +1,9 @@
 import { driveLinkPath } from "@stella/contracts/cloud-world-paths";
 import { parseFileLinkTarget } from "@stella/contracts/local-file-links";
-import { parseStellaAppUrl } from "@stella/contracts/workspace-apps";
 import { basenameOf } from "@/features/workspace-display/path-to-viewer";
 import { markdownInlineText } from "./markdown-inline-text";
 
 export const STELLA_FILE_SCHEME = "stella-file:";
-export const STELLA_APP_SCHEME = "stella-app:";
 
 const MARKDOWN_IMAGE = /!\[[^\]]*\]\(\s*<?((?:https?|data):[^)\s>]+)/gi;
 const EMPTY_IMAGE_SOURCES: Record<string, string> = {};
@@ -40,8 +38,6 @@ const link = (label: string, href: string) => `[${escapeLabel(label)}](<${href}>
 /** A Stella file link's path, from the href `prepareChatMarkdown` wrote. */
 export const stellaFilePath = (href: string): string | null => (href.startsWith(STELLA_FILE_SCHEME) ? decodeURIComponent(href.slice(STELLA_FILE_SCHEME.length)) : null);
 
-/** A Stella app link's slug, from the href `prepareChatMarkdown` wrote. */
-export const stellaAppSlug = (href: string): string | null => (href.startsWith(STELLA_APP_SCHEME) ? decodeURIComponent(href.slice(STELLA_APP_SCHEME.length)) : null);
 
 const cache = new Map<string, string>();
 const CACHE_LIMIT = 400;
@@ -147,10 +143,10 @@ function findCloseBracket(text: string, open: number, limit: number): number {
 }
 
 /**
- * The chat's Markdown pass (file and app links, hidden files, hidden
- * rules) applied to the source itself, so the engine's Markdown draws the result: file and app
- * links become `stella-file:` / `stella-app:` links with their display labels, hidden file
- * images and (optionally) horizontal rules drop out.
+ * The chat's Markdown pass (file links, hidden files, hidden rules) applied to the source itself,
+ * so the engine's Markdown draws the result: file links become `stella-file:` links with their
+ * display labels, links to retired cloud apps keep only their words, hidden file images and
+ * (optionally) horizontal rules drop out.
  *
  * Uses a single linear CommonMark-aware scanner (respecting fenced code blocks, indented code
  * blocks, inline code spans, reference definitions, and setext headings) instead of JS micromark:
@@ -280,9 +276,9 @@ export function prepareChatMarkdown(text: string, options: { hideHorizontalRules
   // Pass 2: scan non-code ranges for inline links, reference links, images, and autolinks.
   if (checkLinks || checkImages) {
     const rewriteLink = (start: number, end: number, rawLabel: string, url: string) => {
-      const slug = parseStellaAppUrl(url);
-      if (slug) {
-        edits.push({ start, end, text: link(markdownInlineText(rawLabel).trim() || slug, `${STELLA_APP_SCHEME}${encodeURIComponent(slug)}`) });
+      // Cloud apps are retired: an old reply's link to one keeps its words, without the link.
+      if (/^stella:\/\/app\//iu.test(url)) {
+        edits.push({ start, end, text: rawLabel });
         return;
       }
       const path = parseFileLinkTarget(url);

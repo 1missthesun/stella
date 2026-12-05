@@ -6,7 +6,7 @@ import { openCanvasLink } from "@/shell/display/canvas-tab/open-canvas-link";
 import { useViewerWindow } from "@/shell/workspace-stage/viewer-item-context";
 import type { CanvasFrameHost } from "./CanvasFrame";
 
-const OPENS_IN_STELLA: ReadonlySet<CanvasLink["kind"]> = new Set(["web", "drive", "device", "app"]);
+const OPENS_IN_STELLA: ReadonlySet<CanvasLink["kind"]> = new Set(["web", "drive", "device"]);
 
 const activationLapsed = (viewerWindow: Window): boolean => {
   const activation = (viewerWindow.navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;

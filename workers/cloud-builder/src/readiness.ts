@@ -16,7 +16,6 @@ export const CLOUD_BUILDER_REQUIRED_FIELDS = [
   "BUILDER_SERVICE_SECRET",
   "TURN_TIMEOUT_MS",
   "SANDBOX_IDLE_TIMEOUT_MS",
-  "APPS_HOST_BASE_URL",
   "MODEL_GATEWAY_URL",
   "CLOUD_BUILDER_PUBLIC_URL",
   "CAPABILITY_SIGNING_KEY",
@@ -126,7 +125,6 @@ const validators: Readonly<
   BUILDER_SERVICE_SECRET: isValidServiceBearerSecret,
   TURN_TIMEOUT_MS: isPositiveIntegerString,
   SANDBOX_IDLE_TIMEOUT_MS: isPositiveIntegerString,
-  APPS_HOST_BASE_URL: isHttpsOrigin,
   MODEL_GATEWAY_URL: isHttpsOrigin,
   CLOUD_BUILDER_PUBLIC_URL: isHttpsOrigin,
   CAPABILITY_SIGNING_KEY: (value) =>

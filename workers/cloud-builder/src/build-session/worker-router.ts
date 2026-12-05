@@ -1,5 +1,4 @@
 import { EMOTES_PATH } from "@stella/contracts/emotes";
-import { worldName } from "../workspace.js";
 import { Hono, type MiddlewareHandler } from "hono";
 import { TURN_BROKER_HEADERS } from "@stella/contracts/turn-credential-broker";
 import { JOURNAL_CHECKPOINT_PATH, JOURNAL_CHECKPOINT_SUMMARY_MAX_BYTES } from "@stella/contracts/journal-checkpoint";
@@ -114,7 +113,7 @@ import {
   issueSocketTicket,
   verifySocketTicket,
 } from "../socket-ticket.js";
-import { ownerGateStub, released } from "../rpc-release.js";
+import { ownerGateStub } from "../rpc-release.js";
 
 const SOCKET_HANDOFF_TIMEOUT_MS = 15_000;
 
@@ -924,7 +923,6 @@ const forwardBody = async (
   });
 
 const WORLD_KEY = "[0-9a-f]{64}:[0-9a-f]{64}";
-const APP_SLUG = "[a-z][a-z0-9-]{0,31}";
 const BROKER_SESSION_ID = "(?:[A-Za-z0-9._~-]|%3[Aa]){1,160}";
 const { tinyControl } = CLOUD_BUILDER_BODY_LIMITS;
 
@@ -958,11 +956,9 @@ app.use(async (c, next) => {
   } finally {
     const ms = Date.now() - startedAt;
     const status = c.res.status;
-    const path = c.req.path.startsWith("/workspace-apps/")
-      ? "/workspace-apps/[session]"
-      : c.req.path.startsWith("/drive-pages/")
-        ? "/drive-pages/[session]"
-        : new URL(c.req.url).pathname;
+    const path = c.req.path.startsWith("/drive-pages/")
+      ? "/drive-pages/[session]"
+      : new URL(c.req.url).pathname;
     if (
       status >= 400 ||
       ms >= SLOW_REQUEST_LOG_MS ||
@@ -1065,46 +1061,9 @@ app.get("/drive-pages/:rest{.*}", async (c) => {
   return await serveDrivePage(c.req.raw, c.env);
 });
 
-app.all("/workspace-apps/:rest{.*}", async (c) => {
-  const { serveWorkspaceApp } = await import("../workspace-app-access.js");
-  return serveWorkspaceApp(c.req.raw, c.env, c.executionCtx);
-});
-
-const listOwnerApps = async (env: Env, ownerId: string) => {
-  const [{ ownerAccess }, name] = await Promise.all([
-    import("../cloud-home-routes.js"),
-    worldName(ownerId),
-  ]);
-  const world = env.WORLDS.getByName(name);
-  await ownerAccess(env, ownerId);
-  const apps = released(await world.listWorkspaceApps());
-  return { world, apps };
-};
-app.get("/owners/me/apps", userAuth(), async (c) => {
-  const { apps } = await listOwnerApps(c.env, c.var.caller.ownerId);
-  return json({ apps });
-});
+// The phone app's store build still lists cloud apps here; they are retired, so the list is empty.
+app.get("/owners/me/apps", userAuth(), (c) => json({ apps: [] }));
 app.all("/owners/me/apps", methodNotAllowed("Method not allowed"));
-app.post(`/owners/me/apps/:slug{${APP_SLUG}}/session`, userAuth(), async (c) => {
-  const { ownerId } = c.var.caller;
-  const slug = c.req.param("slug");
-  const { apps } = await listOwnerApps(c.env, ownerId);
-  if (!apps.some((app) => app.slug === slug && app.status === "ready"))
-    return json({ error: "App not found" }, 404);
-  const { mintWorkspaceAppAccess } = await import("../workspace-app-access.js");
-  return json(await mintWorkspaceAppAccess(c.env, ownerId, slug));
-});
-app.all(`/owners/me/apps/:slug{${APP_SLUG}}/session`, methodNotAllowed("Method not allowed"));
-app.get(`/owners/me/apps/:slug{${APP_SLUG}}/preview`, userAuth(), async (c) => {
-  const { ownerId } = c.var.caller;
-  const slug = c.req.param("slug");
-  const { world, apps } = await listOwnerApps(c.env, ownerId);
-  const app = apps.find((entry) => entry.slug === slug && entry.status === "ready");
-  if (!app) return json({ error: "App not found" }, 404);
-  const { serveWorkspaceAppPreview } = await import("../workspace-app-access.js");
-  return await serveWorkspaceAppPreview(c.env, ownerId, app, world);
-});
-app.all(`/owners/me/apps/:slug{${APP_SLUG}}/preview`, methodNotAllowed("Method not allowed"));
 
 app.use(mount(handleBackendRoute));
 app.use(

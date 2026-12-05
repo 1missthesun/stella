@@ -72,7 +72,6 @@
     "SANDBOX_SNAPSHOTS": "0",
     "WORKSPACE_SAVE_EXPIRY_DAYS": "30",
     "AGENT_SPARES": "1",
-    "APPS_HOST_BASE_URL": "https://stella-v2-apps-host-dev.fromyou.workers.dev",
     "STELLA_TEST_ACCOUNTS": "1",
     "STELLA_LOCAL_DEV_ORIGINS": "1",
     "SLACK_ENVIRONMENTS": "1",
@@ -135,11 +134,6 @@
       "binding": "MODEL_GATEWAY_CONTROL",
       "service": "stella-v2-model-gateway-dev",
       "entrypoint": "ModelGatewayControl",
-    },
-    {
-      "binding": "APP_COMPILER",
-      "service": "stella-v2-app-compiler-dev",
-      "entrypoint": "AppCompiler",
     },
   ],
   "r2_buckets": [
@@ -305,7 +299,6 @@
       "ORCHESTRATOR_IDLE_TIMEOUT_MS": "120000",
       "SANDBOX_SNAPSHOTS": "0",
       "WORKSPACE_SAVE_EXPIRY_DAYS": "30",
-      "APPS_HOST_BASE_URL": "https://stella-v2-apps-host-dev.fromyou.workers.dev",
       "STELLA_TEST_ACCOUNTS": "1",
       "STELLA_LOCAL_DEV_ORIGINS": "1",
       "STELLA_DEPLOYMENT_IDENTITY": "dev:outgoing-bulldog-865",
@@ -368,11 +361,6 @@
         "binding": "MODEL_GATEWAY_CONTROL",
         "service": "stella-v2-model-gateway-dev",
         "entrypoint": "ModelGatewayControl",
-      },
-      {
-        "binding": "APP_COMPILER",
-        "service": "stella-v2-app-compiler-dev",
-        "entrypoint": "AppCompiler",
       },
     ],
     "r2_buckets": [
@@ -482,7 +470,6 @@
         "ORCHESTRATOR_IDLE_TIMEOUT_MS": "120000",
         "SANDBOX_SNAPSHOTS": "0",
         "WORKSPACE_SAVE_EXPIRY_DAYS": "30",
-        "APPS_HOST_BASE_URL": "https://stella-v2-apps-host-basic-nightingale-118.fromyou.workers.dev",
         "ENABLE_DEV_ACCEPTANCE_PROBES": "1",
         "STELLA_DEPLOYMENT_IDENTITY": "preview:basic-nightingale-118",
         "EMOTES_ALLOWLIST": "*",
@@ -529,11 +516,6 @@
           "binding": "MODEL_GATEWAY_CONTROL",
           "service": "stella-v2-model-gateway-dev",
           "entrypoint": "ModelGatewayControl",
-        },
-        {
-          "binding": "APP_COMPILER",
-          "service": "stella-v2-app-compiler-dev",
-          "entrypoint": "AppCompiler",
         },
       ],
       "r2_buckets": [
@@ -700,7 +682,6 @@
         "SANDBOX_SNAPSHOTS": "0",
         "WORKSPACE_SAVE_EXPIRY_DAYS": "30",
         "AGENT_SPARES": "1",
-        "APPS_HOST_BASE_URL": "https://stella-v2-apps-host-prod.fromyou.workers.dev",
         "STELLA_DEPLOYMENT_IDENTITY": "prod:intent-jackal-330",
         "EMOTES_ALLOWLIST": "YO37UNsYgROem44FgOavjzVRSaixgopa",
         "APP_BUNDLE_MANIFEST_URL": "https://dl.stella.sh/app-bundles/stella-app-prod/app-bundle.json",
@@ -763,11 +744,6 @@
           "binding": "MODEL_GATEWAY_CONTROL",
           "service": "stella-v2-model-gateway",
           "entrypoint": "ModelGatewayControl",
-        },
-        {
-          "binding": "APP_COMPILER",
-          "service": "stella-v2-app-compiler-prod",
-          "entrypoint": "AppCompiler",
         },
       ],
       "r2_buckets": [

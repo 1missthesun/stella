@@ -214,6 +214,7 @@ const validatePrefix = (prefix) => {
 
 const names = (prefix) => ({
   workers: {
+    // Retired workers: only teardown still looks for them, on servers deployed before they went.
     appCompiler: `${prefix}-app-compiler`,
     cloudBuilder: `${prefix}-cloud-builder`,
     modelGateway: `${prefix}-model-gateway`,
@@ -397,7 +398,6 @@ const urlsFor = (subdomain) => {
   return {
     backend: at(N.workers.cloudBuilder),
     modelGateway: at(N.workers.modelGateway),
-    appsHost: at(N.workers.appsHost),
     canvasShare: at(N.workers.canvasShare),
     sites: at(N.workers.sites),
   };
@@ -453,7 +453,6 @@ const buildConfigs = (state, { billing }) => {
   ]) delete vars[key];
   Object.assign(vars, {
     TELEMETRY_ENVIRONMENT: "production",
-    APPS_HOST_BASE_URL: urls.appsHost,
     MODEL_GATEWAY_URL: urls.modelGateway,
     CAPABILITY_SIGNING_KID: CAPABILITY_KID,
     CLOUD_BUILDER_PUBLIC_URL: urls.backend,
@@ -478,7 +477,6 @@ const buildConfigs = (state, { billing }) => {
   cb.services = (cb.services ?? [])
     .filter((service) => service.binding !== "TELEMETRY")
     .map((service) => {
-      if (service.binding === "APP_COMPILER") return { ...service, service: N.workers.appCompiler };
       if (service.binding === "BROWSER_GATEWAY") return { ...service, service: N.workers.browserGateway };
       if (service.binding.startsWith("MODEL_GATEWAY")) return { ...service, service: N.workers.modelGateway };
       throw new Fatal(`cloud-builder has a service binding this script doesn't know: ${service.binding}. Update scripts/selfhost.mjs.`);
@@ -547,20 +545,10 @@ const buildConfigs = (state, { billing }) => {
   if (mg.secrets?.required) mg.secrets.required = mg.secrets.required.filter((name) => name !== "OPENROUTER_API_KEY");
   configs["model-gateway"] = mg;
 
-  const ac = commonWorker(absolutize("app-compiler", readWorkerConfig("app-compiler")), N.workers.appCompiler);
-  ac.workers_dev = false;
-  ac.preview_urls = false;
-  configs["app-compiler"] = ac;
-
   const bg = commonWorker(absolutize("browser-gateway", readWorkerConfig("browser-gateway")), N.workers.browserGateway);
   bg.workers_dev = false;
   bg.r2_buckets = (bg.r2_buckets ?? []).map((bucket) => ({ ...bucket, bucket_name: N.r2.browserProfiles }));
   configs["browser-gateway"] = bg;
-
-  const ah = commonWorker(absolutize("apps-host", readWorkerConfig("apps-host")), N.workers.appsHost);
-  ah.workers_dev = true;
-  ah.services = (ah.services ?? []).map((service) => ({ ...service, service: N.workers.cloudBuilder }));
-  configs["apps-host"] = ah;
 
   const cs = commonWorker(absolutize("canvas-share", readWorkerConfig("canvas-share")), N.workers.canvasShare);
   cs.workers_dev = true;
@@ -1244,7 +1232,6 @@ const deployEverything = async (state, { first, waitForPrices }) => {
   const secrets = await planSecrets(state, files);
   files = writeConfigs(buildConfigs(state, { billing: true }));
   await migrate(state, files);
-  await deployWorker(state, "app-compiler", files["app-compiler"], { label: "app-compiler (cloud app build worker)" });
   await deployWorker(state, "browser-gateway", files["browser-gateway"], { secrets: secrets["browser-gateway"], label: "browser-gateway (cloud browser)" });
   const builderLive = await workerExists(state.accountId, N.workers.cloudBuilder);
   if (!builderLive) {
@@ -1260,7 +1247,6 @@ const deployEverything = async (state, { first, waitForPrices }) => {
     await sleep(120_000);
   }
   await deployWorker(state, "model-gateway", files["model-gateway"], { secrets: secrets["model-gateway"], label: "model-gateway" });
-  await deployWorker(state, "apps-host", files["apps-host"], { label: "apps-host (your apps)" });
   await deployWorker(state, "canvas-share", files["canvas-share"], { secrets: secrets["canvas-share"], label: "share (canvas share links)" });
   await deployWorker(state, "sites-host", files["sites-host"], { label: "sites (Stella sites)" });
   state.deployed = { commit: release.commit, at: new Date().toISOString() };

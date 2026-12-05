@@ -10,8 +10,6 @@ import { displaySearchStore } from "@/features/workspace-display/display-search-
 import { useWorkFileEntries } from "@/features/workspace-display/work-files";
 import { splitWorkFiles } from "@/features/workspace-display/file-kinds";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
-import { useCloudApps } from "@/features/cloud/use-cloud-apps";
-import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
 import type { DisplayTabKind } from "@/features/workspace-display/types";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { LibraryRows } from "../../apps/LibraryRows";
@@ -167,7 +165,7 @@ function FilesPopoverBody({ onClose }: { onClose: () => void }) {
       [payload?.cloudDrivePath, filePath, payload && "filePath" in payload ? String(payload.filePath) : undefined].filter((p): p is string => !!p);
 
     for (const tab of displayItems) {
-      if (tab.kind === "trash" || tab.kind === "app") continue;
+      if (tab.kind === "trash") continue;
       if (tab.payload?.kind === "canvas-html" && isViewPath(tab.payload.filePath)) continue;
       const isOpen = viewer.fileId === tab.id;
       const isMin = minimizedIds.has(tab.id);
@@ -266,7 +264,6 @@ function AppsPopoverBody({ onClose }: { onClose: () => void }) {
   const t = useTokens();
   const l = dockLook(t);
   const views = useIndexedViews().value ?? [];
-  const cloudApps = useCloudApps();
   const viewer = useFileViewer();
   const { tabs: displayItems } = useDisplayTabList();
   const tray = useMinimizedTray();
@@ -313,7 +310,7 @@ function AppsPopoverBody({ onClose }: { onClose: () => void }) {
     </LibraryRows>
   );
 
-  const hasAny = appsList.length > 0 || viewsList.length > 0 || cloudApps.apps.length > 0;
+  const hasAny = appsList.length > 0 || viewsList.length > 0;
 
   return (
     <col w="full" pad={8} gap={1}>
@@ -342,19 +339,7 @@ function AppsPopoverBody({ onClose }: { onClose: () => void }) {
         ))}
         {hasAny ? <box w="full" h={1} my={4} fill={l.sep} /> : null}
         {viewRows(appsList)}
-        {cloudApps.apps.map((app) => (
-          <PopoverItem
-            key={app.appId}
-            id={`dock-cloud-app-${app.appId}`}
-            icon={Icons.stella.AppWindowMac}
-            title={app.title}
-            onPress={() => {
-              onClose();
-              openCloudAppPanel(app);
-            }}
-          />
-        ))}
-        {(appsList.length > 0 || cloudApps.apps.length > 0) && viewsList.length > 0 ? (
+        {appsList.length > 0 && viewsList.length > 0 ? (
           <box w="full" h={1} my={4} fill={l.sep} />
         ) : null}
         {viewRows(viewsList)}

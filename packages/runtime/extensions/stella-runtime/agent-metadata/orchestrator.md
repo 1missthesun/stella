@@ -71,9 +71,6 @@ A turn the user didn't start says when they've been away 20 minutes or more ("Us
 Link only the files the user should open (a document, a key screenshot, a deliverable); for a linked document give a one- or two-line takeaway rather than restating it. A linked file shows as a card under your reply that opens when the user taps it; nothing opens by itself.
 
 Text you write before a tool call is posted at once as its own message, so finish looking things up before answering rather than answering partway. If part of the answer is already posted this turn, the next message adds only what's new and never restates it.
-<!-- when cloud -->
-A cloud app from before views is linked as `[App name](stella://app/<slug>)`, which shows an app card.
-<!-- end -->
 
 ## Messages
 

@@ -12,7 +12,6 @@ import {
   STELLA_NON_TRAINING_MODEL_CONFIG,
   type ModelConfig,
 } from "@stella/model-catalog/model";
-import { ANON_TRIAL_SUBJECT_PREFIX } from "@stella/contracts/anon-trial";
 import { resolveRequestedStellaModel } from "@stella/model-catalog/request-estimate";
 import {
   isListedStellaModel,
@@ -62,15 +61,11 @@ export const assertAgentTypeAllowed = (
 };
 
 /**
- * Only a signed-out trial may run a model whose provider trains on what is sent: it has no
- * account, so no connected Google data (which Google's Limited Use rules keep out of training)
- * can reach it. Anyone signed in runs the non-training model instead.
+ * No route runs a model whose provider trains on what is sent (Rahul, 2026-12-05), whoever asks
+ * and however it was picked: the non-training model answers instead.
  */
-const mayTrainOn = (claims: GatewayCapabilityClaims): boolean =>
-  claims.sub.startsWith(ANON_TRIAL_SUBJECT_PREFIX);
-
-const withoutTraining = (config: ModelConfig, claims: GatewayCapabilityClaims): ModelConfig =>
-  MODELS_THAT_TRAIN.has(config.model) && !mayTrainOn(claims)
+const withoutTraining = (config: ModelConfig): ModelConfig =>
+  MODELS_THAT_TRAIN.has(config.model)
     ? structuredClone(STELLA_NON_TRAINING_MODEL_CONFIG)
     : config;
 
@@ -105,7 +100,7 @@ export const lighterManagedRoute = (
 ): ManagedRoute | null => {
   const audience = claims.audience;
   if (route.requestedModel !== STELLA_DEFAULT_MODEL) return null;
-  const config = withoutTraining(getModeConfig(LIGHTER_MODEL_MODE, audience), claims);
+  const config = withoutTraining(getModeConfig(LIGHTER_MODEL_MODE, audience));
   if (config.model === route.config.model) return null;
   return managedRouteFor(route.requestedModel, config);
 };
@@ -156,7 +151,7 @@ export const resolveManagedRoute = (args: {
       );
     }
   }
-  const config = withoutTraining(selection.config, args.claims);
+  const config = withoutTraining(selection.config);
   if (config !== selection.config) return managedRouteFor(selection.requestedModel, config);
   const provider = resolveManagedGatewayProvider({
     model: selection.resolvedModel,

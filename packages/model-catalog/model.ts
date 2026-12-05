@@ -147,17 +147,17 @@ export const MUSE_EMBER_MAX_OUTPUT_TOKENS = 131_072;
 export const MUSE_EMBER_OPENROUTER_PROVIDERS = ["google-vertex/global", "meta"] as const;
 
 /**
- * Muse Ember, still selectable and served to conversations already on it. Max is its
- * top effort (Artificial Analysis Intelligence Index 36.1 at max, 34.2 at
- * xhigh). On Stella's short, heavily cached steps it reasons ~100-250 tokens a
- * call, so max costs ~18% more per call than medium.
+ * Stella's own model (Starter AI, Free, signed out or in, and every plan's tasks) since
+ * 2026-12-05, at high effort (Rahul). Google Vertex through OpenRouter first; neither Vertex nor
+ * Meta's own Ember endpoint trains on what is sent. Fallbacks, in order: Standard Spark, then
+ * GPT-6 Luna (`STELLA_PICKED_MODEL_FALLBACKS`).
  */
 const MUSE_EMBER_MODEL_CONFIG: ModeConfig = {
   model: MUSE_EMBER_MODEL,
   managedGatewayProvider: "openrouter",
   api: "openai-completions",
   maxOutputTokens: MUSE_EMBER_MAX_OUTPUT_TOKENS,
-  providerOptions: { openai: { reasoningEffort: "max" } },
+  providerOptions: { openai: { reasoningEffort: "high" } },
 };
 
 export const MUSE_SPARK_1_3_CONTRIBUTOR_MODEL = "meta/muse-spark-1.3-contributor";
@@ -171,14 +171,9 @@ export const MUSE_SPARK_1_3_CONTRIBUTOR_MAX_OUTPUT_TOKENS = 65_536;
 export const MUSE_SPARK_1_3_CONTRIBUTOR_OPENROUTER_PROVIDERS = ["meta"] as const;
 
 /**
- * Stella's own model since 2026-12-04, at high effort, on Meta's Model API directly. The gateway
- * runs it only for signed-out trials (`MODELS_THAT_TRAIN`); signed-in accounts get
- * `STELLA_NON_TRAINING_MODEL_CONFIG`. Contributor mode (Rahul, 2026-12-04): Meta may train on what is
- * sent, in exchange for ~12x lower prices than Standard ($1.25/$4.25), which made an App cost a
- * user $0.50-1.30; the privacy policy says so. Meta's team limit for it is 150 requests and 3M
- * tokens a minute (Standard: 3,000 / 4M); past it the fallbacks answer. Fallbacks, in order:
- * the same model through OpenRouter (`MANAGED_MODEL_FALLBACKS`), then Muse Ember, then GPT-6 Luna
- * (`STELLA_PICKED_MODEL_FALLBACKS`).
+ * Contributor mode: Meta may train on what is sent. Stella's model for signed-out trials on
+ * 2026-12-04 only; no route runs it now (`MODELS_THAT_TRAIN`), and it stays priced so that
+ * day's usage still resolves.
  */
 const MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG: ModeConfig = {
   model: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL,
@@ -215,14 +210,10 @@ const MUSE_SPARK_1_3_MODEL_CONFIG: ModeConfig = {
   providerOptions: { openai: { reasoningEffort: "high" } },
 };
 
-/** Models whose provider may train on what is sent. Only signed-out trials are routed to them. */
+/** Models whose provider may train on what is sent. The gateway never runs them. */
 export const MODELS_THAT_TRAIN: ReadonlySet<string> = new Set([MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]);
 
-/**
- * What a signed-in account gets where Stella would pick a model that trains: Muse Ember (Vertex
- * first; Meta's Ember endpoint is Standard mode), then Standard Spark, then GPT-6 Luna. An account
- * may have Google data connected, which Google's Limited Use rules keep out of model training.
- */
+/** What runs in place of a model that trains: Muse Ember, then Standard Spark, then GPT-6 Luna. */
 export const STELLA_NON_TRAINING_MODEL_CONFIG: ModelConfig = structuredClone(MUSE_EMBER_MODEL_CONFIG);
 
 export const GPT_6_1_TERRA_MODEL = "openai/gpt-6.1-terra";
@@ -429,17 +420,17 @@ type InternalModelConfigKey = keyof typeof INTERNAL_MODEL_CONFIGS;
 type TaskModelSelection = ModelMode | InternalModelConfigKey;
 
 const BASE_MODE_CONFIGS: Record<ModelMode, ModeConfig> = {
-  standard: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
-  priority: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
-  light: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
-  builder: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
-  designer: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
-  vision: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
-  max: MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG,
+  standard: MUSE_EMBER_MODEL_CONFIG,
+  priority: MUSE_EMBER_MODEL_CONFIG,
+  light: MUSE_EMBER_MODEL_CONFIG,
+  builder: MUSE_EMBER_MODEL_CONFIG,
+  designer: MUSE_EMBER_MODEL_CONFIG,
+  vision: MUSE_EMBER_MODEL_CONFIG,
+  max: MUSE_EMBER_MODEL_CONFIG,
 };
 
 /**
- * Paid plans' smarter model is the "standard" mode. "light" stays Muse Spark
+ * Paid plans' smarter model is the "standard" mode. "light" stays Muse Ember
  * everywhere: Starter AI and Free run on it, every plan's tasks run on it, and
  * paid plans start new conversations on it near a limit.
  */

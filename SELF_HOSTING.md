@@ -334,6 +334,12 @@ request and then daily.
 For prod, repeat 1.3–1.5 with the prod names, `--env production`, and the
 `deploy:production` scripts.
 
+Upgrading a server deployed before cloud apps were retired: its
+`<prefix>-apps-host` and `<prefix>-app-compiler` workers keep running their
+last build. Turn off their routes and workers.dev URL in the Cloudflare
+dashboard; leave their Durable Object storage in place. `destroy` still
+removes them.
+
 ### 1.6 Owner mode, devices and sharing
 
 A personal server runs in **owner mode**: var `STELLA_OWNER_MODE = "1"` on

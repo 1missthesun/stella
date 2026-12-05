@@ -30,6 +30,8 @@ const routeTree: RouteTree = {
       validateSearch: (search: Search): ChatSearch => (typeof search.c === "string" ? { c: search.c } : {}),
     },
     { path: "/apps" },
+    // Cloud apps are retired; a route saved by an older build lands in chat.
+    { path: "/apps/$slug", redirect: () => ({ to: "/chat" }) },
     { path: "/billing", component: BillingScreen as unknown as () => null },
     {
       path: "/settings",

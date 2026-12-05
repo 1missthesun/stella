@@ -34,6 +34,17 @@ const fileLabel = (path: string): string => {
 const escapeLabel = (label: string) => label.replace(/[\\[\]]/g, (c) => `\\${c}`);
 
 const link = (label: string, href: string) => `[${escapeLabel(label)}](<${href}>)`;
+const plainText = (text: string) => text.replace(/[\\`*_[\]<>!#|~&]/g, (c) => `\\${c}`);
+const retiredAppLabel = (rawLabel: string, url: string): string => {
+  const label = markdownInlineText(rawLabel).replace(/\s+/g, " ").trim();
+  if (label) return label;
+  const slug = url.replace(/^stella:\/\/app\//iu, "").split(/[/?#]/)[0] ?? "";
+  try {
+    return decodeURIComponent(slug);
+  } catch {
+    return slug;
+  }
+};
 
 /** A Stella file link's path, from the href `prepareChatMarkdown` wrote. */
 export const stellaFilePath = (href: string): string | null => (href.startsWith(STELLA_FILE_SCHEME) ? decodeURIComponent(href.slice(STELLA_FILE_SCHEME.length)) : null);
@@ -278,7 +289,7 @@ export function prepareChatMarkdown(text: string, options: { hideHorizontalRules
     const rewriteLink = (start: number, end: number, rawLabel: string, url: string) => {
       // Cloud apps are retired: an old reply's link to one keeps its words, without the link.
       if (/^stella:\/\/app\//iu.test(url)) {
-        edits.push({ start, end, text: rawLabel });
+        edits.push({ start, end, text: plainText(retiredAppLabel(rawLabel, url)) });
         return;
       }
       const path = parseFileLinkTarget(url);

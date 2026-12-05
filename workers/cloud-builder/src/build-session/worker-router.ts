@@ -956,9 +956,12 @@ app.use(async (c, next) => {
   } finally {
     const ms = Date.now() - startedAt;
     const status = c.res.status;
-    const path = c.req.path.startsWith("/drive-pages/")
-      ? "/drive-pages/[session]"
-      : new URL(c.req.url).pathname;
+    // Old app links still arrive through the retired apps host and carry a bearer in their path.
+    const path = c.req.path.startsWith("/workspace-apps/")
+      ? "/workspace-apps/[session]"
+      : c.req.path.startsWith("/drive-pages/")
+        ? "/drive-pages/[session]"
+        : new URL(c.req.url).pathname;
     if (
       status >= 400 ||
       ms >= SLOW_REQUEST_LOG_MS ||

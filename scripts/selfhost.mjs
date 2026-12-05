@@ -214,14 +214,16 @@ const validatePrefix = (prefix) => {
 
 const names = (prefix) => ({
   workers: {
-    // Retired workers: only teardown still looks for them, on servers deployed before they went.
-    appCompiler: `${prefix}-app-compiler`,
     cloudBuilder: `${prefix}-cloud-builder`,
     modelGateway: `${prefix}-model-gateway`,
     browserGateway: `${prefix}-browser-gateway`,
-    appsHost: `${prefix}-apps-host`,
     canvasShare: `${prefix}-share`,
     sites: `${prefix}-sites`,
+  },
+  // Only teardown looks for these, on servers deployed before they were retired.
+  retiredWorkers: {
+    appCompiler: `${prefix}-app-compiler`,
+    appsHost: `${prefix}-apps-host`,
   },
   container: `${prefix}-cloud-builder-sandbox-do`,
   d1: `${prefix}-db`,
@@ -1530,7 +1532,7 @@ const destroy = async () => {
   const state = readState(accountId);
   const found = [];
   const scripts = await cfList(`/accounts/${accountId}/workers/scripts`);
-  const workerNames = Object.values(N.workers).filter((name) => scripts.some((script) => script.id === name));
+  const workerNames = [...Object.values(N.workers), ...Object.values(N.retiredWorkers)].filter((name) => scripts.some((script) => script.id === name));
   for (const name of workerNames) found.push(`worker ${name}`);
   const apps = await cf("GET", `/accounts/${accountId}/containers/applications`);
   const containerApps = (apps.ok ? apps.json.result ?? [] : []).filter(
@@ -1568,7 +1570,7 @@ const destroy = async () => {
       if (!res.ok) problems.push(`queue ${queue.queue_name} consumer: ${cfErrors(res)}`);
     }
   }
-  for (const name of [N.workers.sites, N.workers.canvasShare, N.workers.appsHost, N.workers.modelGateway, N.workers.cloudBuilder, N.workers.browserGateway, N.workers.appCompiler]) {
+  for (const name of [N.workers.sites, N.workers.canvasShare, N.retiredWorkers.appsHost, N.workers.modelGateway, N.workers.cloudBuilder, N.workers.browserGateway, N.retiredWorkers.appCompiler]) {
     if (!workerNames.includes(name)) continue;
     const res = await cf("DELETE", `/accounts/${accountId}/workers/scripts/${name}?force=true`);
     if (!res.ok) problems.push(`worker ${name}: ${cfErrors(res)}`);

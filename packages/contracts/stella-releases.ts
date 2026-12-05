@@ -282,6 +282,7 @@ export const stellaReleases: readonly StellaRelease[] = [
       "An update that arrives while Stella is minimized keeps it minimized, and one that arrives while it's behind other windows keeps it there.",
       "Stella uses less memory and power, and hands its graphics memory back after it's been hidden for a while.",
       "What's New shows each demo under the change it's about.",
+      "The Meet Stella guide that welcomes new users has been redesigned, and you can try Stella right from it.",
       "Usage counts are only sent while you're signed in or using Stella's own AI. The privacy policy now says so, and it no longer mentions a Google Ads tag.",
     ],
   },  {

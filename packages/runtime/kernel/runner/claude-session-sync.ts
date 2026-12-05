@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 import { promises as fs } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { BackendRequestError } from "@stella/contracts/backend/client";
+import { backoff } from "@stella/contracts/backoff";
+import { deliveryVerdict } from "@stella/contracts/delivery-verdict";
 import {
   CLAUDE_SESSION_CHAIN_GENESIS,
   CLAUDE_SESSION_CHUNK_MAX_BYTES,
@@ -522,9 +524,6 @@ class ClaudeSessionSyncRepo {
   }
 }
 
-const retryDelay = (attempts: number): number =>
-  Math.min(MAX_RETRY_MS, BASE_RETRY_MS * 2 ** Math.min(attempts, 9));
-
 const errorMessage = (error: unknown): string =>
   error instanceof Error && error.message.trim()
     ? error.message.trim()
@@ -815,11 +814,7 @@ export const createClaudeSessionSync = (options: {
           });
           continue;
         }
-        if (
-          error instanceof BackendRequestError &&
-          !error.retryable &&
-          (error.code === "FORBIDDEN" || error.code === "BAD_REQUEST")
-        ) {
+        if (error instanceof BackendRequestError && deliveryVerdict(error) === "refused") {
           // The cloud refuses this session for good: asking again gets the same answer until the account changes.
           repo.markParked(row, message, Date.now());
           logger.warn("claude-session-sync.refused", {
@@ -830,7 +825,7 @@ export const createClaudeSessionSync = (options: {
           });
           continue;
         }
-        const delay = retryDelay(row.attempts);
+        const delay = backoff(row.attempts + 1, BASE_RETRY_MS, MAX_RETRY_MS);
         repo.markRetry(row, message, Date.now() + delay, Date.now());
         logger.warn("claude-session-sync.retry", {
           threadId: row.threadId,

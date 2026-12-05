@@ -1,4 +1,6 @@
 import { savedWaitMs } from "@stella/contracts/server-clock";
+import { backoff } from "@stella/contracts/backoff";
+import { deliveryVerdict } from "@stella/contracts/delivery-verdict";
 import type { RuntimeStore } from "../storage/runtime-store.js";
 import type { AgentToolSnapshot } from "../tools/types.js";
 import {
@@ -189,15 +191,6 @@ const outboxId = (
     kind,
   ])}`;
 
-const retryDelay = (attempts: number): number =>
-  Math.min(MAX_RETRY_MS, BASE_RETRY_MS * 2 ** Math.min(attempts, 7));
-
-/** The backend's final refusal (forbidden or malformed), which no amount of retrying changes. */
-const isRefusedForGood = (error: unknown): boolean => {
-  const record = asRecord(error);
-  return record?.retryable === false && (record.code === "FORBIDDEN" || record.code === "BAD_REQUEST");
-};
-
 const errorMessage = (error: unknown): string =>
   error instanceof Error && error.message.trim()
     ? error.message.trim()
@@ -205,10 +198,6 @@ const errorMessage = (error: unknown): string =>
 
 const parsePayload = <T>(payloadJson: string): T =>
   JSON.parse(payloadJson) as T;
-
-const isOwnerGenerationStale = (error: unknown): boolean =>
-  asRecord(error)?.reason === "owner_generation_stale" ||
-  errorMessage(error).includes("OWNER_DATA_GENERATION_STALE");
 
 const START_REJECTION_REASONS = new Set([
   "conversation_not_found",
@@ -544,7 +533,8 @@ export const createComputerAgentCloudRecords = (
         }
       } catch (error) {
         if (stopped) return;
-        if (isOwnerGenerationStale(error) && entry.ownerGeneration) {
+        const verdict = deliveryVerdict(error);
+        if (verdict === "stale" && entry.ownerGeneration) {
           if (entry.kind === "start") {
             settleStartAdmission(
               entry.id,
@@ -584,12 +574,12 @@ export const createComputerAgentCloudRecords = (
           options.store.deleteSentComputerAgentCloudOutbox(entry.id, entry.payloadJson);
           continue;
         }
-        if (entry.kind !== "start" && asRecord(error)?.code === "NOT_FOUND") {
+        if (entry.kind !== "start" && verdict === "gone") {
           unrecorded(entry);
           options.store.deleteComputerAgentCloudOutbox(entry.id);
           continue;
         }
-        if (isRefusedForGood(error)) {
+        if (verdict === "refused") {
           // Not this account's, or a record the cloud will never take: sending it again gets the same answer.
           console.warn("[computer-agent-cloud-records] dropping a record the cloud refused for good", entry.kind, entry.threadId, errorMessage(error));
           if (entry.kind === "start") {
@@ -603,7 +593,7 @@ export const createComputerAgentCloudRecords = (
           options.store.deleteComputerAgentCloudOutbox(entry.id);
           continue;
         }
-        const delayMs = retryDelay(entry.attempts);
+        const delayMs = backoff(entry.attempts + 1, BASE_RETRY_MS, MAX_RETRY_MS);
         options.store.markComputerAgentCloudOutboxRetry({
           id: entry.id,
           error: errorMessage(error),
@@ -793,7 +783,7 @@ export const createComputerAgentCloudRecords = (
           ),
         );
       } catch (error) {
-        if (isOwnerGenerationStale(error)) {
+        if (deliveryVerdict(error) === "stale") {
           options.store.retireComputerAgentCloudGeneration({
             threadId: agentId,
             ownerScope: authority.ownerScope,

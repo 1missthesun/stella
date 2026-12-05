@@ -1,4 +1,5 @@
 import { serverNow, steadyNow } from "@stella/contracts/server-clock";
+import { backoff } from "@stella/contracts/backoff";
 import type { AgentInputSender } from "@stella/contracts/agent-rules";
 import {
   AGENT_STOPPED_ERROR_CODE,
@@ -93,11 +94,6 @@ const DISPATCH_WATCH_PUSHED_POLL_MS = 30_000;
 const DISPATCH_WATCH_MAX_BACKOFF_MS = 60_000;
 /** A watch still open this long is given up on: no dispatch runs that long. */
 const DISPATCH_WATCH_MAX_AGE_MS = 24 * 3_600_000;
-/** Exponential backoff with jitter: the nth retry waits between half and all of base * 2^(n-1), capped. */
-const jitteredBackoffMs = (baseMs: number, capMs: number, attempt: number) => {
-  const ceiling = Math.min(capMs, baseMs * 2 ** Math.max(0, attempt - 1));
-  return Math.round(ceiling / 2 + Math.random() * (ceiling / 2));
-};
 const UNWATCHED_DISPATCHES_KEPT = 32;
 const DEVICE_PRESENCE_SILENCE_MS = 3 * DEVICE_PRESENCE_PING_INTERVAL_MS + 2_000;
 const DEVICE_PRESENCE_PROBE_MS = 5_000;
@@ -660,7 +656,7 @@ export class ExecutionPlacementBridge {
       if (!active) return;
       poll = forkDelayed(
         failures
-          ? jitteredBackoffMs(DISPATCH_WATCH_POLL_MS, DISPATCH_WATCH_MAX_BACKOFF_MS, failures)
+          ? backoff(failures, DISPATCH_WATCH_POLL_MS, DISPATCH_WATCH_MAX_BACKOFF_MS)
           : DISPATCH_WATCH_POLL_MS,
         tick,
       );
@@ -2342,7 +2338,7 @@ export class ExecutionPlacementBridge {
         // A storage failure retries at once: the chat reopens on the next use, and that reopen is the repair.
         const wait = storageFailures > 0
           ? 0
-          : Math.min(AGENT_RUN_RETRY_MS * 2 ** (attempt - 1), AGENT_RUN_RETRY_MAX_MS, AGENT_RUN_RETRY_WINDOW_MS - elapsed);
+          : Math.min(backoff(attempt, AGENT_RUN_RETRY_MS, AGENT_RUN_RETRY_MAX_MS), AGENT_RUN_RETRY_WINDOW_MS - elapsed);
         this.log(
           "warn",
           `Execution placement task ${row.dispatchId} lost its local run (attempt ${attempt}, ${Math.round(elapsed / 1000)}s since the first); resuming it in ${Math.round(wait / 1000)}s.`,

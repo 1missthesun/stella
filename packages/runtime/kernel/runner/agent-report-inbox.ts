@@ -3,8 +3,8 @@ import type {
   DeviceAgentReport,
 } from "@stella/contracts/backend/agent-reports";
 import type { AgentReportEnvelope } from "@stella/contracts/agent-wake-prompt";
-import { OWNER_GENERATION_STALE } from "@stella/contracts/backend/protocol";
-import { isConversationGone } from "@stella/contracts/conversation-gone";
+import { backoff } from "@stella/contracts/backoff";
+import { deliveryVerdict } from "@stella/contracts/delivery-verdict";
 import { boundParentAgentReport } from "./agent-report-bounds.js";
 import { forkDelayedCall } from "./cloud-effect-runtime.js";
 
@@ -31,27 +31,11 @@ type AgentReportInboxOptions = {
   canStart?: () => boolean;
 };
 
+/** The nth try again waits 5s doubling to 10min (`backoff`). */
 const RETRY_MS = 5_000;
 const RETRY_MAX_MS = 10 * 60_000;
 /** Reports given up on are remembered so a watch re-sending them doesn't start over; past this many, the oldest go. */
 const SETTLED_KEPT = 1_000;
-
-/** The nth try again waits 5s doubling to 10min, jittered so devices don't retry in step. */
-const retryDelayMs = (attempt: number): number => {
-  const ceiling = Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** Math.max(0, attempt - 1));
-  return Math.round(ceiling / 2 + Math.random() * (ceiling / 2));
-};
-
-/** The backend refused the acknowledgement for good: not this device's or account's, malformed, or an older owner generation. */
-const isRefusedForGood = (error: unknown): boolean => {
-  const record = error && typeof error === "object" ? (error as { code?: unknown; retryable?: unknown; reason?: unknown }) : null;
-  if (!record || record.retryable === true) return false;
-  return record.code === "FORBIDDEN" || record.code === "BAD_REQUEST" || record.reason === OWNER_GENERATION_STALE;
-};
-
-/** The backend no longer holds this report for this device (delivered or purged): nothing is left to acknowledge. */
-const isGoneError = (error: unknown): boolean =>
-  Boolean(error && typeof error === "object" && (error as { code?: unknown }).code === "NOT_FOUND");
 
 const OUTCOMES = new Set<AgentReportOutcome>([
   "completed",
@@ -179,7 +163,7 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
       ).then(
         () => true,
         (error: unknown) => {
-          if (!isConversationGone(error)) throw error;
+          if (deliveryVerdict(error) !== "gone") throw error;
           // The server says its chat isn't there for this account: no delivery can ever succeed, so it is dropped
           // (acknowledged, so the backend lets it go too).
           if (!attempts.has(report.reportId)) console.warn("[agent-report-inbox] report's conversation is gone for this account; dropping it", report.reportId);
@@ -198,24 +182,22 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
         attempts.delete(report.reportId);
         if (!delivered) giveUp(report.reportId);
       } catch (error) {
-        if (isGoneError(error)) {
-          // It is in Stella's transcript, and the backend's row is already settled or purged (a reset or another
-          // device took it): retrying would only fail again, for good.
-          console.warn("[agent-report-inbox] report is no longer held for this device; not retrying", report.reportId);
-        } else if (isRefusedForGood(error)) {
-          // Asking again gets the same answer; the backend keeps the row until its owner data moves on.
-          console.warn(
-            "[agent-report-inbox] report acknowledgement refused; not retrying",
-            report.reportId,
-            error instanceof Error ? error.message : error,
-          );
-        } else throw error;
+        const verdict = deliveryVerdict(error);
+        // Gone: it is in Stella's transcript, and the backend's row is already settled or purged (a reset or another
+        // device took it). Stale or refused (not this device's or account's, malformed, or an older owner generation):
+        // asking again gets the same answer, and the backend keeps the row until its owner data moves on.
+        if (verdict !== "gone" && verdict !== "stale" && verdict !== "refused") throw error;
+        console.warn(
+          `[agent-report-inbox] report acknowledgement ${verdict === "gone" ? "is no longer held for this device" : "refused"}; not retrying`,
+          report.reportId,
+          error instanceof Error ? error.message : error,
+        );
         giveUp(report.reportId);
       }
     } catch (error) {
       const attempt = (attempts.get(report.reportId) ?? 0) + 1;
       attempts.set(report.reportId, attempt);
-      const delayMs = retryDelayMs(attempt);
+      const delayMs = backoff(attempt, RETRY_MS, RETRY_MAX_MS);
       console.warn(
         `[agent-report-inbox] delivery will retry in ${Math.round(delayMs / 1000)}s`,
         report.reportId,
@@ -240,7 +222,7 @@ export const createAgentReportInbox = (options: AgentReportInboxOptions) => {
   const restartLater = (startEpoch: number) => {
     restartCancel?.();
     restartAttempts += 1;
-    restartCancel = forkDelayedCall(retryDelayMs(restartAttempts), () => {
+    restartCancel = forkDelayedCall(backoff(restartAttempts, RETRY_MS, RETRY_MAX_MS), () => {
       restartCancel = null;
       if (startEpoch === epoch) start();
     });

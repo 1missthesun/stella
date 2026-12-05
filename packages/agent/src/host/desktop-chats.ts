@@ -1,5 +1,6 @@
 import { serverNow, steadyNow } from "@stella/contracts/server-clock";
 import { CONVERSATION_GONE_RECHECK_MS, isConversationGone } from "@stella/contracts/conversation-gone";
+import { backoff } from "@stella/contracts/backoff";
 import { BackendRequestError } from "@stella/contracts/backend/client";
 import {
   applyUsageLimitCard,
@@ -1633,8 +1634,7 @@ export function desktopChats(options: DesktopChatsOptions) {
         if (!options.siteAuth() && /sign_in_required/.test(String(error))) return;
         if (attempt === 0 && options.siteAuth()) options.report(error);
         // Twice as long after each failure, up to PROVIDER_RETRY_MAX_MS, so a model that won't resolve isn't asked every 5 s.
-        const delay = Math.min(PROVIDER_RETRY_MAX_MS, PROVIDER_RETRY_MS * 2 ** Math.min(attempt, 8));
-        await new Promise((resolve) => setTimeout(resolve, delay * (0.8 + Math.random() * 0.4)));
+        await new Promise((resolve) => setTimeout(resolve, backoff(attempt + 1, PROVIDER_RETRY_MS, PROVIDER_RETRY_MAX_MS)));
       }
     }
   };
@@ -2465,7 +2465,7 @@ export function desktopChats(options: DesktopChatsOptions) {
               // Each failure in a row waits twice as long, up to a minute, so a server that keeps refusing isn't asked every 2 s.
               if (followFailures === 0) options.report(error);
               followFailures += 1;
-              followAfter = steadyNow() + Math.min(FOLLOW_BACKOFF_MAX_MS, FOLLOW_MS * 2 ** followFailures) * (0.8 + Math.random() * 0.4);
+              followAfter = steadyNow() + backoff(followFailures + 1, FOLLOW_MS, FOLLOW_BACKOFF_MAX_MS);
             })
             .finally(() => {
               following = false;

@@ -11,6 +11,7 @@ import {
   type SafeguardEvent,
 } from "@stella/contracts/safeguard-block";
 import { serverNow } from "@stella/contracts/server-clock";
+import { backoff } from "@stella/contracts/backoff";
 import {
   CONVERSATION_GONE_RECHECK_MS,
   CONVERSATION_GONE_REASONS,
@@ -733,12 +734,11 @@ export async function journalMirror(args: {
   let finishRetry: ReturnType<typeof setTimeout> | undefined;
   const retryFinish = () => {
     if (finishRetry || stopped) return;
-    const delay = Math.min(60_000, 1_000 * 2 ** finishRetries);
     finishRetries += 1;
     finishRetry = setTimeout(() => {
       finishRetry = undefined;
       void sync();
-    }, delay);
+    }, backoff(finishRetries, 1_000, 60_000));
   };
 
   const openTurnEntries = new Map<number, EntryRecord>();
@@ -759,12 +759,11 @@ export async function journalMirror(args: {
   };
   const scheduleCheckpointRetry = () => {
     if (checkpointRetry !== undefined || stopped) return;
-    const delay = Math.min(60_000, 1_000 * 2 ** checkpointRetries);
     checkpointRetries += 1;
     checkpointRetry = setTimeout(() => {
       checkpointRetry = undefined;
       sync();
-    }, delay);
+    }, backoff(checkpointRetries, 1_000, 60_000));
     checkpointRetry.unref?.();
   };
 

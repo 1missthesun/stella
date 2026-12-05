@@ -7,6 +7,8 @@ import { forkDelayedCall, interruptibleCall } from "./cloud-effect-runtime.js";
 import { parseJournalCheckpoint, type JournalCheckpoint } from "@stella/contracts/journal-checkpoint";
 import { noteServerDate, serverNow } from "@stella/contracts/server-clock";
 import { ConversationGoneError, conversationGoneStatus } from "@stella/contracts/conversation-gone";
+import { backoff } from "@stella/contracts/backoff";
+import { otherAccountsRow as heldForAccount } from "@stella/contracts/delivery-verdict";
 import type { SafeguardBlockInfo } from "@stella/contracts/safeguard-block";
 import {
   parsePiBrainRecord,
@@ -379,9 +381,6 @@ const parseBrainAck = (
   };
 };
 
-const retryDelay = (attempts: number): number =>
-  Math.min(MAX_RETRY_MS, BASE_RETRY_MS * 2 ** Math.min(attempts, 7));
-
 const failureNotificationUserMessageId = (
   entry: CloudTranscriptOutboxRecord,
 ): string | null => {
@@ -688,7 +687,7 @@ export const createCloudTranscriptWriter = (
     } catch {
       return {
         kind: "retry",
-        delayMs: retryDelay(entry.attempts),
+        delayMs: backoff(entry.attempts + 1, BASE_RETRY_MS, MAX_RETRY_MS),
         reason: "network",
       };
     }
@@ -708,7 +707,7 @@ export const createCloudTranscriptWriter = (
       }
       return {
         kind: "retry",
-        delayMs: retryDelay(entry.attempts),
+        delayMs: backoff(entry.attempts + 1, BASE_RETRY_MS, MAX_RETRY_MS),
         reason: "invalid_begin_ack",
       };
     }
@@ -771,7 +770,7 @@ export const createCloudTranscriptWriter = (
       kind: "retry",
       delayMs:
         response.status === 429 || response.status >= 500
-          ? retryDelay(entry.attempts)
+          ? backoff(entry.attempts + 1, BASE_RETRY_MS, MAX_RETRY_MS)
           : MAX_RETRY_MS,
       reason: `http_${response.status}`,
     };
@@ -819,7 +818,7 @@ export const createCloudTranscriptWriter = (
     } catch {
       return {
         kind: "retry",
-        delayMs: retryDelay(entry.attempts),
+        delayMs: backoff(entry.attempts + 1, BASE_RETRY_MS, MAX_RETRY_MS),
         reason: "network",
       };
     }
@@ -858,7 +857,7 @@ export const createCloudTranscriptWriter = (
       kind: "retry",
       delayMs:
         response.status === 429 || response.status >= 500
-          ? retryDelay(entry.attempts)
+          ? backoff(entry.attempts + 1, BASE_RETRY_MS, MAX_RETRY_MS)
           : MAX_RETRY_MS,
       reason: `http_${response.status}`,
     };
@@ -1172,7 +1171,7 @@ export const createCloudTranscriptWriter = (
   const currentOwnerGeneration = async (): Promise<string | null> =>
     (await options.getOwnerGeneration?.().catch(() => null)) ?? null;
   const otherAccountsRow = (row: { ownerGeneration: string | null }, current: string | null): boolean =>
-    current !== null && Boolean(row.ownerGeneration) && row.ownerGeneration !== current;
+    heldForAccount({ row: row.ownerGeneration, current });
 
   const drain = async (): Promise<void> => {
     if (draining || stopped) return;

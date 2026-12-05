@@ -264,13 +264,13 @@ export const resolveStellaProviderErrorToast = (
       }
     case 'chatgpt-auth':
       return {
-        title: 'Reconnect ChatGPT',
+        title: 'Sign in to ChatGPT again',
         description:
-          'Your ChatGPT sign-in has expired. Reconnect it from the model picker, or choose another model.',
+          "ChatGPT ended this computer's sign-in. Sign in again in AI plans, or choose another model.",
         variant: 'error',
-        duration: 10000,
-        action: chooseModelAction,
-        secondaryAction: BYOK_TOAST_ACTION,
+        duration: 12000,
+        action: { label: 'Open AI plans', onClick: openAiSettings },
+        secondaryAction: chooseModelAction,
       }
     case 'chatgpt-plan-unavailable':
       return {

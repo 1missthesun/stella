@@ -27,6 +27,7 @@ import {
   type AgentMessageSender,
 } from "@stella/contracts/agent-directory";
 import { DEFAULT_CODEX_MODEL } from "@stella/contracts/agent-engine";
+import { CHATGPT_RENEWAL_FAILED_ERROR, CHATGPT_SIGN_IN_ENDED_ERROR } from "@stella/contracts/chatgpt-siwc";
 import { fitChatGptModel } from "@stella/contracts/engine-model-catalog";
 import type { LocalAgentPause } from "@stella/contracts/agent-pause";
 import type { TurnHold } from "@stella/contracts/turn-hold";
@@ -317,6 +318,8 @@ export type DesktopChatsOptions = {
   executionContext?(): Promise<ExecutionContextSnapshot | undefined>;
   stellaModel?(): string | undefined;
   credentials?: StellaCredentialAccess;
+  /** This computer's ChatGPT sign-in, read without renewing it ("ended": ChatGPT refused to renew it). */
+  chatGptSignIn?: () => "signed_in" | "ended" | "none";
   resolveDirectModel?: DirectModelResolver;
   listedModel?: (provider: string, modelId: string) => LiveProviderModel | undefined;
   thinkingLevel?(): ModelThinkingLevel;
@@ -910,7 +913,17 @@ export function desktopChats(options: DesktopChatsOptions) {
     ),
     [CLAUDE_CODE_PROVIDER_ID, ANTIGRAVITY_CLI_PROVIDER_ID],
   );
-  const byok = byokModels(models, options.resolveDirectModel);
+  const byok = byokModels(models, options.resolveDirectModel, {
+    renewKey: async () => await options.credentials?.oauthToken(CHATGPT_PROVIDER_ID, { forceRefresh: true }),
+    signInProblem: () => {
+      const signIn = options.chatGptSignIn?.();
+      return signIn === "ended"
+        ? CHATGPT_SIGN_IN_ENDED_ERROR
+        : signIn === "signed_in"
+          ? CHATGPT_RENEWAL_FAILED_ERROR
+          : undefined;
+    },
+  });
   const usageLimitPauses = new Map<string, UsageLimitPauses>();
   const pausesOf = (conversationId: string) => {
     let pauses = usageLimitPauses.get(conversationId);
@@ -1394,15 +1407,30 @@ export function desktopChats(options: DesktopChatsOptions) {
     const token = (await options.credentials?.oauthToken(CHATGPT_PROVIDER_ID).catch(() => null))?.trim();
     if (!token) return modelId;
     if (chatGptListed?.token !== token) {
-      chatGptListed = {
-        token,
-        models: import("@stella/contracts/chatgpt-siwc-flows")
-          .then(({ listChatGptModels }) => listChatGptModels(token, { signal: AbortSignal.timeout(10_000) }))
-          .catch((error: unknown) => {
-            console.warn("[pi-chat] Couldn't read the ChatGPT account's models.", error instanceof Error ? error.message : error);
-            return [];
-          }),
-      };
+      const listWith = async (access: string) =>
+        await (await import("@stella/contracts/chatgpt-siwc-flows")).listChatGptModels(access, {
+          signal: AbortSignal.timeout(10_000),
+        });
+      const models = listWith(token)
+        .catch(async (error: unknown) => {
+          // ChatGPT refused the token (it ran out or was replaced): renew it, as the turn will, and read the list with
+          // the new one, so the model is still fitted to the plan.
+          if ((error as { status?: unknown } | undefined)?.status !== 401) throw error;
+          const renewed = (
+            await options.credentials?.oauthToken(CHATGPT_PROVIDER_ID, { forceRefresh: true }).catch(() => null)
+          )?.trim();
+          if (!renewed || renewed === token) throw error;
+          return await listWith(renewed);
+        })
+        .catch((error: unknown) => {
+          console.warn("[pi-chat] Couldn't read the ChatGPT account's models.", error instanceof Error ? error.message : error);
+          return [];
+        });
+      chatGptListed = { token, models };
+      // A list that couldn't be read is read again on the next turn, not kept for the token's hour.
+      void models.then((listed) => {
+        if (!listed.length && chatGptListed?.models === models) chatGptListed = undefined;
+      });
     }
     const fitted = fitChatGptModel(modelId, await chatGptListed.models);
     if (fitted !== modelId) {
@@ -1513,6 +1541,12 @@ export function desktopChats(options: DesktopChatsOptions) {
     const pick = parseModelPick(options.stellaModel?.());
     const problem = await pickProblem(pick);
     if (!problem) return await modelOfPick(pick, "orchestrator");
+    // This computer's ChatGPT sign-in ended or couldn't be renewed: the turn stays on ChatGPT and fails saying so
+    // (chatGptSignInProblem), rather than answering on another model while the user thinks they're on their plan.
+    if (pick?.kind === "direct" && pick.provider === CHATGPT_PROVIDER_ID && !standInActive()) {
+      const signIn = options.chatGptSignIn?.();
+      if (signIn === "ended" || signIn === "signed_in") return await modelOfPick(pick, "orchestrator");
+    }
     for (const standIn of STAND_INS) {
       if (await pickProblem(standIn)) continue;
       console.info("[pi-chat] The picked model can't run on this computer; another one answers here.", {

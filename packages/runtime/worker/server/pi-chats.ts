@@ -25,6 +25,7 @@ import {
   updateLocalModelPreferences,
   conversationModelPatch,
 } from "@stella/node-shared/preferences/local-preferences.js";
+import { chatGptSignInState } from "@stella/node-shared/storage/chatgpt-profiles.js";
 import {
   getAccessibleLocalLlmApiKey,
   getAccessibleLocalLlmOAuthApiKey,
@@ -699,8 +700,10 @@ export const piChatsFor = (
       shellEnv: (target) => session.runnerCell.get()?.piTools.shellEnvironment(target),
       credentials: {
         apiKey: (provider) => getAccessibleLocalLlmApiKey(session.config.get().stellaDataDirPath, provider),
-        oauthToken: (provider) => getAccessibleLocalLlmOAuthApiKey(session.config.get().stellaDataDirPath, provider),
+        oauthToken: (provider, options) =>
+          getAccessibleLocalLlmOAuthApiKey(session.config.get().stellaDataDirPath, provider, options),
       },
+      chatGptSignIn: () => chatGptSignInState(session.config.get().stellaDataDirPath),
       resolveDirectModel: (reference) =>
         resolveDirectLlmRoute({ stellaAppDir: session.config.get().stellaDataDirPath, modelName: reference }),
       listedModel: (provider, modelId) =>

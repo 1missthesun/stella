@@ -15,8 +15,10 @@ import {
   revokeChatGptRefreshToken,
 } from "@stella/contracts/chatgpt-siwc-flows";
 import type { ChatGptSavedRegistration } from "@stella/contracts/chatgpt-siwc";
-import { protectValue, unprotectValue } from "../shared/protected-storage.js";
-import { readPrivateJsonValueSync, writePrivateFileSync } from "../shared/private-fs.js";
+import { protectValue, readProtectedValue } from "../shared/protected-storage.js";
+import { readPrivateJsonFileSync, writePrivateFileSync } from "../shared/private-fs.js";
+import { withFileMutex } from "../shared/file-mutex.js";
+import { sleep } from "../shared/effect-timers.js";
 
 const PROFILES_FILE = "chatgpt_profiles.json";
 const SECRET_SCOPE = "chatgpt-profile";
@@ -56,17 +58,20 @@ type ProfilesFile = {
 const filePath = (stellaAppDir: string) => path.join(stellaAppDir, PROFILES_FILE);
 
 const readFile = (stellaAppDir: string): ProfilesFile => {
-  try {
-    const parsed = readPrivateJsonValueSync(filePath(stellaAppDir)) as ProfilesFile | undefined;
-    if (parsed?.version === 1 && isChatGptHostId(parsed.hostId) && Array.isArray(parsed.profiles)) {
-      return {
-        version: 1,
-        hostId: parsed.hostId,
-        ...(parsed.activeProfileId ? { activeProfileId: parsed.activeProfileId } : {}),
-        profiles: parsed.profiles,
-      };
-    }
-  } catch {}
+  // A file that can't be read right now (another program holding it, a disk error) is not an empty one: writing a
+  // fresh file over it would sign every ChatGPT account out of this computer, so that error goes to the caller.
+  const read = readPrivateJsonFileSync(filePath(stellaAppDir));
+  const parsed = (read.kind === "ok" ? read.value : read.kind === "damaged" ? read.recovered : undefined) as
+    | ProfilesFile
+    | undefined;
+  if (parsed?.version === 1 && isChatGptHostId(parsed.hostId) && Array.isArray(parsed.profiles)) {
+    return {
+      version: 1,
+      hostId: parsed.hostId,
+      ...(parsed.activeProfileId ? { activeProfileId: parsed.activeProfileId } : {}),
+      profiles: parsed.profiles,
+    };
+  }
   const fresh: ProfilesFile = {
     version: 1,
     hostId: createChatGptHostId(),
@@ -75,7 +80,6 @@ const readFile = (stellaAppDir: string): ProfilesFile => {
   writeFile(stellaAppDir, fresh);
   return fresh;
 };
-
 const writeFile = (stellaAppDir: string, file: ProfilesFile): void => {
   const target = filePath(stellaAppDir);
   writePrivateFileSync(target, JSON.stringify(file, null, 2));
@@ -83,19 +87,26 @@ const writeFile = (stellaAppDir: string, file: ProfilesFile): void => {
 
 const secretScope = (profileId: string) => `${SECRET_SCOPE}:${profileId}`;
 
-const readSecrets = (profile: StoredProfile): ProfileSecrets | null => {
-  if (!profile.secretsProtected) return null;
+const readSecretsOf = (
+  profile: StoredProfile,
+): { secrets: ProfileSecrets } | { problem: "undecryptable" | "unavailable" | "none" } => {
+  if (!profile.secretsProtected) return { problem: "none" };
+  const read = readProtectedValue(secretScope(profile.id), profile.secretsProtected);
+  if (!read.ok) return { problem: read.reason };
   try {
-    const raw = unprotectValue(secretScope(profile.id), profile.secretsProtected);
-    const parsed = raw ? (JSON.parse(raw) as ProfileSecrets) : null;
+    const parsed = JSON.parse(read.value) as ProfileSecrets;
     return parsed && typeof parsed.access === "string" && typeof parsed.refresh === "string"
-      ? parsed
-      : null;
+      ? { secrets: parsed }
+      : { problem: "undecryptable" };
   } catch {
-    return null;
+    return { problem: "undecryptable" };
   }
 };
 
+const readSecrets = (profile: StoredProfile): ProfileSecrets | null => {
+  const read = readSecretsOf(profile);
+  return "secrets" in read ? read.secrets : null;
+};
 const protectSecrets = (profileId: string, secrets: ProfileSecrets): string =>
   protectValue(secretScope(profileId), JSON.stringify(secrets));
 
@@ -126,8 +137,14 @@ export const listChatGptProfiles = (stellaAppDir: string): ChatGptProfilesState 
   return { profiles: file.profiles.map((profile) => summary(file, profile)) };
 };
 
-export const hasUsableChatGptProfile = (stellaAppDir: string): boolean =>
-  Boolean(activeProfile(readFile(stellaAppDir)));
+export const hasUsableChatGptProfile = (stellaAppDir: string): boolean => {
+  try {
+    return Boolean(activeProfile(readFile(stellaAppDir)));
+  } catch (error) {
+    console.warn("[chatgpt] Couldn't read the saved ChatGPT sign-ins.", error);
+    return false;
+  }
+};
 
 const findProfile = (file: ProfilesFile, profileId: string): StoredProfile => {
   const profile = file.profiles.find((entry) => entry.id === profileId);
@@ -261,66 +278,179 @@ export const removeChatGptProfile = async (
 };
 
 const refreshing = new Map<string, Promise<string | null>>();
+/** Renewed sign-ins this process holds when writing them to disk failed: OpenAI has already replaced the old ones. */
+const renewedHere = new Map<string, ProfileSecrets>();
+const RETRY_RENEWAL_MS = 1_500;
 
-export const getChatGptAccessToken = async (
+const lockPath = (stellaAppDir: string) => path.join(stellaAppDir, `${PROFILES_FILE}.lock`);
+
+const transient = (error: unknown): boolean =>
+  !(error instanceof ChatGptError) || error.retryable || (error.status !== undefined && error.status >= 500);
+
+const unusableRefresh = (error: unknown): boolean =>
+  error instanceof ChatGptError &&
+  (CHATGPT_UNUSABLE_REFRESH_CODES.has(error.code) || error.code === "invalid_client" || error.code === "account_mismatch");
+
+/** The saved sign-in, or the newer one this process renewed but couldn't write. */
+const currentSecrets = (
+  profile: StoredProfile,
+): { secrets: ProfileSecrets } | { problem: "undecryptable" | "unavailable" | "none" } => {
+  const read = readSecretsOf(profile);
+  const held = renewedHere.get(profile.id);
+  if ("secrets" in read) {
+    if (held && held.expiresAt > read.secrets.expiresAt) return { secrets: held };
+    if (held) renewedHere.delete(profile.id);
+    return read;
+  }
+  return held ? { secrets: held } : read;
+};
+
+/**
+ * Saves a renewed sign-in over the one it renewed (`basedOn`), held in memory meanwhile in case the write fails.
+ * False when the saved sign-in changed in the meantime (signed out, or signed in again), which then stands.
+ */
+const saveRenewed = (
   stellaAppDir: string,
-  options: { forceRefresh?: boolean } = {},
-): Promise<string | null> => {
-  const file = readFile(stellaAppDir);
-  const now = serverNow();
-  const profile = activeProfile(file);
-  if (!profile) return null;
-  const secrets = readSecrets(profile);
-  if (!secrets) return null;
+  profileId: string,
+  basedOn: string | undefined,
+  secrets: ProfileSecrets,
+  scopes: string[],
+): boolean => {
+  renewedHere.set(profileId, secrets);
+  try {
+    const latest = readFile(stellaAppDir);
+    const current = latest.profiles.find((entry) => entry.id === profileId);
+    if (!current || current.secretsProtected !== basedOn) {
+      renewedHere.delete(profileId);
+      return false;
+    }
+    current.secretsProtected = protectSecrets(profileId, secrets);
+    current.status = "signed_in";
+    current.planUsage = hasChatGptPlanUsage(scopes);
+    current.updatedAt = Date.now();
+    writeFile(stellaAppDir, latest);
+    renewedHere.delete(profileId);
+  } catch (error) {
+    console.warn("[chatgpt] Couldn't save the renewed ChatGPT sign-in; this Stella keeps using it.", error);
+  }
+  return true;
+};
+
+const needsRenewal = (secrets: ProfileSecrets, now: number) => {
   const usable = secrets.expiresAt - EXPIRY_MARGIN_MS > now;
   const due =
     secrets.expiresAt - REFRESH_WINDOW_MS <= now &&
     (secrets.earliestRefreshAt === undefined || secrets.earliestRefreshAt <= now || !usable);
-  if (usable && !due && !options.forceRefresh) return secrets.access;
+  return { usable, due };
+};
 
-  const pending = refreshing.get(profile.id);
-  if (pending) return await pending;
-  const stored = profile;
-  const run = (async () => {
-    try {
-      const tokens = await refreshChatGptTokens({
-        clientId: stored.clientId,
-        refreshToken: secrets.refresh,
-        scopes: secrets.scopes,
-        subject: stored.subject ?? "",
-      });
-      const latest = readFile(stellaAppDir);
-      const current = latest.profiles.find((entry) => entry.id === stored.id);
-      if (!current || current.secretsProtected !== stored.secretsProtected) return null;
-      current.secretsProtected = protectSecrets(current.id, {
-        access: tokens.access,
-        refresh: tokens.refresh,
-        idToken: tokens.idToken ?? secrets.idToken,
-        expiresAt: tokens.expiresAt,
-        ...(tokens.earliestRefreshAt !== undefined
-          ? { earliestRefreshAt: tokens.earliestRefreshAt }
-          : {}),
-        scopes: tokens.scopes,
-      });
-      current.planUsage = hasChatGptPlanUsage(tokens.scopes);
-      current.updatedAt = Date.now();
-      writeFile(stellaAppDir, latest);
-      return tokens.access;
-    } catch (error) {
-      const unusable =
-        error instanceof ChatGptError &&
-        (CHATGPT_UNUSABLE_REFRESH_CODES.has(error.code) ||
-          error.code === "invalid_client" ||
-          error.code === "account_mismatch");
-      if (unusable) {
-        dropSecrets(stellaAppDir, stored.id, "reauth_required", stored.secretsProtected);
-        return null;
+/**
+ * Renews the active sign-in under a lock every Stella process on this computer shares (OpenAI rotates the refresh
+ * token on each renewal, so two renewals of one token must never race), re-reading it first: another process may
+ * already have renewed it. The renewed tokens are kept even when writing them fails, since the old ones are spent.
+ */
+const renew = async (
+  stellaAppDir: string,
+  profileId: string,
+  refused: string | undefined,
+): Promise<string | null> =>
+  await withFileMutex(lockPath(stellaAppDir), async () => {
+    const profile = readFile(stellaAppDir).profiles.find((entry) => entry.id === profileId);
+    if (!profile || !isServable(profile)) return null;
+    const read = currentSecrets(profile);
+    if (!("secrets" in read)) return null;
+    const secrets = read.secrets;
+    const { usable, due } = needsRenewal(secrets, serverNow());
+    // Renewed meanwhile (here or in another process): use that, unless it's the token ChatGPT just refused.
+    if (usable && !due && secrets.access !== refused) return secrets.access;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const tokens = await refreshChatGptTokens({
+          clientId: profile.clientId,
+          refreshToken: secrets.refresh,
+          scopes: secrets.scopes,
+          subject: profile.subject ?? "",
+        });
+        const renewed: ProfileSecrets = {
+          access: tokens.access,
+          refresh: tokens.refresh,
+          idToken: tokens.idToken ?? secrets.idToken,
+          expiresAt: tokens.expiresAt,
+          ...(tokens.earliestRefreshAt !== undefined ? { earliestRefreshAt: tokens.earliestRefreshAt } : {}),
+          scopes: tokens.scopes,
+        };
+        const kept = saveRenewed(stellaAppDir, profile.id, profile.secretsProtected, renewed, tokens.scopes);
+        return kept && hasChatGptPlanUsage(tokens.scopes) ? tokens.access : null;
+      } catch (error) {
+        if (unusableRefresh(error)) {
+          renewedHere.delete(profile.id);
+          dropSecrets(stellaAppDir, profile.id, "reauth_required", profile.secretsProtected);
+          return null;
+        }
+        if (attempt < 2 && transient(error)) {
+          await sleep(RETRY_RENEWAL_MS);
+          continue;
+        }
+        console.warn("[chatgpt] Couldn't renew the ChatGPT sign-in.", error instanceof Error ? error.message : error);
+        return usable && refused === undefined ? secrets.access : null;
       }
-      return usable && !options.forceRefresh ? secrets.access : null;
-    } finally {
-      refreshing.delete(stored.id);
     }
-  })();
-  refreshing.set(profile.id, run);
+  });
+
+/**
+ * The active ChatGPT sign-in's access token, renewed when it is due, or null when there is none to use.
+ * `forceRefresh` renews even an unexpired token, for a request ChatGPT refused with it (`refused`, when known).
+ */
+export const getChatGptAccessToken = async (
+  stellaAppDir: string,
+  options: { forceRefresh?: boolean; refused?: string } = {},
+): Promise<string | null> => {
+  let profile: StoredProfile | undefined;
+  try {
+    profile = activeProfile(readFile(stellaAppDir));
+  } catch (error) {
+    console.warn("[chatgpt] Couldn't read the saved ChatGPT sign-ins.", error);
+    return null;
+  }
+  if (!profile) return null;
+  const read = currentSecrets(profile);
+  if (!("secrets" in read)) {
+    // Saved with a key this computer no longer has: the sign-in can't come back, so ask for a new one.
+    if (read.problem === "undecryptable") dropSecrets(stellaAppDir, profile.id, "reauth_required", profile.secretsProtected);
+    return null;
+  }
+  const { usable, due } = needsRenewal(read.secrets, serverNow());
+  if (usable && !due && !options.forceRefresh) return read.secrets.access;
+  const refused = options.forceRefresh ? (options.refused ?? read.secrets.access) : undefined;
+  const key = `${profile.id}:${refused ?? ""}`;
+  const pending = refreshing.get(key);
+  if (pending) return await pending;
+  const run = renew(stellaAppDir, profile.id, refused)
+    .catch((error: unknown) => {
+      console.warn("[chatgpt] ChatGPT sign-in renewal failed.", error instanceof Error ? error.message : error);
+      return usable && !options.forceRefresh ? read.secrets.access : null;
+    })
+    .finally(() => refreshing.delete(key));
+  refreshing.set(key, run);
   return await run;
+};
+
+/**
+ * This computer's ChatGPT sign-in, read without changing anything: "ended" when one was saved but has to be
+ * signed in again (ChatGPT refused its renewal, or it can't be read here anymore).
+ */
+export const chatGptSignInState = (stellaAppDir: string): "signed_in" | "ended" | "none" => {
+  try {
+    const read = readPrivateJsonFileSync(filePath(stellaAppDir));
+    const file = (read.kind === "ok" ? read.value : read.kind === "damaged" ? read.recovered : undefined) as
+      | Partial<ProfilesFile>
+      | undefined;
+    const profiles = Array.isArray(file?.profiles) ? file.profiles : [];
+    if (profiles.some(isServable)) return "signed_in";
+    return profiles.some((profile) => profile.status === "reauth_required" && profile.planUsage !== false)
+      ? "ended"
+      : "none";
+  } catch {
+    return "none";
+  }
 };

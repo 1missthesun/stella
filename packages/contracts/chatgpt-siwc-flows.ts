@@ -172,6 +172,15 @@ export const completeChatGptSignIn = async (
   };
 };
 
+const unverifiedSubject = (idToken: string): string | undefined => {
+  try {
+    const claims = JSON.parse(new TextDecoder().decode(decodeSegment(idToken.split(".")[1] ?? ""))) as { sub?: unknown };
+    return typeof claims.sub === "string" && claims.sub ? claims.sub : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 export const refreshChatGptTokens = async (
   args: { clientId: string; refreshToken: string; scopes: readonly string[]; subject: string },
   options: FetchOptions = {},
@@ -187,8 +196,13 @@ export const refreshChatGptTokens = async (
   );
   const tokens = chatGptTokenSet(json, serverNow(), args.scopes);
   if (tokens.idToken) {
-    const identity = await verifyChatGptIdToken(tokens.idToken, { clientId: args.clientId }, options);
-    if (identity.subject !== args.subject) {
+    // OpenAI has already replaced the refresh token, so these tokens are the sign-in now: an ID token that can't be
+    // checked right now (its keys unreachable, this computer's clock off) doesn't end it. Only another account does.
+    const subject = await verifyChatGptIdToken(tokens.idToken, { clientId: args.clientId }, options).then(
+      (identity) => identity.subject,
+      () => unverifiedSubject(tokens.idToken!),
+    );
+    if (subject !== undefined && subject !== args.subject) {
       throw new ChatGptError("account_mismatch", "The refreshed ChatGPT identity changed. Sign in again.");
     }
   }

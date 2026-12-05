@@ -99,6 +99,12 @@ export const CHATGPT_USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceed
  * app can name ChatGPT and record where the error came from.
  */
 export const CHATGPT_PLAN_ERROR_MARK = "[chatgpt/plan]";
+
+/** A turn on a ChatGPT pick when this computer's ChatGPT sign-in ended (ChatGPT refused to renew it). */
+export const CHATGPT_SIGN_IN_ENDED_ERROR = `Your ChatGPT sign-in on this computer has ended. Sign in to ChatGPT again in Settings › AI plans, or choose another model. ${CHATGPT_PLAN_ERROR_MARK}`;
+
+/** A turn on a ChatGPT pick when this computer is signed in but couldn't renew the sign-in just now. */
+export const CHATGPT_RENEWAL_FAILED_ERROR = `Couldn't renew this computer's ChatGPT sign-in just now. Check the connection and try again. ${CHATGPT_PLAN_ERROR_MARK}`;
 export const CHATGPT_USAGE_UNAVAILABLE_CODE = "subscription_sharing_usage_unavailable";
 
 export const CHATGPT_UNUSABLE_REFRESH_CODES: ReadonlySet<string> = new Set([

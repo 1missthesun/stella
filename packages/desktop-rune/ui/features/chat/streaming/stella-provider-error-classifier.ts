@@ -109,6 +109,11 @@ const chatGptSignInRefusedMatchers = [
   'no api key for provider',
   'incorrect api key',
   'invalid_api_key',
+  'token_expired',
+  'token_revoked',
+  // OpenAI names the plan's access token an API key when it refuses one.
+  'api key',
+  'chatgpt sign-in on this computer has ended',
 ] as const
 
 // OpenAI's "The model `x` does not exist or you do not have access to it."
@@ -252,6 +257,7 @@ const timeoutMatchers = [
 ] as const
 
 const networkMatchers = [
+  "couldn't renew this computer's chatgpt sign-in",
   'connection refused',
   'connection reset',
   'connection closed',
@@ -730,6 +736,8 @@ const causeToken = (value: string): string =>
 // start path use for failures that carry no status or error code.
 const TURN_ERROR_SHAPES: readonly (readonly [string, string])[] = [
   ['no api key for provider', 'no_api_key'],
+  ['chatgpt sign-in on this computer has ended', 'sign_in_ended'],
+  ["couldn't renew this computer's chatgpt sign-in", 'sign_in_renewal_failed'],
   ['stream ended before a terminal response event', 'stream_unterminated'],
   ['stream ended without a stop reason', 'no_stop_reason'],
   ['completed with an unfinished tool call', 'unfinished_tool_call'],
@@ -817,6 +825,10 @@ const CLASSIFIER_PHRASES: readonly string[] = [
   ...malformedRequestMatchers,
 ]
 
+// OpenAI's error code the client appends to a statusless stream error, just
+// before the ChatGPT mark ("… (token_expired) [chatgpt/plan]").
+const CHATGPT_STREAM_ERROR_CODE = /\(([a-z][a-z0-9_]{2,60})\)\s*\[chatgpt\/plan\]/
+
 // A JavaScript error's own class name ("TypeError: …").
 const JS_ERROR_CLASS = /\b(type|reference|syntax|range|abort|dom|uri)error\b/
 
@@ -860,9 +872,14 @@ export const turnErrorCause = (
   // Only Stella's own marks and fixed phrases name a cause.
   const mark = engineFailureMarkOf(normalized)?.reason
   const known = TURN_ERROR_CAUSE_CODES.find((candidate) => normalized.includes(candidate))
+  // A ChatGPT stream's error event carries no status, only OpenAI's error code,
+  // which the client appends in parentheses: a fixed machine id, not text.
+  const chatGptCode =
+    source === 'chatgpt' ? CHATGPT_STREAM_ERROR_CODE.exec(normalized)?.[1] : undefined
   const code = !normalized
     ? 'no_text'
     : known ??
+      chatGptCode ??
       (mark && mark !== 'failed' ? mark : undefined) ??
       TURN_ERROR_SHAPES.find(([phrase]) => normalized.includes(phrase))?.[1] ??
       SYSTEM_ERROR_CODE.exec(normalized)?.[1] ??

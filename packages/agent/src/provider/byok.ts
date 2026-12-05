@@ -88,7 +88,7 @@ export const parseModelPick = (pick: string | undefined): ModelPick | undefined 
 
 export type StellaCredentialAccess = {
   apiKey(provider: string): Promise<string | null | undefined>;
-  oauthToken(provider: string): Promise<string | null | undefined>;
+  oauthToken(provider: string, options?: { forceRefresh?: boolean }): Promise<string | null | undefined>;
 };
 
 const abortError = (signal: AbortSignal): Error => {
@@ -162,7 +162,14 @@ export const storeOnlyAuthContext: AuthContext = {
 
 const RESERVED_UPSTREAM_IDS = new Set([STELLA_PROVIDER_ID, LOCAL_PROVIDER_ID, CHATGPT_PROVIDER_ID]);
 
-export function byokModels(models: MutableModels, resolveDirect?: DirectModelResolver) {
+export function byokModels(
+  models: MutableModels,
+  resolveDirect?: DirectModelResolver,
+  chatGptSignIn?: {
+    renewKey?: (refused: string) => Promise<string | null | undefined>;
+    signInProblem?: () => string | undefined;
+  },
+) {
   const registeredUpstream = new Set<string>();
   const ensureUpstream = async (id: string): Promise<Provider | undefined> => {
     if (RESERVED_UPSTREAM_IDS.has(id)) return undefined;
@@ -185,7 +192,11 @@ export function byokModels(models: MutableModels, resolveDirect?: DirectModelRes
       const model = chatGptModel(modelId);
       if (!model) return { error: `chatgpt/${modelId} isn't a model Stella can run on your ChatGPT plan.` };
       chatgpt.set(modelId, model);
-      models.setProvider(chatGptProvider({ models: [...chatgpt.values()] }));
+      models.setProvider(chatGptProvider({
+        models: [...chatgpt.values()],
+        renewKey: chatGptSignIn?.renewKey,
+        signInProblem: chatGptSignIn?.signInProblem,
+      }));
     }
     return { provider: CHATGPT_PROVIDER_ID, modelId };
   };

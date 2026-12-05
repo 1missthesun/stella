@@ -4,7 +4,7 @@ export const STELLA_PROMPTS_PATH = `${STELLA_API_BASE_PATH}/prompts/v2`;
 export const STELLA_DEFAULT_MODEL = "stella/default";
 export const STELLA_STANDARD_MODEL = "stella/standard";
 /** Stella's own model (Starter AI, Free, tasks): Muse Spark 1.3 (Contributor mode) on Meta's API directly. */
-export const STELLA_DEFAULT_UPSTREAM_MODEL = "meta/muse-spark-1.3-contributor";
+export const STELLA_DEFAULT_UPSTREAM_MODEL = "meta/muse-ember";
 /** Stella's model before DeepSeek; still selectable, and conversations already on it keep it. */
 export const STELLA_MUSE_EMBER_UPSTREAM_MODEL = "meta/muse-ember";
 export const STELLA_DEEPSEEK_V4_FLASH_UPSTREAM_MODEL =

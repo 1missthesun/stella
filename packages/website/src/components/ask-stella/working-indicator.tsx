@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SITE_GUIDE_TOOLS } from "@stella/contracts/site-guide";
 import {
   WORKING_INDICATOR_LONG_THINKING_MS,
@@ -56,19 +56,21 @@ const pickPose = (seed: string, avoid?: StellaCharacterState): Pose => {
 
 const pick = (options: readonly string[], seed: string) => options[hash(seed) % options.length]!;
 
-/** Milliseconds since `stretch` began, re-rendered at the marks where the words change. */
-function useStretchMs(stretch: string | null): number {
-  const [started, setStarted] = useState<{ stretch: string; at: number } | null>(null);
-  const [, setTick] = useState(0);
+/** The marks where the words change. */
+const STRETCH_MARKS = [WORKING_INDICATOR_THINKING_LABEL_MS, WORKING_INDICATOR_LONG_THINKING_MS, WORKING_INDICATOR_LONG_TOOL_MS];
+
+/** How far into `stretch` it is, as the last of the marks where the words change that it has passed (0 before the first). */
+function useStretchMs(stretch: string): number {
+  const [passed, setPassed] = useState({ stretch, ms: 0 });
+  // A new stretch starts from nothing (one coming back, too).
+  if (passed.stretch !== stretch) setPassed({ stretch, ms: 0 });
   useEffect(() => {
-    if (stretch === null) return;
-    setStarted({ stretch, at: performance.now() });
-    const marks = [WORKING_INDICATOR_THINKING_LABEL_MS, WORKING_INDICATOR_LONG_THINKING_MS, WORKING_INDICATOR_LONG_TOOL_MS];
-    const timers = marks.map((ms) => setTimeout(() => setTick((t) => t + 1), ms));
+    const timers = STRETCH_MARKS.map((ms) =>
+      setTimeout(() => setPassed((last) => (last.stretch === stretch && last.ms < ms ? { stretch, ms } : last)), ms),
+    );
     return () => timers.forEach(clearTimeout);
   }, [stretch]);
-  if (stretch === null || started?.stretch !== stretch) return 0;
-  return performance.now() - started.at;
+  return passed.stretch === stretch ? passed.ms : 0;
 }
 
 /** Holds each value on screen at least `ms` (a status that flashes by still reads), as the app's `useMinimumVisibleValue`. */
@@ -135,16 +137,13 @@ const TextShimmer = memo(function TextShimmer({ text }: { text: string }) {
 
 /** desktop-ui's `SwapText`: the old words rise out while the new ones rise in, stacked in one cell. */
 function SwapText({ text }: { text: string }) {
-  const first = useRef(text);
+  const [first] = useState(text);
   const [layers, setLayers] = useState<{ text: string; key: number; out: boolean }[]>(() => [{ text, key: 0, out: false }]);
-  const next = useRef(1);
-  useLayoutEffect(() => {
-    setLayers((current) => {
-      const live = current.find((layer) => !layer.out);
-      if (live?.text === text) return current;
-      return [...current.filter((layer) => !layer.out).map((layer) => ({ ...layer, out: true })), { text, key: next.current++, out: false }];
-    });
-  }, [text]);
+  // New words take over in the same render: the live layer rises out and theirs rises in (keys only grow, so the newest is last).
+  if (layers.find((layer) => !layer.out)?.text !== text) {
+    const key = layers[layers.length - 1]!.key + 1;
+    setLayers([...layers.filter((layer) => !layer.out).map((layer) => ({ ...layer, out: true })), { text, key, out: false }]);
+  }
   const leaving = layers.some((layer) => layer.out);
   useEffect(() => {
     if (!leaving) return;
@@ -156,7 +155,7 @@ function SwapText({ text }: { text: string }) {
       {layers.map((layer) => (
         <span
           key={layer.key}
-          className={`swap-text__layer ${layer.out ? "swap-text__layer--out" : layer.key === 0 && layer.text === first.current ? "swap-text__layer--initial-static" : "swap-text__layer--in"}`}
+          className={`swap-text__layer ${layer.out ? "swap-text__layer--out" : layer.key === 0 && layer.text === first ? "swap-text__layer--initial-static" : "swap-text__layer--in"}`}
           aria-hidden={layer.out || undefined}
         >
           {layer.out ? layer.text : <TextShimmer text={layer.text} />}
@@ -179,19 +178,22 @@ function WorkingBubble({ tool, live }: { tool: { name: string; id: string } | un
   }, [live]);
   const stretchMs = useStretchMs(tool ? `tool:${tool.id}` : "thinking");
   const [seed] = useState(() => `${Date.now()}-${Math.random()}`);
-  const previousPose = useRef<StellaCharacterState | undefined>(undefined);
-  // Discrete steps of the stretch, so the memo (and the pose it picks) changes only when the words do.
+  // Discrete steps of the stretch, so what's shown (and the pose it picks) changes only when the words do.
   const longTool = Boolean(tool) && stretchMs >= WORKING_INDICATOR_LONG_TOOL_MS;
   const thinkingText = tool ? "" : getWorkingIndicatorThinkingText(stretchMs);
-  const display = useMemo<Shown>(() => {
+  const step = `${tool ? `${tool.name}:${tool.id}` : ""}|${epoch}|${longTool}|${thinkingText}`;
+  const pickShown = (previousPose: StellaCharacterState | undefined): Shown => {
     const poseSeed = `${tool?.id ?? seed}:${epoch}`;
     if (tool) {
       const words = TOOL_WORDS[tool.name] ?? FALLBACK_WORDS;
-      return { status: longTool ? words.still : pick(words.now, tool.id), pose: pickPose(poseSeed, previousPose.current) };
+      return { status: longTool ? words.still : pick(words.now, tool.id), pose: pickPose(poseSeed, previousPose) };
     }
-    return { status: thinkingText, pose: thinkingText ? pickPose(poseSeed, previousPose.current) : "thinking" };
-  }, [tool, seed, epoch, longTool, thinkingText]);
-  previousPose.current = display.pose;
+    return { status: thinkingText, pose: thinkingText ? pickPose(poseSeed, previousPose) : "thinking" };
+  };
+  // Each step picks its pose once, never the one it follows.
+  const [current, setCurrent] = useState(() => ({ step, display: pickShown(undefined) }));
+  if (current.step !== step) setCurrent({ step, display: pickShown(current.display.pose) });
+  const display = current.step === step ? current.display : pickShown(current.display.pose);
   // A tool's words stay up long enough to read; thinking gives way at once.
   const held = useHeld(display, tool ? MIN_VISIBLE_MS : 0, sameShown);
   const dotsOnly = held.pose === "thinking" && !held.status;
@@ -215,20 +217,22 @@ export type IndicatorPhase = "vacated" | "reserved" | "entering" | "shown" | "le
 export function useIndicatorPhase(active: boolean, replyLanded: boolean): IndicatorPhase {
   const [phase, setPhase] = useState<IndicatorPhase>("vacated");
   const shownAt = useRef(0);
+  // The moves that follow the turn itself happen in the render that sees it, so they land in its frame.
+  const settled = active
+    ? phase === "vacated" || phase === "leaving"
+      ? "reserved"
+      : phase
+    : phase !== "vacated" && (replyLanded || phase === "reserved")
+      ? "vacated"
+      : phase;
+  if (settled !== phase) setPhase(settled);
+  // A turn that ends without a reply: the bubble leaves once it has shown long enough.
+  const ending = !active && (settled === "entering" || settled === "shown");
   useLayoutEffect(() => {
-    if (active) {
-      if (phase === "vacated" || phase === "leaving") setPhase("reserved");
-      return;
-    }
-    if (phase === "vacated") return;
-    if (replyLanded || phase === "reserved") {
-      setPhase("vacated");
-      return;
-    }
-    if (phase === "leaving") return;
+    if (!ending) return;
     const timer = setTimeout(() => setPhase("leaving"), Math.max(0, shownAt.current + MIN_VISIBLE_MS - performance.now()));
     return () => clearTimeout(timer);
-  }, [active, replyLanded, phase]);
+  }, [ending]);
   useEffect(() => {
     if (phase === "reserved") {
       const timer = setTimeout(() => {

@@ -38,7 +38,11 @@ export const AGENT_LOG_MOVED_REASON = "agent_log_moved";
 
 export type AgentLogCalls = {
   "agentLogs.append": {
-    args: { threadId: string; conversationId: string; holder: string; records: AgentLogRecordDraft[] };
+    /**
+     * `cwd`: the agent's working folder on the computer writing it, so a move by someone else can tell the agent and
+     * its starter which folder stayed behind. Servers before Dec 2026 refuse the field ("cwd is not allowed").
+     */
+    args: { threadId: string; conversationId: string; holder: string; records: AgentLogRecordDraft[]; cwd?: string };
     result: { seqs: number[]; throughSeq: number };
   };
   "agentLogs.read": {

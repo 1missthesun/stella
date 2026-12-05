@@ -173,7 +173,7 @@ import { agentLogDeviceHolder, type AgentLogCalls } from "@stella/contracts/back
 import type { AgentThreadCalls } from "@stella/contracts/backend/agent-threads";
 import { agentLogSync, importAgentLog, type AgentLogTransport } from "../stella/agent-log-sync.ts";
 import { agentMoveModel } from "../stella/agent-move-model.ts";
-import { movedAgentBrief, switchedAgentBrief, switchedBrainBrief, type AgentMove } from "../stella/execution.ts";
+import { movedAgentBrief, movedAgentWhere, switchedAgentBrief, switchedBrainBrief, type AgentMove } from "../stella/execution.ts";
 import { fetchWithDeadline, REQUEST_BUDGET_MS, withDeadline } from "@stella/contracts/request-deadline";
 import { boundedReplay } from "../stella/doc-checkpoint.ts";
 import { applyViewRestore } from "@stella/runtime/kernel/tools/view-restore";
@@ -1937,10 +1937,22 @@ export function desktopChats(options: DesktopChatsOptions) {
           !conversationId.startsWith("local_") && agentLogs && options.deviceId
             ? (() => {
                 const holder = agentLogDeviceHolder(options.deviceId);
+                // A server from before Dec 2026 refuses `cwd` with its append: from then on this sends without it.
+                let cwdRefused = false;
                 return {
                   holder,
                   conversationId,
-                  append: ({ threadId, records }) => agentLogs.append({ threadId, conversationId, holder, records }),
+                  append: async ({ threadId, records, cwd }) => {
+                    if (cwd && !cwdRefused) {
+                      try {
+                        return await agentLogs.append({ threadId, conversationId, holder, records, cwd });
+                      } catch (error) {
+                        if (!String((error as { message?: unknown } | null)?.message ?? "").includes("cwd is not allowed")) throw error;
+                        cwdRefused = true;
+                      }
+                    }
+                    return await agentLogs.append({ threadId, conversationId, holder, records });
+                  },
                   read: (args) => agentLogs.read(args),
                 };
               })()
@@ -1979,7 +1991,9 @@ export function desktopChats(options: DesktopChatsOptions) {
                   threadId: move.threadId,
                   conversationId,
                   targetDeviceId: move.inPlace ? options.deviceId! : move.deviceId,
-                  prompt: move.inPlace ? switchedAgentBrief(model!, brief) : movedAgentBrief(from, brief, [], move.pick),
+                  prompt: move.inPlace
+                    ? switchedAgentBrief(model!, brief)
+                    : movedAgentBrief(from, movedAgentWhere(move.deviceId, move.name), brief, [], move.pick),
                   ...(model ? { model } : {}),
                   ...(move.cwd ? { cwd: move.cwd } : {}),
                 });

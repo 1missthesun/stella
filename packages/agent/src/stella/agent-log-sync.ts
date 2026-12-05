@@ -1,6 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { Message } from "@earendil-works/pi-ai";
 import {
+  AgentDoc,
   defineDoc,
   defineExtension,
   GenerationTask,
@@ -48,7 +49,7 @@ export const AgentLogDoc = defineDoc<AgentLogState>({
 export type AgentLogTransport = {
   holder: string;
   conversationId: string;
-  append(args: { threadId: string; records: AgentLogRecordDraft[] }): Promise<AgentLogCalls["agentLogs.append"]["result"]>;
+  append(args: { threadId: string; records: AgentLogRecordDraft[]; cwd?: string }): Promise<AgentLogCalls["agentLogs.append"]["result"]>;
   read(args: { threadId: string; afterSeq: number }): Promise<AgentLogCalls["agentLogs.read"]["result"]>;
 };
 
@@ -143,13 +144,16 @@ export function agentLogSync(options: {
     // Keys are made from the sync id: keep it before anything is sent, so a first append whose
     // answer is lost is sent again under the same keys rather than written twice.
     if (!state.syncId) await save();
+    // Its working folder here, sent with its log: a move by someone else names it as left behind.
+    const cwd = (await harness.snapshot(AgentDoc, conversationId, context).catch(() => undefined))?.cwd ?? undefined;
+    const send = (records: AgentLogRecordDraft[]) => transport.append({ threadId, records, ...(cwd ? { cwd } : {}) });
     const appended = (result: AgentLogCalls["agentLogs.append"]["result"]) => {
       acked = Math.max(acked ?? -1, result.throughSeq);
     };
     const appendOne = async (record: Pending, refused?: unknown): Promise<void> => {
       if (refused === undefined && (!record.fallback || largeAccepted())) {
         try {
-          appended(await transport.append({ threadId, records: [record.draft] }));
+          appended(await send([record.draft]));
           return;
         } catch (error) {
           if (!refusedAsInvalid(error)) throw error;
@@ -159,12 +163,12 @@ export function agentLogSync(options: {
       if (!record.fallback) throw refused;
       // A server from before large records: send this one within the old cap, under the same key.
       if (refused !== undefined) largeRefusedAt = Date.now();
-      appended(await transport.append({ threadId, records: [record.fallback()] }));
+      appended(await send([record.fallback()]));
     };
     const appendBatch = async (batch: Pending[]): Promise<void> => {
       try {
         const records = batch.map((record) => (record.fallback && !largeAccepted() ? record.fallback() : record.draft));
-        appended(await transport.append({ threadId, records }));
+        appended(await send(records));
         return;
       } catch (error) {
         if (!refusedAsInvalid(error)) throw error;

@@ -459,6 +459,16 @@ const commitAppend = (
         args.threadId,
       );
     }
+    // Where the agent works on that computer now: what a move by someone else says stayed behind.
+    if (args.cwd) {
+      ctx.db.run(
+        "UPDATE agent_log_holders SET cwd = ? WHERE thread_id = ? AND holder = ? AND cwd IS NOT ?",
+        args.cwd,
+        args.threadId,
+        args.holder,
+        args.cwd,
+      );
+    }
     return { seqs, throughSeq: seq };
   };
   return ctx.db.transaction ? ctx.db.transaction(write) : write();
@@ -679,6 +689,7 @@ export const agentLogsDomain = {
         conversationId: string({ min: 1, max: 512 }),
         holder: string({ min: 1, max: 600 }),
         records: recordsArg,
+        cwd: optional(string({ min: 1, max: 4096 })),
       }),
       handler: (ctx, args) => {
         if (!args.holder.startsWith("device:")) throw new RpcError("BAD_REQUEST", "Only a computer writes an agent's log here.");

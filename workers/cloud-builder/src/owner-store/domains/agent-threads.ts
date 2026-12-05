@@ -1875,6 +1875,8 @@ const moveFromOutside = async (ctx: OwnerContext, args: MoveArgs): Promise<MoveR
     to: target ? { kind: "device", deviceId: target.deviceId } : { kind: "cloud" },
   };
   const execution = toCloud ? await executionForCloudMove(ctx, thread, args.execution) : undefined;
+  // Who asked for it: an agent that started this one, or Stella when no agent did.
+  const mover = args.requesterThreadId ? readThread(ctx.db, args.requesterThreadId) : null;
   const moved = await moveThread(ctx, {
     ownerGeneration: args.ownerGeneration,
     handoffId: args.moveId,
@@ -1883,6 +1885,8 @@ const moveFromOutside = async (ctx: OwnerContext, args: MoveArgs): Promise<MoveR
     targetDeviceId: target?.deviceId ?? CLOUD_DESTINATION,
     prompt: relocatedAgentBrief({
       from: name,
+      where: receipt.where,
+      ...(mover ? { by: { label: mover.description || "An agent", threadId: mover.thread_id } } : {}),
       why: AGENT_MOVE_REASON_TEXT[why],
       entries: facts.history.entries,
       ...(facts.cwd ? { cwd: facts.cwd } : {}),

@@ -4,7 +4,7 @@ import {
   findDeviceDestination,
   type DevicesResponse,
 } from "@stella/contracts/turn-plane/placement";
-import { deviceRefusal, movedAgentBrief } from "@stella/agent/stella/execution";
+import { deviceRefusal, movedAgentBrief, movedAgentWhere } from "@stella/agent/stella/execution";
 import { sha256Hex } from "../hash.js";
 import { ownerGateStub } from "../rpc-release.js";
 import { log } from "./shared/keys.js";
@@ -105,7 +105,7 @@ export const takeAgentMove = async (
         threadId: turn.threadId,
         conversationId,
         targetDeviceId: request.deviceId,
-        prompt: movedAgentBrief("Stella's cloud", request.brief),
+        prompt: movedAgentBrief("Stella's cloud", movedAgentWhere(request.deviceId, request.name), request.brief),
         model,
       },
       ownerGeneration: turn.ownerGeneration,

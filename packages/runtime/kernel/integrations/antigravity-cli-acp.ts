@@ -967,7 +967,11 @@ export const createAntigravityCliRuntime = (config: AntigravityCliConfig) => {
       const usage = result?.usage;
       const finalStop = result?.stopReason === "max_tokens" ? "max_tokens" : result?.stopReason === "refusal" ? "refusal" : "end_turn";
       // A refusal or cut-off with no message open still reaches the engine as the turn's last stop reason.
-      if (finalStop !== "end_turn" && !request.signal.aborted) openMessage(turn, live.currentModel);
+      if (finalStop !== "end_turn" && !request.signal.aborted) {
+        // A message holding tool calls ends as tool use, so the reason rides on a message of its own.
+        if (turn.toolsInMessage > 0) closeMessage(turn, "tool_use");
+        openMessage(turn, live.currentModel);
+      }
       closeMessage(
         turn,
         finalStop,

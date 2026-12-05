@@ -145,7 +145,7 @@ export function ViewTable({ id, node, paint, onRowPress, renderSlot }: { id: str
             </text>
             {active ? (
               <box rotate={sort!.direction === "asc" ? Math.PI : 0}>
-                <Icon icon={Icons.stella.ChevronDown} size={12} color={t.c.textWeak} />
+                <Icon icon={Icons.stella.ChevronDown} size={12} color={t.c.textMuted} />
               </box>
             ) : null}
           </row>

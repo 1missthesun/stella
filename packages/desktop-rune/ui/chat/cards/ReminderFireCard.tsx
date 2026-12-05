@@ -36,7 +36,7 @@ export const ReminderFireCard = memo(function ReminderFireCard({ mark, text, fir
   if (fire?.state === "done") {
     trailing = (
       <row align="center" gap={4} shrink={false}>
-        <Icon icon={Icons.stella.Check} size={13} strokeWidth={2} color={tokens.c.textWeak} />
+        <Icon icon={Icons.stella.Check} size={13} strokeWidth={2} color={tokens.c.textMuted} />
         <text {...META_TEXT} color={tokens.c.textWeak}>
           {t("reminders.doneState")}
         </text>

@@ -139,7 +139,7 @@ export function ViewPreviewBar({ filePath, title, version, snapshot, scope }: { 
   };
   return (
     <row id={`${scope}-preview-bar`} shrink={false} w="full" align="center" gap={8} pl={14} pr={8} py={6} fill={tk.c.surfaceBase} borderSides={[0, 0, 1, 0]} border={tk.c.borderWeak} role="status">
-      <Icon icon={Icons.stella.History} size={14} color={tk.c.textWeak} />
+      <Icon icon={Icons.stella.History} size={14} color={tk.c.textMuted} />
       <row grow={1} minW={0} gap={6} align="center">
         <text {...BAR} color={tk.c.textStrong} shrink truncate>
           {who(t, version)}

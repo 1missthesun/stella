@@ -847,7 +847,7 @@ function ViewDisclosure({ p, t, onToggle, children }: { p: Record<string, unknow
     <col w="full">
       <row gap={6} py={6} align="center" cursor="pointer" role="button" expanded={open} focusable onPress={toggle}>
         <box rotate={open ? Math.PI / 2 : 0} motion={{ dur: 0.2, bounce: 0 }}>
-          <Icon icon={Icons.stella.ChevronRight} size={14} color={t.c.textWeak} />
+          <Icon icon={Icons.stella.ChevronRight} size={14} color={t.c.textMuted} />
         </box>
         <text {...variants.label} size={variants.body.size} color={bodyColor ?? t.c.foreground}>{String(p.title ?? "")}</text>
       </row>

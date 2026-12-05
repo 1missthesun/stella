@@ -104,7 +104,7 @@ export function ViewDatePicker({ id, p, onChange, fill }: { id: string; p: Recor
             opacity={disabled ? 0.5 : 1}
             {...(disabled ? {} : { onPress: trig.toggle })}
           >
-            <Icon icon={iconNamed("calendar") ?? Icons.stella.Clock} size={14} color={t.c.textWeak} />
+            <Icon icon={iconNamed("calendar") ?? Icons.stella.Clock} size={14} color={t.c.textMuted} />
             <text {...TEXT} color={text ? t.c.foreground : t.c.textWeak} grow={1} nowrap truncate>
               {text || placeholder}
             </text>
@@ -267,7 +267,7 @@ function Calendar({ id, p, state, t, disabled, onPick }: { id: string; p: Record
           <text {...LABEL} color={t.c.textWeak}>Time</text>
           <row gap={4} align="center">
             <text {...TEXT} color={t.c.foreground}>{timeLabel(state.hour, state.minute)}</text>
-            <Icon icon={Icons.stella.ChevronRight} size={12} color={t.c.textWeak} />
+            <Icon icon={Icons.stella.ChevronRight} size={12} color={t.c.textMuted} />
           </row>
         </row>
       ) : null}

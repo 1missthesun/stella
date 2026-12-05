@@ -81,7 +81,7 @@ const ScheduleNoticeGroup = memo(function ScheduleNoticeGroup({ cards }: { cards
         onPress={() => (only ? openScheduleFocused(only.scheduleId) : setOpen((value) => !value))}
       >
         <box w={quiet ? 16 : 32} h={quiet ? 16 : 32} radius={radius.md} fill={quiet ? undefined : l.tile} center shrink={false}>
-          <Icon icon={Icons.stella.Clock} size={16} strokeWidth={1.9} color={tokens.c.textWeak} />
+          <Icon icon={Icons.stella.Clock} size={16} strokeWidth={1.9} color={tokens.c.textMuted} />
         </box>
         <col grow={1} shrink gap={1} minW={0}>
           <text

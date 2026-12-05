@@ -66,7 +66,7 @@ const FolderRow = memo(function FolderRow({ entry, onOpen, onDelete }: { entry: 
     <row align="center" w="full" h={FOLDER_ROW_H} shrink={false} radius={radius.md} hover={l.rowHover} hoverGroup onContextMenu={onContextMenu}>
       <row role="button" label={entry.name} title={entry.path} focusable align="center" gap={10} grow={1} minW={0} h="full" px={8} radius={radius.md} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: radius.md }} onPress={onPress}>
         <row shrink={false}>
-          {entry.kind === "directory" ? <Icon icon={Icons.stella.Folder} size={18} color={t.c.textWeak} /> : <DisplayTabIcon kind={kindForPath(entry.path) ?? "download"} size={18} color={t.c.textWeak} />}
+          {entry.kind === "directory" ? <Icon icon={Icons.stella.Folder} size={18} color={t.c.textMuted} /> : <DisplayTabIcon kind={kindForPath(entry.path) ?? "download"} size={18} color={t.c.textMuted} />}
         </row>
         <text {...FOLDER_NAME_LOOK} grow={1} minW={0} color={t.c.textStrong} nowrap truncate>
           {entry.name}
@@ -77,7 +77,7 @@ const FolderRow = memo(function FolderRow({ entry, onOpen, onDelete }: { entry: 
       </row>
       {onDelete ? (
         <box role="button" label={`Delete ${entry.name}`} title="Delete" focusable w={24} h={24} mr={6} shrink={false} center radius={radius.sm} hoverOpacity={[0, 1]} hover={l.backHover} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: radius.sm }} onPress={remove}>
-          <Icon icon={Icons.stella.Trash2} size={14} strokeWidth={1.8} color={t.c.textWeak} />
+          <Icon icon={Icons.stella.Trash2} size={14} strokeWidth={1.8} color={t.c.textMuted} />
         </box>
       ) : null}
     </row>
@@ -182,11 +182,11 @@ export const FolderTabContent = ({ folderPath, drive }: { folderPath: string; dr
     <row id="folder-tab-header" shrink={false} align="center" gap={10} minW={0}>
       {trail.length > 1 ? (
         <box id="folder-tab-back" role="button" label={t("shell.display.folder.back")} title={t("shell.display.folder.back")} focusable w={28} h={28} shrink={false} radius={radius.md} align="center" justify="center" hover={l.backHover} hoverColor={tk.c.textStrong} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.md }} onPress={goUp}>
-          <Icon icon={Icons.stella.ChevronLeft} size={16} color={tk.c.textWeak} />
+          <Icon icon={Icons.stella.ChevronLeft} size={16} color={tk.c.textMuted} />
         </box>
       ) : (
         <row shrink={false}>
-          <Icon icon={Icons.stella.Folder} size={18} color={tk.c.textWeak} />
+          <Icon icon={Icons.stella.Folder} size={18} color={tk.c.textMuted} />
         </row>
       )}
       <col minW={0}>

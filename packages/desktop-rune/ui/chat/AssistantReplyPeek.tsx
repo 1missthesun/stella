@@ -75,7 +75,7 @@ export function AssistantReplyPeek({ text, onJumpToBottom, onDismiss }: Assistan
         onPress={onDismiss}
       >
         <box hoverColor={tokens.c.textStrong}>
-          <Icon icon={DISMISS_ICON} size={14} color={tokens.c.textWeak} />
+          <Icon icon={DISMISS_ICON} size={14} color={tokens.c.textMuted} />
         </box>
       </box>
     </row>

@@ -180,7 +180,7 @@ export function UpdatesSection({ compact = false }: { compact?: boolean } = {}) 
           <UpdatesHeading>{t("shell.appSource.updates.waiting")}</UpdatesHeading>
           {state.waiting.length === 0 ? (
             <row align="center" gap={8} pad={10}>
-              <Icon icon={Icons.stella.Check} size={14} strokeWidth={2} color={tk.c.textWeak} />
+              <Icon icon={Icons.stella.Check} size={14} strokeWidth={2} color={tk.c.textMuted} />
               <text {...SMALL} color={tk.c.textWeak}>
                 {t("shell.appSource.updates.upToDate")}
               </text>

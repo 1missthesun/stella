@@ -123,7 +123,7 @@ const RowAction = memo(function RowAction({ label, icon, iconSize, strokeWidth, 
   return (
     <col justify="center" shrink={false} mr={4}>
       <box role="button" label={label} title={label} focusable w={20} h={20} center radius={radius.sm} hoverOpacity={[0, 1]} hover={l.actionHover} hoverColor={t.c.textStrong} focusRing={{ width: 2, offset: 0, color: t.c.ring, radius: radius.sm }} onPress={onPress}>
-        <Icon icon={icon} size={iconSize} strokeWidth={strokeWidth} color={t.c.textWeak} />
+        <Icon icon={icon} size={iconSize} strokeWidth={strokeWidth} color={t.c.textMuted} />
       </box>
     </col>
   );
@@ -394,7 +394,7 @@ function WorkListBody({
       <DropOverlay visible={draggingMedia} />
       {showSearch && setInputValue ? (
         <row id="files-list-search" align="center" gap={8} shrink={false} minH={embeddedSearch ? 44 : 32} mx={embeddedSearch ? 0 : 12} mt={embeddedSearch ? 0 : 8} mb={embeddedSearch ? 0 : 2} px={embeddedSearch ? 14 : 4} border={embeddedSearch ? tk.c.borderWeak : undefined} borderSides={embeddedSearch ? [0, 0, 1, 0] : undefined}>
-          <Icon icon={Icons.stella.Search} size={15} strokeWidth={1.75} color={tk.c.textWeak} />
+          <Icon icon={Icons.stella.Search} size={15} strokeWidth={1.75} color={tk.c.textMuted} />
           <input
             id={SEARCH_INPUT_ID}
             grow={1}
@@ -620,7 +620,7 @@ const RecentlyDeletedLink = memo(function RecentlyDeletedLink() {
   if (!trash || trash.files === 0) return null;
   return (
     <row id="files-recently-deleted" role="button" label="Recently deleted" focusable shrink={false} align="center" gap={8} h={30} mx={10} mb={10} px={6} radius={radius.sm} hover={l.rowHover} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.sm }} onPress={() => void openDriveTrashTab()}>
-      <Icon icon={Icons.stella.Trash2} size={15} strokeWidth={1.75} color={tk.c.textWeak} />
+      <Icon icon={Icons.stella.Trash2} size={15} strokeWidth={1.75} color={tk.c.textMuted} />
       <text {...ROW_TEXT} grow={1} minW={0} color={tk.c.textBase} nowrap truncate>
         Recently deleted
       </text>
@@ -637,7 +637,7 @@ const OtherFilesLink = memo(function OtherFilesLink({ count, onPress }: { count:
   const l = filesLook(tk);
   return (
     <row id="files-other" role="button" label={`Other files, ${count}`} title="Code, logs, archives and the rest" focusable shrink={false} align="center" gap={8} h={30} mx={10} mb={2} px={6} radius={radius.sm} hover={l.rowHover} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.sm }} onPress={onPress}>
-      <Icon icon={Icons.stella.Code} size={15} strokeWidth={1.75} color={tk.c.textWeak} />
+      <Icon icon={Icons.stella.Code} size={15} strokeWidth={1.75} color={tk.c.textMuted} />
       <text {...ROW_TEXT} grow={1} minW={0} color={tk.c.textBase} nowrap truncate>
         Other files
       </text>
@@ -654,7 +654,7 @@ const OtherFilesHeader = memo(function OtherFilesHeader({ onBack }: { onBack: ()
   const l = filesLook(tk);
   return (
     <row id="files-other-back" role="button" label="Back to files" focusable shrink={false} align="center" gap={6} h={32} mx={10} mt={8} px={6} radius={radius.sm} hover={l.rowHover} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.sm }} onPress={onBack}>
-      <Icon icon={Icons.stella.ChevronLeft} size={15} strokeWidth={2} color={tk.c.textWeak} />
+      <Icon icon={Icons.stella.ChevronLeft} size={15} strokeWidth={2} color={tk.c.textMuted} />
       <text {...look(fontSize.base, 500)} grow={1} minW={0} color={tk.c.textStrong} nowrap truncate>
         Other files
       </text>

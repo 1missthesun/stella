@@ -240,7 +240,7 @@ function DraftCard({ item, children }: { item: EmailPageItem; children?: ReactNo
     <col id={`email-draft-${item.id}`} mt={22} pad={1} radius={radius.lg} border={line(tk)} fill={mixOklch(tk.c.foreground, 2.2, "transparent")} clip={radius.lg}>
       <row align="center" justify="between" gap={10} py={9} px={15} pb={10} borderSides={[0, 0, 1, 0]} border={line(tk)}>
         <row align="center" gap={6} shrink={false}>
-          <Icon icon={Icons.stella.Reply} size={13} strokeWidth={1.9} color={tk.c.textWeak} />
+          <Icon icon={Icons.stella.Reply} size={13} strokeWidth={1.9} color={tk.c.textMuted} />
           <text {...look(fontSize.sm, 500)} color={tk.c.textWeak} nowrap>
             {t("email.workspace.draft.label")}
           </text>
@@ -268,7 +268,7 @@ function Pending({ kind }: { kind: PendingKind }) {
   const tk = useTokens();
   return (
     <row role="status" align="center" gap={8} mt={20}>
-      <Icon icon={Icons.stella.RefreshCw} size={13} strokeWidth={2} spin={SPIN} color={tk.c.textWeak} />
+      <Icon icon={Icons.stella.RefreshCw} size={13} strokeWidth={2} spin={SPIN} color={tk.c.textMuted} />
       <text {...look(fontSize.base, 500)} color={tk.c.textWeak} nowrap>
         {t(PENDING_LABEL_KEY[kind])}
       </text>
@@ -337,7 +337,7 @@ function EmailDetailView({ item, accountsCount, locale, pending, tellOpen, tellD
             <text {...context} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
               {t("email.section.openInGmail")}
             </text>
-            <Icon icon={Icons.stella.ExternalLink} size={12} strokeWidth={1.9} color={tk.c.textWeak} />
+            <Icon icon={Icons.stella.ExternalLink} size={12} strokeWidth={1.9} color={tk.c.textMuted} />
           </row>
         ) : null}
       </row>
@@ -585,7 +585,7 @@ function IgnoredToggle({ ignored, open, onToggle }: { ignored: EmailPageIgnored;
         <text {...look(fontSize.base, 500)} color={tk.c.textWeak} hoverColor={tk.c.textStrong}>
           {tPlural("email.workspace.ignored.count", ignored.count)}
         </text>
-        <Icon icon={open ? Icons.stella.ChevronDown : Icons.stella.ChevronRight} size={14} strokeWidth={1.9} color={tk.c.textWeak} />
+        <Icon icon={open ? Icons.stella.ChevronDown : Icons.stella.ChevronRight} size={14} strokeWidth={1.9} color={tk.c.textMuted} />
       </row>
       {open ? (
         <>
@@ -777,7 +777,7 @@ const CompactItem = memo(function CompactItem({
                 <text {...look(fontSize.sm, 500)} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
                   Gmail
                 </text>
-                <Icon icon={Icons.stella.ExternalLink} size={11} strokeWidth={1.9} color={tk.c.textWeak} />
+                <Icon icon={Icons.stella.ExternalLink} size={11} strokeWidth={1.9} color={tk.c.textMuted} />
               </row>
             ) : null}
           </row>

@@ -120,7 +120,7 @@ export function ComputerMemoryDialog({ conversationId, name, onClose }: { conver
                         label={fileLabel(file.path)}
                         onPress={() => expand(file.path)}
                       >
-                        <Icon icon={expanded ? Icons.stella.ChevronDown : Icons.stella.ChevronRight} size={14} color={tokens.c.textWeak} />
+                        <Icon icon={expanded ? Icons.stella.ChevronDown : Icons.stella.ChevronRight} size={14} color={tokens.c.textMuted} />
                         <text grow={1} shrink minW={0} size={fontSize.base} tracking={APP_TRACKING} color={tokens.c.textBase} nowrap truncate>
                           {fileLabel(file.path)}
                         </text>

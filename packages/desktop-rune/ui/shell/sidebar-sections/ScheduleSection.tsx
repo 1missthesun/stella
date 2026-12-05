@@ -676,7 +676,7 @@ function AgentFollowUpsHeading({ count, open, first, onToggle }: { count: number
       <text {...look(fontSize.xs, 500, { em: 0.02 })} color={tk.c.textWeak} nowrap truncate>
         {`${t("schedule.agentFollowUps")} · ${count}`}
       </text>
-      <Icon icon={open ? Icons.stella.ChevronDown : Icons.stella.ChevronRight} size={12} strokeWidth={2} color={tk.c.textWeak} />
+      <Icon icon={open ? Icons.stella.ChevronDown : Icons.stella.ChevronRight} size={12} strokeWidth={2} color={tk.c.textMuted} />
     </row>
   );
 }

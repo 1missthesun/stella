@@ -226,7 +226,7 @@ export const OpenAction = memo(function OpenAction({ label, onPress }: { label: 
   const text = useActivityText();
   return (
     <row role="button" focusable label={label} align="center" gap={5} selfAlign="start" py={3} pl={5} pr={8} ml={-5} radius={s.radius - 2} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup onPress={onPress}>
-      <Icon icon={ROW_GLYPHS.open} size={s.chevronIcon} color={t.c.textWeak} hoverColor={t.c.textStrong} />
+      <Icon icon={ROW_GLYPHS.open} size={s.chevronIcon} color={t.c.textMuted} hoverColor={t.c.textStrong} />
       <text {...text.meta} weight={500} color={t.c.textWeak} hoverColor={t.c.textStrong} nowrap>
         {label}
       </text>
@@ -257,7 +257,7 @@ const RowControl = memo(function RowControl({
   const t = useTokens();
   const l = stripLook(t);
   const s = useActivityScale();
-  const glyph = <Icon icon={icon} size={iconSize} strokeWidth={1.5} color={t.c.textWeak} hoverColor={t.c.textStrong} />;
+  const glyph = <Icon icon={icon} size={iconSize} strokeWidth={1.5} color={t.c.textMuted} hoverColor={t.c.textStrong} />;
   return (
     <box
       role="button"

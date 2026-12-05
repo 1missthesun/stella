@@ -803,7 +803,7 @@ export const ChatTimeline = memo(function ChatTimeline({
 
   if ((isLoadingHistory || (isLoadingOlder && hasOlderEvents)) && rows.length === 0) {
     return fallback(
-      <Icon icon={withStroke(Icons.stella.LoaderCircle, 2)} size={18} color={tokens.c.textWeak} spin={0.8} />,
+      <Icon icon={withStroke(Icons.stella.LoaderCircle, 2)} size={18} color={tokens.c.textMuted} spin={0.8} />,
       { role: "status", label: t("app.chat.timeline.loadingConversation") },
     );
   }

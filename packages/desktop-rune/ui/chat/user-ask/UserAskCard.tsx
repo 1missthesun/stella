@@ -88,7 +88,7 @@ export function UserAskTiming({ ask, label }: { ask: UserAsk; label?: (remaining
   const time = formatRemaining(remainingMs);
   return (
     <row role="timer" label={t("userAsk.deadline.remaining", { time })} align="center" gap={5} shrink={false}>
-      <Icon icon={Icons.stella.Clock} size={13} color={tokens.c.textWeak} />
+      <Icon icon={Icons.stella.Clock} size={13} color={tokens.c.textMuted} />
       <text size={fontSize.base} color={tokens.c.textWeak} nowrap features="'tnum' 1">
         {label ? label(time, remainingMs) : time}
       </text>
@@ -130,7 +130,7 @@ const UserAskHeaderTiming = memo(function UserAskHeaderTiming({ ask, narrow }: {
   if (!timing || (narrow && ask.blocking)) return null;
   return (
     <row align="center" gap={5} shrink={false} w={narrow ? "full" : undefined}>
-      {ask.blocking ? null : <Icon icon={Icons.stella.Clock} size={13} color={tokens.c.textWeak} />}
+      {ask.blocking ? null : <Icon icon={Icons.stella.Clock} size={13} color={tokens.c.textMuted} />}
       <text size={fontSize.base} color={ask.blocking ? tokens.c.textStrong : tokens.c.textWeak} nowrap features="'tnum' 1">
         {timing}
       </text>

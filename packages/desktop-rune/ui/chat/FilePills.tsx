@@ -127,7 +127,7 @@ export const FilePills = memo(function FilePills({ files, variant = "row" }: { f
           onPress={() => setExpanded((value) => !value)}
         >
           <box rotate={expanded ? Math.PI : 0} motion={{ dur: 0.2, bounce: 0 }}>
-            <Icon icon={withStroke(Icons.stella.ChevronDown, 2)} size={13} color={tokens.c.textWeak} />
+            <Icon icon={withStroke(Icons.stella.ChevronDown, 2)} size={13} color={tokens.c.textMuted} />
           </box>
           <text size={fontSize.xs} weight={500} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong}>
             {expanded ? t("app.chat.agentCompletion.showLess") : tPlural("app.chat.agentCompletion.showMore", rest.length)}

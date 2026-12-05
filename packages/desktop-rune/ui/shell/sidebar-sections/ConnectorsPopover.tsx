@@ -168,7 +168,7 @@ export function ConnectorsPopover({
           {phase === "loading" || phase === "idle" ? (
             status(
               <>
-                <Icon icon={Icons.stella.LoaderCircle} size={16} strokeWidth={2} color={tk.c.textWeak} spin={0.8} />
+                <Icon icon={Icons.stella.LoaderCircle} size={16} strokeWidth={2} color={tk.c.textMuted} spin={0.8} />
                 {statusText(t("shell.connectors.loading"))}
               </>,
               "status",

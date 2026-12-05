@@ -355,7 +355,7 @@ function Disclosure({ id, label, detail, defaultOpen = false, children }: { id: 
           {label}
         </text>
         <box rotate={open ? Math.PI / 2 : 0} motion={{ dur: 0.16, bounce: 0 }}>
-          <Icon icon={Icons.stella.ChevronRight} size={13} color={tk.c.textWeak} />
+          <Icon icon={Icons.stella.ChevronRight} size={13} color={tk.c.textMuted} />
         </box>
         {detail ? (
           <text {...XS} color={tk.c.textWeak} nowrap truncate>
@@ -444,7 +444,7 @@ function MeetingScreen({ id, onBack }: { id: string; onBack: () => void }) {
     <col id="meetings-detail" grow={1} minH={0} scrollY px={24} pb={32}>
       <row align="center" justify="between" gap={8} pt={10} pb={8} mx={-8}>
         <row id="meetings-back" role="button" label={t("meetings.title")} focusable cursor="pointer" align="center" gap={2} h={28} px={6} radius={radius.md} hoverGroup hover={mixOklch(tk.c.foreground, 4, "transparent")} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: radius.md }} onPress={onBack}>
-          <Icon icon={Icons.stella.ChevronLeft} size={14} color={tk.c.textWeak} hoverColor={tk.c.textStrong} />
+          <Icon icon={Icons.stella.ChevronLeft} size={14} color={tk.c.textMuted} hoverColor={tk.c.textStrong} />
           <text {...SMALL} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
             {t("meetings.title")}
           </text>
@@ -527,7 +527,7 @@ function Status({ record, transcribeError }: { record: MeetingRecord; transcribe
   const label = record.state === "writing" ? t("meetings.writing") : transcribeError ? t("meetings.transcribeWaiting") : t("meetings.transcribing");
   return (
     <row id="meetings-status" role="status" align="center" gap={8} pt={14}>
-      <Icon icon={Icons.stella.LoaderCircle} size={13} color={tk.c.textWeak} spin={1.1} />
+      <Icon icon={Icons.stella.LoaderCircle} size={13} color={tk.c.textMuted} spin={1.1} />
       <text {...SMALL} color={tk.c.textWeak}>
         {label}
       </text>

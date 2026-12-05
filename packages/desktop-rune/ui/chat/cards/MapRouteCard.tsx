@@ -78,7 +78,7 @@ const MapCard = ({ map }: { map: MapArtifact }) => {
           ) : frameFailed ? (
             offline(
               <>
-                <Icon icon={Icons.stella.AlertCircle} size={15} color={tokens.c.textWeak} />
+                <Icon icon={Icons.stella.AlertCircle} size={15} color={tokens.c.textMuted} />
                 <text size={fontSize.sm} color={tokens.c.textWeak}>
                   {t("app.chat.mapCard.previewFailed")}
                 </text>
@@ -119,7 +119,7 @@ const MapCard = ({ map }: { map: MapArtifact }) => {
             {t("app.chat.mapCard.appleMapsLabel")}
           </text>
           <box hoverColor={tokens.c.textStrong}>
-            <Icon icon={Icons.stella.ExternalLink} size={13} color={tokens.c.textWeak} />
+            <Icon icon={Icons.stella.ExternalLink} size={13} color={tokens.c.textMuted} />
           </box>
         </row>
       </row>

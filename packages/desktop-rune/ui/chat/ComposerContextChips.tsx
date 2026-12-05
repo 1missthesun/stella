@@ -427,7 +427,7 @@ export function FileAttachmentChip({ name, mimeType, path, removeLabel, onRemove
         cursor={path ? "pointer" : "default"}
         onPress={open}
       >
-        <Icon icon={FILE_ICONS[category]} size={16} strokeWidth={1.75} color={tokens.c.textWeak} />
+        <Icon icon={FILE_ICONS[category]} size={16} strokeWidth={1.75} color={tokens.c.textMuted} />
         <text size={fontSize.xs} weight={500} lineHeight={Math.round(fontSize.xs * 1.2 * 100) / 100} color={tokens.c.textStrong} px={6} nowrap truncate maxW="full">
           {fileDisplayName(name)}
         </text>
@@ -505,7 +505,7 @@ export function ShowCaptureChip({ capture, setChatContext }: { capture: ShowCapt
           </box>
         ) : (
           <box w={84} h="full" radius={radius.md} fill={sheetFill} center>
-            <Icon icon={Icons.stella.Record} size={18} strokeWidth={1.75} color={tokens.c.textWeak} />
+            <Icon icon={Icons.stella.Record} size={18} strokeWidth={1.75} color={tokens.c.textMuted} />
           </box>
         )}
         <col justify="center" gap={2} minW={0} grow={1} shrink>

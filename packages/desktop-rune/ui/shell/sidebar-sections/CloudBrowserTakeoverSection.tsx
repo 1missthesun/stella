@@ -59,7 +59,7 @@ function Status({ role, alert = false, children }: { role: "alert" | "status"; a
   const t = useTokens();
   return (
     <col role={role} grow={1} minW={0} align="center" justify="center" gap={10} py={28} px={22}>
-      {alert ? <Icon icon={Icons.stella.AlertCircle} size={22} color={t.c.textWeak} /> : null}
+      {alert ? <Icon icon={Icons.stella.AlertCircle} size={22} color={t.c.textMuted} /> : null}
       <text {...look(fontSize.base, 700)} color={t.c.textStrong} textAlign="center">
         {children}
       </text>
@@ -125,7 +125,7 @@ function DeviceCodeSurface({ detail }: { detail: CloudBrowserDeviceCodeDetail })
   };
   return (
     <col id="cloud-browser-takeover-device" grow={1} minW={0} align="center" justify="center" gap={10} py={28} px={22}>
-      <Icon icon={Icons.stella.Lock} size={26} color={tk.c.textWeak} />
+      <Icon icon={Icons.stella.Lock} size={26} color={tk.c.textMuted} />
       <text role="heading" {...look(fontSize.base, 700)} color={tk.c.textStrong} textAlign="center" balance>
         {t("cloudBrowser.deviceCode.title", { origin: detail.displayOrigin })}
       </text>
@@ -181,7 +181,7 @@ export function CloudBrowserTakeoverSection({ location, active }: { location: st
       {detail ? (
         <row id="cloud-browser-takeover-controls" shrink={false} align="center" justify="between" gap={12} minH={48} py={7} px={10} fill={tk.c.background} border={tk.c.borderWeak} borderSides={[0, 0, 1, 0]}>
           <row align="center" gap={6} grow={1} minW={0} shrink>
-            <Icon icon={Icons.stella.Lock} size={12} color={tk.c.textWeak} />
+            <Icon icon={Icons.stella.Lock} size={12} color={tk.c.textMuted} />
             <text {...look(fontSize.xs, 500)} color={tk.c.textStrong} shrink minW={0} nowrap truncate>
               {detail.displayOrigin}
             </text>

@@ -319,7 +319,7 @@ function MiniModelPickerPopoverBody({
     <>
       {!isStellaPlanModel && reasoningEffortOptions.length > 0 ? (
         <row w="full" align="center" gap={6} py={2} px={4}>
-          <Icon icon={Icons.stella.Lightbulb} size={14} strokeWidth={1.75} color={c.textWeak} />
+          <Icon icon={Icons.stella.Lightbulb} size={14} strokeWidth={1.75} color={c.textMuted} />
           <row role="radiogroup" label={t("app.chat.miniModelPicker.reasoningEffortLabel")} grow={1} minW={0} gap={2} pad={2} radius={radius.full} scrollX focusGroup>
             {reasoningEffortOptions.map((option) => {
               const active = currentReasoningEffort === option.id;

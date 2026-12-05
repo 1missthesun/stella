@@ -189,7 +189,7 @@ export const TaskStatusIcon = memo(function TaskStatusIcon({ status, waiting, pa
       {child}
     </box>
   );
-  if (paused) return box(<Icon icon={STATUS_GLYPHS.paused} size={s.icon} color={t.c.textWeak} />);
+  if (paused) return box(<Icon icon={STATUS_GLYPHS.paused} size={s.icon} color={t.c.textMuted} />);
   if (waiting) return box(<Icon icon={STATUS_GLYPHS.waiting} size={s.icon} color={t.c.textBase} />);
   const color = status === "running" ? t.c.textStrong : status === "completed" ? t.c.textWeak : status === "error" ? t.c.destructive : t.c.textWeak;
   return box(<AgentLifecycleStatusIcon status={status} size={s.icon} color={color} opacity={status === "canceled" ? 0.5 : status === "completed" ? 0.8 : undefined} />);

@@ -77,7 +77,7 @@ export const StarterChips = memo(function StarterChips({ conversationId }: { con
               pressScale={0.97}
               onPress={() => sendStarter(t(`app.chat.starters.${starter.id}.prompt`))}
             >
-              <Icon icon={starter.icon} size={14} strokeWidth={1.75} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong} />
+              <Icon icon={starter.icon} size={14} strokeWidth={1.75} color={tokens.c.textMuted} hoverColor={tokens.c.textStrong} />
               <text size={fontSize.base} lineHeight={17} weight={500} color={tokens.c.textBase} hoverColor={tokens.c.textStrong} nowrap>
                 {label}
               </text>
@@ -109,7 +109,7 @@ export const StarterChips = memo(function StarterChips({ conversationId }: { con
           }}
           onPress={() => void startTryOn()}
         >
-          <Icon icon={Icons.stella.Palette} size={14} strokeWidth={1.75} color={tokens.c.textWeak} hoverColor={tokens.c.textStrong} />
+          <Icon icon={Icons.stella.Palette} size={14} strokeWidth={1.75} color={tokens.c.textMuted} hoverColor={tokens.c.textStrong} />
           <text size={fontSize.base} lineHeight={17} weight={500} color={tokens.c.textBase} hoverColor={tokens.c.textStrong} nowrap>
             {lookLabel}
           </text>

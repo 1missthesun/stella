@@ -80,7 +80,7 @@ const TrashRow = memo(function TrashRow({ entry, now, last }: { entry: DriveTras
   return (
     <row id={`drive-trash-row-${entry.id}`} role="listitem" align="center" gap={12} py={11} border={last ? undefined : l.rule} borderSides={[0, 0, 1, 0]} hoverGroup>
       <row shrink={false}>
-        {entry.kind === "folder" ? <Icon icon={Icons.stella.Folder} size={18} color={tk.c.textWeak} /> : <DisplayTabIcon kind={kindForPath(entry.path) ?? "download"} size={18} color={tk.c.textWeak} />}
+        {entry.kind === "folder" ? <Icon icon={Icons.stella.Folder} size={18} color={tk.c.textMuted} /> : <DisplayTabIcon kind={kindForPath(entry.path) ?? "download"} size={18} color={tk.c.textMuted} />}
       </row>
       <col grow={1} minW={0} gap={2}>
         <text {...ROW_NAME} color={tk.c.textStrong} nowrap truncate title={entry.path}>

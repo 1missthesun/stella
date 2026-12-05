@@ -180,7 +180,7 @@ function ScrollToBottomButton({ shown, onPress, bottom, measure }: { shown: bool
         >
           <GlassSheen radius={SCROLL_BUTTON_SIZE / 2} />
           <box hoverColor={tokens.c.textStrong}>
-            <Icon icon={withStroke(Icons.stella.ChevronDown, 2.5)} size={16} color={tokens.c.textWeak} />
+            <Icon icon={withStroke(Icons.stella.ChevronDown, 2.5)} size={16} color={tokens.c.textMuted} />
           </box>
         </Surface>
       ) : null}

@@ -139,7 +139,7 @@ function StageHeader({
       onDrag={onDrag}
       onDoublePress={onToggleMode}
     >
-      <Icon icon={withStroke(icon, 1.65)} size={15} color={tk.c.textWeak} />
+      <Icon icon={withStroke(icon, 1.65)} size={15} color={tk.c.textMuted} />
       <text {...look(fontSize.sm, 600)} color={tk.c.textStrong} nowrap truncate shrink minW={0}>
         {title}
       </text>

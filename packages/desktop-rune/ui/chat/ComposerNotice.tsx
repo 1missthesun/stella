@@ -171,7 +171,7 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
   return (
     <ChooserFrame compact={compact} label={plan.title} dismiss={{ label: t("common.close"), onPress: plan.close }}>
       <row w="full" align="center" gap={10} minW={0} pr={28}>
-        <Icon icon={plan.reason === "no-engine" || plan.reason === "stronger-model" ? Icons.stella.Plug : Icons.stella.Sparkles} size={16} color={tokens.c.textWeak} />
+        <Icon icon={plan.reason === "no-engine" || plan.reason === "stronger-model" ? Icons.stella.Plug : Icons.stella.Sparkles} size={16} color={tokens.c.textMuted} />
         <NoticeText title={plan.title} description={plan.description} />
       </row>
 
@@ -203,7 +203,7 @@ export function ConnectPlanNotice({ notice, compact, onDismiss }: { notice: Comp
               <row w="full" align="center" justify="between" gap={6}>
                 <row align="center" gap={5} minW={0}>
                   {tier.pending ? (
-                    <Icon icon={Icons.stella.LoaderCircle} size={14} color={tokens.c.textWeak} spin={0.8} />
+                    <Icon icon={Icons.stella.LoaderCircle} size={14} color={tokens.c.textMuted} spin={0.8} />
                   ) : tier.recommended ? (
                     <box w={6} h={6} radius={radius.full} fill={tokens.c.primary} shrink={false} />
                   ) : null}

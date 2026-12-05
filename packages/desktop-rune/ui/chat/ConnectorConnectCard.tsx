@@ -41,7 +41,7 @@ export function ConnectorCardFrame({
     ) : iconUrl ? (
       <image src={iconUrl} w={compact ? 16 : 20} h={compact ? 16 : 20} fit="contain" />
     ) : (
-      <Icon icon={Icons.stella.Globe} size={iconSize} color={t.c.textWeak} />
+      <Icon icon={Icons.stella.Globe} size={iconSize} color={t.c.textMuted} />
     );
   const card = (
     <row

@@ -163,7 +163,7 @@ function InlineViewNote({ text, detail, onRetry, scope }: { text: string; detail
   const tk = useTokens();
   return (
     <row w="full" align="center" gap={8} py={4} role="note" title={detail}>
-      <Icon icon={Icons.stella.AlertCircle} size={14} color={tk.c.textWeak} />
+      <Icon icon={Icons.stella.AlertCircle} size={14} color={tk.c.textMuted} />
       <text {...NOTE} color={tk.c.textWeak} grow={1} minW={0} maxLines={2} truncate>
         {text}
       </text>

@@ -1049,7 +1049,7 @@ const gateOne = async (
   let inputTokens: number | null = null;
   try {
     const verdict = await checkWake(accessOf(ctx, snapshot), input);
-    inputTokens = verdict.inputTokens;
+    inputTokens=***
     return { state: "done", urgentP: verdict.urgentP, ...(verdict.ruleId ? { ruleId: verdict.ruleId } : {}) };
   } catch (error) {
     if (error instanceof DecisionRefused) return { state: "denied" };
@@ -2189,7 +2189,7 @@ const deliverPush = async (ctx: OwnerContext, pushId: string): Promise<PushState
   if (!item?.urgent) {
     return settlePush(ctx, pushId, row.attempts, { state: "canceled", accepted: [], unknown: unanswered, nextAt: row.next_at }) ?? "canceled";
   }
-  const tokens = livePushTokens(ctx).filter((token) => !accepted.includes(token.token));
+  const tokens=*** => !accepted.includes(token.token));
   if (tokens.length === 0) {
     const state: PushState = accepted.length > 0 ? "accepted" : unanswered.length > 0 ? "unknown" : "no_phone";
     return settlePush(ctx, pushId, row.attempts, { state, accepted: [], unknown: unanswered, nextAt: row.next_at }) ?? state;
@@ -2351,7 +2351,7 @@ const inbox = (ctx: OwnerContext, zone: string, full = false): string => {
     bySender.set(key, [...(bySender.get(key) ?? []), row]);
   }
   const blocks: { at: number; text: string; ids: string[] }[] = [];
-  const threadRows = new Map<string, MailRow[]>();
+  const folded = new Set<string>();
   for (const group of bySender.values()) {
     const bulk = group.filter((row) => row.bulk === 1);
     if (bulk.length >= BULK_FOLD) {
@@ -2362,10 +2362,15 @@ const inbox = (ctx: OwnerContext, zone: string, full = false): string => {
         text: `- ${latest.from_name || latest.from_address} <${latest.from_address}> ×${bulk.length} (mailing list${multi ? `, ${latest.account}` : ""}) — ${subjects.join(", ")}; latest ${clock(latest.received_at, zone, false)}, thread ${latest.thread_id}`,
         ids: bulk.map((row) => row.mail_id),
       });
-      for (const row of group.filter((entry) => entry.bulk !== 1)) threadRows.set(`${row.account}\u0000${row.thread_id}`, [...(threadRows.get(`${row.account}\u0000${row.thread_id}`) ?? []), row]);
-    } else {
-      for (const row of group) threadRows.set(`${row.account}\u0000${row.thread_id}`, [...(threadRows.get(`${row.account}\u0000${row.thread_id}`) ?? []), row]);
+      for (const row of bulk) folded.add(row.mail_id);
     }
+  }
+  // Threads are built from the mail in arrival order, across senders, so each thread's last row is its newest.
+  const threadRows = new Map<string, MailRow[]>();
+  for (const row of incoming) {
+    if (folded.has(row.mail_id)) continue;
+    const key = `${row.account}\u0000${row.thread_id}`;
+    threadRows.set(key, [...(threadRows.get(key) ?? []), row]);
   }
   for (const thread of threadRows.values()) {
     const latest = thread[thread.length - 1]!;

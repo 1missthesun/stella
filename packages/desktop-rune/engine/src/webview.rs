@@ -130,6 +130,8 @@ struct Over {
     /// The page under it shows through it (a blur or a translucent fill): the view it is cut
     /// into draws the page's snapshot under it (`backed`).
     sees: bool,
+    /// The webviews it is over; the window's others are over it or beside it, and keep its rect.
+    above: crate::view::Above,
 }
 
 /// Props a native view takes only when it is created.
@@ -275,19 +277,24 @@ fn build_of(window: u32) -> u64 {
 
 /// An element over a webview: the native view leaves its drawn rect (rounded by its corners)
 /// to the engine, in what takes the pointer and, when the element `paints`, in what shows.
-pub fn over(e: El, window: u32, n: u32, corners: [f32; 4], paints: bool, sees: bool) -> El {
+/// `clip`: it also clips the webviews inside it, to that radius (`clipper`).
+pub fn over(e: El, window: u32, n: u32, corners: [f32; 4], paints: bool, sees: bool, above: crate::view::Above, clip: Option<f32>) -> El {
     let build = build_of(window);
     OVER.with(|o| {
         let mut o = o.borrow_mut();
-        let entry = o.entry(n).or_insert(Over { window, rect: None, corners, build, paints, shows: false, sees });
+        let entry = o.entry(n).or_insert(Over { window, rect: None, corners, build, paints, shows: false, sees, above: above.clone() });
         entry.window = window;
         entry.corners = corners;
         entry.build = build;
         entry.paints = paints;
         entry.sees = sees;
+        entry.above = above;
     });
     e.on_drawn_layout_tx(move |s: &mut Win, r: [f32; 4], tx: &mut rune::Tx| {
         tx.live_only();
+        if let Some(radius) = clip {
+            clip_drawn(s.node, n, radius, r);
+        }
         OVER.with(|o| {
             if let Some(entry) = o.borrow_mut().get_mut(&n) {
                 entry.rect = Some(r);
@@ -396,13 +403,15 @@ fn shape(n: u32, window: u32, r: [f32; 4]) -> Option<Shape> {
     let chain = engine::read(|e| e.tree.clip_of.get(&n).cloned()).unwrap_or_default();
     let (vis, round) = clipped(r, &chain)?;
     let build = build_of(window);
-    let keys: Vec<u32> = OVER.with(|o| o.borrow().iter().filter(|(_, x)| x.window == window && x.build == build).map(|(k, _)| *k).collect());
-    let under = beneath(n, keys);
+    let line = lineage(n);
+    let keys: Vec<u32> = OVER.with(|o| o.borrow().iter().filter(|(_, x)| x.window == window && x.build == build && x.above.covers(&line)).map(|(k, _)| *k).collect());
+    let under = beneath(n, &line, keys.iter().copied());
     let mut all: Vec<(Cut, bool)> = OVER.with(|o| {
-        o.borrow()
-            .iter()
-            .filter(|(k, x)| x.window == window && x.build == build && !under.contains(k))
-            .filter_map(|(_, x)| {
+        let o = o.borrow();
+        keys.iter()
+            .filter(|k| !under.contains(k))
+            .filter_map(|k| o.get(k))
+            .filter_map(|x| {
                 let rect = x.rect?;
                 let inside = intersect(rect, vis)?;
                 Some((if contains(vis, rect) { (rect, x.corners) } else { (inside, [0.0; 4]) }, x.paints && x.shows))
@@ -568,20 +577,28 @@ pub fn forget_overlay(n: u32) {
     }
 }
 
-/// Of elements `keys`, those drawn under webview `n`, which never cover, back or cut it: the ones
-/// holding it, and those in a layer painted below its own (a dialog's scrim, for a page in the
-/// dialog). A page in the window's base layer has every layer over it.
-fn beneath(n: u32, keys: impl IntoIterator<Item = u32>) -> std::collections::HashSet<u32> {
+/// Webview node `n` and its ancestors: what an element over webviews names it by
+/// (`crate::view::Above`), and the ones holding it (`beneath`).
+fn lineage(n: u32) -> std::collections::HashSet<u32> {
     engine::read(|e| {
-        let tree = &e.tree;
-        let mut holders = std::collections::HashSet::new();
+        let mut line = std::collections::HashSet::from([n]);
         let mut at = n;
-        while let Some(node) = tree.get(at) {
-            if node.parent == 0 || !holders.insert(node.parent) {
+        while let Some(node) = e.tree.get(at) {
+            if node.parent == 0 || !line.insert(node.parent) {
                 break;
             }
             at = node.parent;
         }
+        line
+    })
+}
+
+/// Of elements `keys`, those drawn under webview `n`, which never cover, back or cut it: the ones
+/// holding it, and those in a layer painted below its own (a dialog's scrim, for a page in the
+/// dialog). A page in the window's base layer has every layer over it.
+fn beneath(n: u32, holders: &std::collections::HashSet<u32>, keys: impl IntoIterator<Item = u32>) -> std::collections::HashSet<u32> {
+    engine::read(|e| {
+        let tree = &e.tree;
         let layer = |mut at: u32| -> Option<(i16, u32)> {
             for _ in 0..4096 {
                 let node = tree.get(at)?;
@@ -609,13 +626,13 @@ fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
 fn reconcile(window: u32) {
     let overlays: Vec<(u32, [f32; 4])> = OVERLAYS.with(|o| o.borrow().iter().filter(|(_, (w, _))| *w == window).map(|(n, (_, r))| (*n, *r)).collect());
     let build = build_of(window);
-    let backers: Vec<(u32, [f32; 4])> = BACKERS.with(|b| {
+    let backers: Vec<(u32, [f32; 4], crate::view::Above)> = BACKERS.with(|b| {
         let b = b.borrow();
         OVER.with(|o| {
             o.borrow()
                 .iter()
                 .filter(|(n, x)| x.window == window && (b.contains(n) || (x.sees && x.shows && x.build == build)))
-                .filter_map(|(n, x)| Some((*n, x.rect?)))
+                .filter_map(|(n, x)| Some((*n, x.rect?, x.above.clone())))
                 .collect()
         })
     });
@@ -624,10 +641,11 @@ fn reconcile(window: u32) {
             .iter()
             .filter(|(_, x)| x.window == window)
             .filter_map(|(n, x)| {
-                let under = beneath(*n, overlays.iter().chain(&backers).map(|(k, _)| *k));
-                let over = |(k, r): &(u32, [f32; 4])| !under.contains(k) && overlaps(*r, x.rect);
-                let covered = overlays.iter().any(over);
-                let backed = !covered && backers.iter().any(over);
+                let line = lineage(*n);
+                let under = beneath(*n, &line, overlays.iter().map(|(k, _)| *k).chain(backers.iter().map(|(k, _, _)| *k)));
+                let over = |k: &u32, r: &[f32; 4]| !under.contains(k) && overlaps(*r, x.rect);
+                let covered = overlays.iter().any(|(k, r)| over(k, r));
+                let backed = !covered && backers.iter().any(|(k, r, above)| above.covers(&line) && over(k, r));
                 (covered != x.covered || backed != x.backed).then_some((*n, covered, backed))
             })
             .collect()
@@ -749,15 +767,20 @@ fn redraw(window: u32) {
 pub fn clipper(e: El, id: u32, radius: f32) -> El {
     e.on_drawn_layout_tx(move |s: &mut Win, r: [f32; 4], tx: &mut rune::Tx| {
         tx.live_only();
-        CLIPS.with(|c| c.borrow_mut().insert(id, (r, radius)));
-        let inside: Vec<(u32, [f32; 4])> = engine::read(|e| e.tree.clip_of.iter().filter(|(_, c)| c.contains(&id)).map(|(w, _)| *w).collect::<Vec<_>>())
-            .into_iter()
-            .filter_map(|w| VIEWS.with(|v| v.borrow().get(&w).map(|view| (w, view.rect))))
-            .collect();
-        for (w, rect) in inside {
-            place(w, s.node, rect);
-        }
+        clip_drawn(s.node, id, radius, r);
     })
+}
+
+/// Clipping box `id` of `window` drawn at `r`: the webviews inside it are clipped there.
+fn clip_drawn(window: u32, id: u32, radius: f32, r: [f32; 4]) {
+    CLIPS.with(|c| c.borrow_mut().insert(id, (r, radius)));
+    let inside: Vec<(u32, [f32; 4])> = engine::read(|e| e.tree.clip_of.iter().filter(|(_, c)| c.contains(&id)).map(|(w, _)| *w).collect::<Vec<_>>())
+        .into_iter()
+        .filter_map(|w| VIEWS.with(|v| v.borrow().get(&w).map(|view| (w, view.rect))))
+        .collect();
+    for (w, rect) in inside {
+        place(w, window, rect);
+    }
 }
 
 /// Whether the view lies wholly inside its scroll viewport. Off macOS a native view can't be
@@ -2978,7 +3001,7 @@ pub fn command(cmd: &str, n: u32, v: &serde_json::Value, blob: Option<std::sync:
                 .into_iter()
                 .map(|c| json!({ "node": c, "rect": CLIPS.with(|m| m.borrow().get(&c).map(|x| x.0)), "radius": CLIPS.with(|m| m.borrow().get(&c).map(|x| x.1)) }))
                 .collect();
-            let under = beneath(n, OVERLAYS.with(|o| o.borrow().keys().copied().collect::<Vec<_>>()));
+            let under = beneath(n, &lineage(n), OVERLAYS.with(|o| o.borrow().keys().copied().collect::<Vec<_>>()));
             return with_view(n, |w| {
                 let covering: Vec<serde_json::Value> = OVERLAYS.with(|o| {
                     o.borrow().iter().filter(|(k, (win, r))| *win == w.window && !under.contains(k) && overlaps(*r, w.rect)).map(|(k, (_, r))| json!({ "node": k, "rect": r })).collect()

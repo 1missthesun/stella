@@ -97,7 +97,7 @@ pub fn view(s: &Win, cx: &mut Cx<Win>) -> El {
             root = crate::view::children(s, eng, node, n, root);
             for l in eng.tree.lifted_in(node) {
                 #[cfg(feature = "webview")]
-                let mut layer = if !eng.tree.web_above.is_empty() && !crate::webview::is_overlay(eng, l) { crate::view::build_over(s, eng, l) } else { build(s, eng, l) };
+                let mut layer = if !eng.tree.web_above.is_empty() && !crate::webview::is_overlay(eng, l) { crate::view::build_over(s, eng, l, crate::view::Above::All) } else { build(s, eng, l) };
                 #[cfg(not(feature = "webview"))]
                 let mut layer = build(s, eng, l);
                 if eng.tree.get(l).is_some_and(|n| n.props.dir.is_none()) {

@@ -11,13 +11,53 @@ use crate::tree::Node;
 use crate::windows::Win;
 use crate::{keys, media, style, text};
 
+/// Which webviews an element being built is painted over (CSS paints it over them): none, every
+/// webview of its window in a layer below its own (a lifted layer's), or those that are or sit
+/// inside these nodes (earlier siblings, or siblings of lower paint order, of it or an ancestor).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Above {
+    Nothing,
+    All,
+    Of(std::rc::Rc<[u32]>),
+}
+
+impl Above {
+    pub fn any(&self) -> bool {
+        !matches!(self, Above::Nothing)
+    }
+
+    /// Over what `self` is over and what `more` is over too.
+    fn and(&self, more: Above) -> Above {
+        match (self, more) {
+            (Above::Nothing, m) => m,
+            (Above::All, _) | (_, Above::All) => Above::All,
+            (s, Above::Nothing) => s.clone(),
+            (Above::Of(a), Above::Of(b)) => Above::Of(a.iter().chain(b.iter()).copied().collect::<std::collections::BTreeSet<u32>>().into_iter().collect()),
+        }
+    }
+
+    /// Whether it is over the webview whose node and ancestors are `lineage`.
+    pub fn covers(&self, lineage: &std::collections::HashSet<u32>) -> bool {
+        match self {
+            Above::Nothing => false,
+            Above::All => true,
+            Above::Of(nodes) => nodes.iter().any(|n| lineage.contains(n)),
+        }
+    }
+}
+
+fn over_now() -> Above {
+    OVER.with_borrow(|o| o.clone())
+}
+
 pub fn rune_key(n: u32, p: &Props) -> String {
     p.id.clone().unwrap_or_else(|| format!("n{n}"))
 }
 
 thread_local! {
-    /// Building an element painted over a webview: its painting descendants mark where they draw.
-    static OVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Building an element painted over webviews, and which: its painting descendants mark where
+    /// they draw, cut out of those webviews.
+    static OVER: std::cell::RefCell<Above> = const { std::cell::RefCell::new(Above::Nothing) };
     /// Building inside a `style::lands_whole` element: what sets no `enter`/`exit` lands whole too.
     static WHOLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The size each `size` listener last reported, so a rect that only moved (content scrolling
@@ -51,7 +91,7 @@ fn memoized(n: &Node) -> bool {
 
 pub fn build(s: &Win, eng: &Engine, id: u32) -> El {
     let Some(n) = eng.tree.get(id) else { return el() };
-    if !OVER.get() && memoized(n) && !eng.tree.live_above.contains(&id) && !matches!(n.kind, Kind::Input | Kind::Video | Kind::Audio | Kind::Webview) {
+    if !OVER.with_borrow(|o| o.any()) && memoized(n) && !eng.tree.live_above.contains(&id) && !matches!(n.kind, Kind::Input | Kind::Video | Kind::Audio | Kind::Webview) {
         let hash = (if WHOLE.get() { n.ver ^ (1 << 63) } else { n.ver }) ^ crate::motion::memo_bits();
         // An element without an id is keyed by its node number: a reuse (most of a big view's rows each
         // commit) hashes the number, and the `n{id}` text is made only when it builds.
@@ -64,13 +104,13 @@ pub fn build(s: &Win, eng: &Engine, id: u32) -> El {
 }
 
 pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
-    let toward_web: Vec<(usize, i16)> = if eng.tree.web_above.is_empty() {
+    let toward_web: Vec<(usize, i16, u32)> = if eng.tree.web_above.is_empty() {
         Vec::new()
     } else {
         n.children
             .iter()
             .enumerate()
-            .filter_map(|(i, c)| eng.tree.get(*c).filter(|x| x.kind == Kind::Webview || eng.tree.web_above.contains(c)).map(|x| (i, paint_order(&x.props))))
+            .filter_map(|(i, c)| eng.tree.get(*c).filter(|x| x.kind == Kind::Webview || eng.tree.web_above.contains(c)).map(|x| (i, paint_order(&x.props), *c)))
             .collect()
     };
     let morph = crate::fx::morph_spring(&n.props);
@@ -111,10 +151,15 @@ pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
         }
         let p = &child.props;
         let positioned = p.absolute.is_some() || p.inset.is_some() || paint_order(p) != 0;
-        let over = positioned
-            && !toward_web.iter().any(|(j, _)| *j == i)
-            && toward_web.iter().any(|(j, order)| paint_order(p) > *order || (paint_order(p) == *order && i > *j));
-        let mut ce = if over { build_over(s, eng, *c) } else { build(s, eng, *c) };
+        // The webview-holding siblings CSS paints it over. One holding a webview of its own is over
+        // the others all the same (a floating viewer showing a spreadsheet page, over a chat's map),
+        // and what it draws is cut out of theirs, never out of its own.
+        let under: Vec<u32> = if positioned {
+            toward_web.iter().filter(|(j, order, _)| *j != i && (paint_order(p) > *order || (paint_order(p) == *order && i > *j))).map(|(_, _, node)| *node).collect()
+        } else {
+            Vec::new()
+        };
+        let mut ce = if under.is_empty() { build(s, eng, *c) } else { build_over(s, eng, *c, Above::Of(under.into())) };
         if rides && p.enter.is_none() && p.exit.is_none() {
             ce = crate::fx::ride(ce, *c);
         } else if let Some(spring) = morph.filter(|_| kin_morph && p.enter.is_none() && p.exit.is_none()) {
@@ -183,10 +228,11 @@ fn outer_layout(p: &Props) -> Props {
     Props { pad: None, px: None, py: None, pt: None, pr: None, pb: None, pl: None, gap: None, row_gap: None, align: None, justify: None, center: false, wrap: false, columns: None, ..crate::fx::without_chrome(p) }
 }
 
-/// Builds an element CSS would paint over a webview (a positioned later sibling of the
-/// webview or of an ancestor, or one with a higher paint order; a fixed layer).
-pub fn build_over(s: &Win, eng: &Engine, id: u32) -> El {
-    let was = OVER.replace(true);
+/// Builds an element CSS would paint over the webviews `above` names (a positioned later sibling
+/// of a webview or of an ancestor, or one with a higher paint order; a fixed layer).
+pub fn build_over(s: &Win, eng: &Engine, id: u32, above: Above) -> El {
+    let was = over_now();
+    OVER.set(was.and(above));
     let e = build(s, eng, id);
     OVER.set(was);
     e
@@ -295,24 +341,28 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
     if n.kind == Kind::Input {
         let e = crate::input::build(s, id, p);
         #[cfg(feature = "webview")]
-        if OVER.get() && !p.hidden {
-            return crate::webview::over(e, s.node, id, p.corners.unwrap_or([p.radius.unwrap_or(0.0); 4]), true, sees_through(p));
+        {
+            let above = over_now();
+            if above.any() && !p.hidden {
+                return crate::webview::over(e, s.node, id, p.corners.unwrap_or([p.radius.unwrap_or(0.0); 4]), true, sees_through(p), above, None);
+            }
         }
         return e;
     }
-    let over = OVER.get();
+    let above = over_now();
+    let over = above.any();
     let unseen = p.hidden || p.opacity == Some(0.0);
     let marks = over && !unseen && paints(n.kind, p) && n.kind != Kind::Webview;
     let hits = over && !unseen && !marks && n.kind != Kind::Webview;
     if over && (marks || unseen) {
-        OVER.set(false);
+        OVER.set(Above::Nothing);
     }
     let whole = WHOLE.get();
     let asks_presence = p.enter.is_some() || p.exit.is_some();
     WHOLE.set(style::lands_whole(p) || (whole && !asks_presence));
     let e = build_kind(s, eng, id, n, p);
     WHOLE.set(whole);
-    OVER.set(over);
+    OVER.set(above.clone());
     let e = if rides(eng, p) {
         style::apply(e, &outer_layout(p))
     } else if !closing && crate::fx::morphs(p) {
@@ -329,10 +379,15 @@ fn build_node(s: &Win, eng: &Engine, id: u32, n: &Node) -> El {
         e = crate::webview::over(e, s.node, id, p.corners.unwrap_or([p.radius.unwrap_or(0.0); 4]));
     }
     #[cfg(feature = "webview")]
-    if eng.tree.clippers.contains(&id) {
-        e = crate::webview::clipper(e, id, if p.scroll_x || p.scroll_y { 0.0 } else { p.clip.unwrap_or(0.0) });
-    } else if marks || hits {
-        e = crate::webview::over(e, s.node, id, p.corners.unwrap_or([p.radius.unwrap_or(0.0); 4]), marks, marks && sees_through(p));
+    {
+        // A box webviews sit in can itself be over another's (a floating viewer with a page in it,
+        // over the chat's): it clips its own and is cut out of the others.
+        let clips = eng.tree.clippers.contains(&id).then(|| if p.scroll_x || p.scroll_y { 0.0 } else { p.clip.unwrap_or(0.0) });
+        if marks || hits {
+            e = crate::webview::over(e, s.node, id, p.corners.unwrap_or([p.radius.unwrap_or(0.0); 4]), marks, marks && sees_through(p), above, clips);
+        } else if let Some(radius) = clips {
+            e = crate::webview::clipper(e, id, radius);
+        }
     }
     if !closing && ((p.enter.is_none() && (crate::fx::morphs(p) || crate::fx::has_glass(p))) || (whole && !asks_presence)) {
         e = e.transition(rune::Transition::none());

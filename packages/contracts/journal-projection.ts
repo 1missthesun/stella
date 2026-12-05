@@ -303,8 +303,8 @@ const turnRows = (turnId: string, records: readonly JournalRecord[], context: Tu
     if (record.kind !== "message") continue;
     const at = journalMessageTimestamp(record, prompt);
     if (record.role === "user") {
+      // A prompt doesn't end a run: taken in mid-run, the run goes on after it.
       const continuesRun = prompt !== undefined && midRun;
-      midRun = false;
       prompt = record;
       const message = journalUserMessage(record.payload);
       quiet = isPiAskFirstText(message.text);

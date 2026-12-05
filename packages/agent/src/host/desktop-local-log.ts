@@ -352,7 +352,6 @@ export async function localLogMirror(args: {
         const said = earlier.model?.[0];
         if (!said || fromLog(earlier)) continue;
         if (earlier.kind === "pi.tool-result") return true;
-        if (earlier.kind === "pi.user") return false;
         if (earlier.kind === "pi.assistant" && said.role === "assistant") return endsOnTools(said);
       }
       return false;
@@ -409,7 +408,7 @@ export async function localLogMirror(args: {
             }
             if (text.trim() && !hidden) {
               const { clientMsgId } = piJournalUserMessage(message as PiUserMessage);
-              const continuesRun = midRun ?? (await midRunBefore(entry.id));
+              const continuesRun = (midRun ??= await midRunBefore(entry.id));
               const row = await log.write({
                 key,
                 role: "user",
@@ -423,7 +422,8 @@ export async function localLogMirror(args: {
               if (clientMsgId) await recordMessageId(harness, root.id, clientMsgId, row.seq ?? NO_MESSAGE_ID, context);
             }
             lastPreceding = { kind: "user", ended };
-            midRun = false;
+            // A prompt keeps the run's state: taken in mid-run, the run goes on after it.
+            midRun ??= await midRunBefore(entry.id);
           } else if (entry.kind === "pi.assistant" && message.role === "assistant") {
             midRun = endsOnTools(message);
             const split = splitMessageReplyRefs(message);

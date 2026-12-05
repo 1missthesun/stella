@@ -474,6 +474,8 @@ const moveConnectPlanToTurnEnd = (rows: EventRowViewModel[]): EventRowViewModel[
 
 const NO_RUNS: ReadonlyMap<string, string> = new Map();
 
+type ViewPayload = NonNullable<AssistantRowViewModel["viewPayloads"]>[number];
+
 /**
  * Each prompt taken into a run an earlier prompt started (`continuesRun`: a message sent while Stella
  * worked), by the first prompt of that run; hidden prompts included, since replies name them too.
@@ -513,6 +515,9 @@ const moveTurnCardsToReply = (
   if (lastOfTurn.size === 0) return rows;
   let out: EventRowViewModel[] | null = null;
   const emptied = new Set<number>();
+  // What each reply gets, in the order it was made: earlier rows' first.
+  const movedViews = new Map<number, ViewPayload[]>();
+  const movedImages = new Map<number, NonNullable<AssistantRowViewModel["inlineImagePayloads"]>>();
   rows.forEach((row, index) => {
     if (row.kind !== "assistant" || !row.replyToUserMessageId) return;
     const target = lastOfTurn.get(runKey(row.replyToUserMessageId));
@@ -530,17 +535,31 @@ const moveTurnCardsToReply = (
     if (office) delete left.officePreviewRef;
     out[index] = left;
     if (!eventRowRendersContent(left)) emptied.add(index);
-    // Made earlier in the turn than the reply's own, so they come first.
-    out[target] = {
-      ...end,
-      ...(views.length > 0 ? { viewPayloads: [...views, ...(end.viewPayloads ?? [])] } : {}),
-      ...(images.length > 0 ? { inlineImagePayloads: [...images, ...(end.inlineImagePayloads ?? [])] } : {}),
-      ...(resource ? { resourcePayload: resource } : {}),
-      ...(office ? { officePreviewRef: office } : {}),
-    };
+    if (views.length > 0) movedViews.set(target, [...(movedViews.get(target) ?? []), ...views]);
+    if (images.length > 0) movedImages.set(target, [...(movedImages.get(target) ?? []), ...images]);
+    if (resource || office) {
+      out[target] = { ...end, ...(resource ? { resourcePayload: resource } : {}), ...(office ? { officePreviewRef: office } : {}) };
+    }
   });
   if (!out) return rows;
   const moved: EventRowViewModel[] = out;
+  // Made earlier in the turn than the reply's own, so they come first; a file shown again keeps its first place
+  // with its newest version, as one row's own views do (`deriveTurnViewPayloads`).
+  for (const [target, views] of movedViews) {
+    const end = moved[target] as AssistantRowViewModel;
+    const byFile = new Map<string, ViewPayload>();
+    const unkeyed: ViewPayload[] = [];
+    for (const view of [...views, ...(end.viewPayloads ?? [])]) {
+      const file = (view as { filePath?: unknown }).filePath;
+      if (typeof file === "string") byFile.set(file, view);
+      else unkeyed.push(view);
+    }
+    moved[target] = { ...end, viewPayloads: [...byFile.values(), ...unkeyed] };
+  }
+  for (const [target, images] of movedImages) {
+    const end = moved[target] as AssistantRowViewModel;
+    moved[target] = { ...end, inlineImagePayloads: [...images, ...(end.inlineImagePayloads ?? [])] };
+  }
   return emptied.size > 0 ? moved.filter((_, index) => !emptied.has(index)) : moved;
 };
 

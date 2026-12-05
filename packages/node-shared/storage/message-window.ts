@@ -64,6 +64,10 @@ function cursorFromRow(row: {
     : null;
 }
 
+/** A message sent while Stella worked, taken into that run (desktop-local-log `continuesRun`). */
+const continuesRun = (row: LocalChatEventRecord): boolean =>
+  row.type === "user_message" && (row.payload as { continuesRun?: unknown } | undefined)?.continuesRun === true;
+
 export function assembleMessageWindow(rows: LocalChatEventRecord[]): {
   messages: ChatMessageRecord[];
   visibleMessageCount: number;
@@ -75,8 +79,7 @@ export function assembleMessageWindow(rows: LocalChatEventRecord[]): {
       toolEvents: [],
     }),
     undefined,
-    // A message sent while Stella worked, taken into that run (desktop-local-log `continuesRun`).
-    (row) => (row.payload as { continuesRun?: unknown } | undefined)?.continuesRun === true,
+    continuesRun,
   );
 }
 
@@ -306,6 +309,7 @@ export class MessageWindowReader {
            AND entry.type = 'user_message'
            AND entry.visible = 1
            AND ${keyset.clause}
+           AND CASE WHEN json_valid(entry.payload) THEN coalesce(json_extract(entry.payload, '$.continuesRun'), 0) ELSE 0 END != 1
          ORDER BY entry.seq DESC
          LIMIT 1`,
       )
@@ -747,7 +751,8 @@ export class MessageWindowReader {
       });
     };
     for (const message of window.messages) {
-      if (message.type === "user_message" && turn.length > 0) {
+      // A message taken into a run under way doesn't end it: the run's tools go under its replies.
+      if (message.type === "user_message" && turn.length > 0 && !continuesRun(message)) {
         collectTurn(turn, cursorFor(message));
         turn = [];
       }

@@ -187,10 +187,21 @@ export const journalEndsMidRun = (records: readonly JournalRecord[]): boolean =>
       midRun =
         Array.isArray(content) &&
         content.some((block) => (block as { type?: unknown } | null)?.type === "toolCall");
-    } else midRun = false;
+    }
   }
   return midRun;
 };
+
+/**
+ * A turn of prompts alone that nothing stopped: a message taken in at the same step as the one after it, so a run
+ * that reached it mid-way is still mid-way after it.
+ */
+export const journalTurnOnlyPrompts = (records: readonly JournalRecord[]): boolean =>
+  records.every(
+    (record) =>
+      (record.kind !== "message" || record.role === "user") &&
+      (record.kind !== "turn" || record.phase === "started" || record.phase === "completed"),
+  );
 
 type TurnAgent = { threadId: string; title?: string } | null;
 

@@ -24,7 +24,7 @@ import {
   type JournalMessageRecord,
   type JournalRecord,
 } from "@stella/contracts/conversation-protocol";
-import { journalMessageTimestamp } from "@stella/contracts/conversation-journal-projection";
+import { journalMessageTimestamp, journalTurnOnlyPrompts } from "@stella/contracts/conversation-journal-projection";
 import {
   journalWindowStamp,
   nextJournalIndex,
@@ -393,7 +393,7 @@ const linkContinuedRuns = (turns: readonly JournalTurnRows[], messages: MessageR
       }
     }
     carried = undefined;
-    runningOn = turns[index]!.runsOn;
+    runningOn = turns[index]!.runsOn || (runningOn && journalTurnOnlyPrompts(turns[index]!.turn.records));
     const unshown = runningOn && laterPrompt[index] ? unshownToolsAt(turn) : -1;
     if (unshown >= 0) {
       carried = turn[unshown]!.toolEvents;

@@ -18,13 +18,13 @@
         "../contracts/*"
       ],
       "@noble/ciphers/*": [
-        "../mobile/node_modules/@noble/ciphers/*"
+        "../contracts/node_modules/@noble/ciphers/*"
       ],
       "@noble/curves/*": [
-        "../mobile/node_modules/@noble/curves/*"
+        "../contracts/node_modules/@noble/curves/*"
       ],
       "@noble/hashes/*": [
-        "../mobile/node_modules/@noble/hashes/*"
+        "../contracts/node_modules/@noble/hashes/*"
       ]
     },
     "typeRoots": [

@@ -44,8 +44,9 @@ process.env.STELLA_UI_BASE_URL = "./";
 // `import.meta.env` is read at run time, so a self-hosted server's address reaches every module (js/launch-server.ts).
 process.env.STELLA_RUNE_ENV_GLOBAL = "__stellaViteEnv";
 
-// The Expo project the backend sends push through (the RN app's), for the phone's Expo push token.
-const easProjectId = process.env.STELLA_MOBILE_EAS_PROJECT_ID ?? (JSON.parse(fs.readFileSync(path.join(REPO, "packages", "mobile", "app.json"), "utf8")) as { expo?: { extra?: { eas?: { projectId?: string } } } }).expo?.extra?.eas?.projectId ?? "";
+// The Expo project the backend sends push through (the one the React Native app registered), for the phone's Expo push token.
+const EAS_PROJECT_ID = "892d4162-8a4f-40e8-a0d5-b24516cb7537";
+const easProjectId = process.env.STELLA_MOBILE_EAS_PROJECT_ID ?? EAS_PROJECT_ID;
 
 const resolveFrom = (spec: string, dir: string) => Bun.resolveSync(spec, dir);
 const WEB_SHIMS = path.join(RUNE, "web", "shims");
@@ -226,8 +227,8 @@ const mobilePlugin: BunPlugin = {
     build.onResolve({ filter: /^(react|react-dom|react-reconciler)(\/.*)?$/ }, (a) => ({ path: resolveFrom(a.path, RUNE) }));
     // The phone's own files use the desktop's workspace packages (`@stella/views`, `@stella/contracts`), linked under desktop-rune.
     build.onResolve({ filter: /^@stella\// }, (a) => (a.importer.startsWith(MOBILE + path.sep) ? { path: resolveFrom(a.path, RUNE) } : undefined));
-    // The saved logins' crypto (ui/saved-values), at the versions packages/mobile uses.
-    build.onResolve({ filter: /^@noble\// }, (a) => (a.importer.startsWith(MOBILE + path.sep) ? { path: resolveFrom(a.path, path.join(REPO, "packages", "mobile")) } : undefined));
+    // The saved logins' crypto (ui/saved-values), the one copy @stella/contracts seals secure answers with.
+    build.onResolve({ filter: /^@noble\// }, (a) => (a.importer.startsWith(MOBILE + path.sep) ? { path: resolveFrom(a.path, path.join(REPO, "packages", "contracts")) } : undefined));
     build.onResolve({ filter: /^bun:/ }, () => ({ path: path.join(JS, "shims", "bun-ffi.ts") }));
     build.onResolve({ filter: /^(node:)?(fs|fs\/promises|crypto|child_process|os|url|path|events|buffer|util)$/ }, (a) => {
       if (a.importer.includes(`${path.sep}node_modules${path.sep}`) && !a.path.startsWith("node:")) return undefined;

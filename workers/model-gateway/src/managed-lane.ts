@@ -1656,6 +1656,15 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
         price,
       });
 
+    // The reply was sent and charged for what it produced before its budget stopped it, so it
+    // has its own code: clients resend a budget_exhausted refusal, which ran nothing, but never this.
+    const replyBudgetSpent = (): GatewayError =>
+      new GatewayError(
+        402,
+        "reply_budget_spent",
+        "This reply reached its spending limit before it finished. Send a message to continue.",
+        { retryable: false, quota: { scope: "capability" } },
+      );
     const abortedError = (): GatewayError => {
       switch (controller.cause()) {
         case "client":
@@ -1679,12 +1688,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
             { retryable: true },
           );
         case "budget":
-          return new GatewayError(
-            402,
-            "budget_exhausted",
-            "This capability's spending budget is exhausted.",
-            quotaErrorOptions({ scope: "capability", now: deps.now() }),
-          );
+          return replyBudgetSpent();
         default:
           return new GatewayError(
             502,
@@ -2384,12 +2388,7 @@ export const handleManagedRelay = async (args: ManagedRelayArgs): Promise<Respon
       if (budgetStop) {
         controller.dispose();
         await finish("failed", budgetStop, upstream.status, false);
-        throw new GatewayError(
-          402,
-          "budget_exhausted",
-          "This capability's spending budget is exhausted.",
-          quotaErrorOptions({ scope: "capability", now: deps.now() }),
-        );
+        throw replyBudgetSpent();
       }
 
       usage = usageParser.finish();

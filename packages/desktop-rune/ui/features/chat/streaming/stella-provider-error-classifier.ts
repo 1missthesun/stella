@@ -616,6 +616,7 @@ const TURN_ERROR_CAUSE_CODES = [
   'does not exist or you do not have access',
   'model_unavailable',
   'budget_exhausted',
+  'reply_budget_spent',
   'spending budget is exhausted',
   'usage_limit',
   'request_limit',

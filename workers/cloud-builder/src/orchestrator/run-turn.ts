@@ -104,7 +104,7 @@ const isUsageLimitReply = (message: unknown): boolean => {
   );
 };
 
-type GatewayPlanRefusal = "budget_exhausted" | "usage_limit" | "tier_paused";
+type GatewayPlanRefusal = "budget_exhausted" | "reply_budget_spent" | "usage_limit" | "tier_paused";
 
 const gatewayPlanRefusalOf = async (
   response: Response,
@@ -116,6 +116,7 @@ const gatewayPlanRefusalOf = async (
     } | null;
     const code = body?.error?.code;
     return code === "budget_exhausted" ||
+      code === "reply_budget_spent" ||
       code === "usage_limit" ||
       code === "tier_paused"
       ? code

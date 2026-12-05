@@ -163,6 +163,10 @@ export type GatewayErrorCode =
   | "model_revision_mismatch"
   | "stream_unsupported"
   | "budget_exhausted"
+  // The reply ran past its capability's budget after it was sent, and was
+  // charged for what the model produced. Unlike budget_exhausted (refused
+  // before anything ran), clients never resend it.
+  | "reply_budget_spent"
   | "usage_limit"
   | "request_limit"
   | "rate_limited"

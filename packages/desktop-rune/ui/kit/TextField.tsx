@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { derive, font, fontSize, look, mix, radius, useTokens } from "../theme";
+import { derive, font, fontSize, look, mix, radius, useTokens, type Tokens } from "../theme";
+import { DISABLED_OPACITY } from "./Button";
+import { Icon, type IconData } from "./icons";
 
 export type TextFieldProps = {
   id: string;
@@ -9,7 +11,10 @@ export type TextFieldProps = {
   hideLabel?: boolean;
   description?: string;
   error?: string;
-  variant?: "normal" | "ghost";
+  /** `boxed` (default): the 32 tall field with an edge. `bare`: just the text, for editing in place inside a component (composer, rename in place). */
+  variant?: "boxed" | "bare";
+  /** A leading icon (search fields). */
+  icon?: IconData;
   multiline?: boolean;
   secure?: boolean;
   readOnly?: boolean;
@@ -19,65 +24,80 @@ export type TextFieldProps = {
   onSubmit?: (value: string) => void;
 };
 
-/** desktop-ui's `TextField` (`[data-component="input"]`): label, a 32pt bordered field that trades its border for the focus ring, description, error. */
-export function TextField({ id, value, placeholder, label, hideLabel, description, error, variant = "normal", multiline, secure, readOnly, autoFocus, disabled, onValueChange, onSubmit }: TextFieldProps) {
+/** A field's text: 13 regular. */
+export const FIELD_TEXT = look(fontSize.base, font.sansWeight, { lh: 1.45 });
+export const FIELD_H = 32;
+const META_TEXT = look(fontSize.sm, font.sansWeight, { lh: 1.5 });
+const LABEL_TEXT = look(fontSize.sm, font.emphasisWeight, { lh: 1.5 });
+const MOTION_120 = { dur: 0.12 } as const;
+
+/** The boxed field's colours (also the compat field's and the select's). */
+export function fieldLook(t: Tokens) {
+  return derive(t, "kit-field", (t) => ({ fill: t.c.background, edge: t.c.border, hoverEdge: t.c.borderStrong, errorFill: mix(t.c.destructive, 8, t.c.background) }));
+}
+
+/** Stella's one text field: label, a 32 tall boxed field (8 corner) that trades its edge for the focus ring, description, error. */
+export function TextField({ id, value, placeholder, label, hideLabel, description, error, variant = "boxed", icon, multiline, secure, readOnly, autoFocus, disabled, onValueChange, onSubmit }: TextFieldProps) {
   const t = useTokens();
   const c = t.c;
+  const f = fieldLook(t);
   const [focused, setFocused] = useState(false);
-  const errorFill = derive(t, "field-error", (t) => mix(t.c.destructive, 10, t.c.background));
-  const meta = look(fontSize.sm, font.sansWeight, { lh: 1.5 });
   const input = (
     <input
       id={id}
       value={value}
       placeholder={placeholder}
-      placeholderColor={c.mutedForeground}
+      placeholderColor={c.textWeaker}
       multiline={multiline}
       secure={secure}
       readOnly={readOnly || disabled}
       autoFocus={autoFocus}
-      label={label}
-      {...look(fontSize.md, font.sansWeight, { lh: 1.43 })}
-      color={c.foreground}
+      label={label ?? placeholder}
+      {...FIELD_TEXT}
+      color={c.textStrong}
       w="full"
       grow={1}
-      minH={variant === "ghost" ? undefined : multiline ? 20 : undefined}
+      shrink
+      minW={0}
       onFocus={setFocused}
       onInput={onValueChange}
       onSubmit={onSubmit}
     />
   );
-  if (variant === "ghost") return <col w="full">{input}</col>;
+  if (variant === "bare") return <col w="full" opacity={disabled ? DISABLED_OPACITY : undefined}>{input}</col>;
   return (
-    <col w="full" gap={8} align="start" opacity={disabled ? 0.5 : undefined}>
+    <col w="full" gap={6} align="start" opacity={disabled ? DISABLED_OPACITY : undefined}>
       {label && !hideLabel ? (
-        <text {...look(fontSize.sm, font.emphasisWeight, { lh: 1.5 })} color={c.mutedForeground}>
+        <text {...LABEL_TEXT} color={c.textWeak}>
           {label}
         </text>
       ) : null}
       <row
         id={`${id}-wrapper`}
         w="full"
-        minH={32 + 2}
-        pl={12 + 1}
-        pr={12 + 4 + 1}
-        py={multiline ? 6 + 1 : 0}
+        minH={FIELD_H}
+        pl={icon ? 10 : 12}
+        pr={12}
+        py={multiline ? 6 : 0}
+        gap={8}
         align={multiline ? "start" : "center"}
         radius={radius.md}
-        fill={error ? errorFill : c.background}
-        border={error ? c.destructive : focused ? undefined : c.border}
+        fill={error ? f.errorFill : f.fill}
+        border={error ? c.destructive : focused ? undefined : f.edge}
+        hoverBorder={error || focused || disabled ? undefined : f.hoverEdge}
         shadows={focused && !error ? t.shadow.focusRing : undefined}
-        motion={{ dur: 0.12 }}
+        motion={MOTION_120}
       >
+        {icon ? <Icon icon={icon} size={16} color={c.textWeak} /> : null}
         {input}
       </row>
       {description ? (
-        <text {...meta} color={c.mutedForeground}>
+        <text {...META_TEXT} color={c.textWeak}>
           {description}
         </text>
       ) : null}
       {error ? (
-        <text {...look(fontSize.sm, font.emphasisWeight, { lh: 1.5 })} color={c.destructive}>
+        <text {...LABEL_TEXT} color={c.destructive}>
           {error}
         </text>
       ) : null}

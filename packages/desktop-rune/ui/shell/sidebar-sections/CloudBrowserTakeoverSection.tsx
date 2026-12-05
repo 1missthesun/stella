@@ -8,7 +8,7 @@ import { openExternalUrl } from "@/platform/desktop/open-external";
 import { useT } from "@/shared/i18n";
 import { useCloudBrowserActions, useCloudBrowserInteraction } from "@/features/cloud/use-cloud-browser-interactions";
 import { parseCloudBrowserLiveViewUrl } from "@/features/cloud/cloud-browser-live-view";
-import { Icon, Icons, Pill, showToast } from "../../kit";
+import { Button as KitButton, Icon, Icons, showToast } from "../../kit";
 import { Button } from "../../kit/compat";
 import { font, fontSize, look, mixOklch, useTokens } from "../../theme";
 
@@ -139,12 +139,12 @@ function DeviceCodeSurface({ detail }: { detail: CloudBrowserDeviceCodeDetail })
         </text>
       </box>
       <row align="center" gap={7}>
-        <Pill id="cloud-browser-device-copy" icon={copied ? Icons.stella.Check : Icons.stella.Copy} gap={5} onPress={() => void copyTextToClipboard(detail.userCode).then(setCopied)}>
+        <KitButton id="cloud-browser-device-copy" size="sm" icon={copied ? Icons.stella.Check : Icons.stella.Copy} onPress={() => void copyTextToClipboard(detail.userCode).then(setCopied)}>
           {copied ? t("cloudBrowser.deviceCode.copied") : t("cloudBrowser.deviceCode.copy")}
-        </Pill>
-        <Pill id="cloud-browser-device-open" tone="primary" icon={Icons.stella.ExternalLink} gap={5} onPress={openVerification}>
+        </KitButton>
+        <KitButton id="cloud-browser-device-open" size="sm" variant="primary" icon={Icons.stella.ExternalLink} onPress={openVerification}>
           {t("cloudBrowser.deviceCode.open")}
-        </Pill>
+        </KitButton>
       </row>
     </col>
   );

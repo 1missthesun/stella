@@ -95,11 +95,11 @@ const TrashRow = memo(function TrashRow({ entry, now, last }: { entry: DriveTras
         </text>
       </col>
       <row shrink={false} gap={4} align="center">
-        <Button id={`drive-trash-restore-${entry.id}`} size="small" disabled={busy} onPress={restore}>
+        <Button id={`drive-trash-restore-${entry.id}`} size="sm" disabled={busy} onPress={restore}>
           Restore
         </Button>
         {armed ? (
-          <Button id={`drive-trash-forget-${entry.id}`} size="small" variant="ghost" disabled={busy} onPress={forget}>
+          <Button id={`drive-trash-forget-${entry.id}`} size="sm" variant="ghost" disabled={busy} onPress={forget}>
             Delete forever
           </Button>
         ) : (
@@ -167,7 +167,7 @@ export const DriveTrashTabContent = () => {
         </text>
       </col>
       {entries.length > 0 ? (
-        <Button id="drive-trash-empty" size="small" variant="ghost" disabled={emptying} onPress={emptyAll}>
+        <Button id="drive-trash-empty" size="sm" variant="ghost" disabled={emptying} onPress={emptyAll}>
           {emptying ? "Emptying…" : emptyArmed ? "Click again to empty" : "Empty"}
         </Button>
       ) : null}

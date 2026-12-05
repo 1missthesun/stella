@@ -17,7 +17,7 @@ import {
 } from "@stella/contracts/schedule-triggers";
 import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { useT, useTPlural } from "@/shared/i18n";
-import { Icons, Pill } from "../../kit";
+import { Button as KitButton, Icons } from "../../kit";
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -335,9 +335,9 @@ function WebhookUrl({ url }: { url: string }) {
       <T {...tx(s.scheduleDetailsDialogRowMeta)} mono selectable nowrap truncate grow={1} minW={0} title={url}>
         {url}
       </T>
-      <Pill icon={copied ? Icons.stella.Check : Icons.stella.Copy} gap={5} onPress={() => void copyTextToClipboard(url).then(setCopied)}>
+      <KitButton size="sm" icon={copied ? Icons.stella.Check : Icons.stella.Copy} onPress={() => void copyTextToClipboard(url).then(setCopied)}>
         {t("common.copy")}
-      </Pill>
+      </KitButton>
     </row>
   );
 }

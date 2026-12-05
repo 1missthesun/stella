@@ -1,4 +1,5 @@
 import { derive, font, fontSize, look, radius, useTokens } from "../theme";
+import { DISABLED_OPACITY } from "./Button";
 
 export type SwitchProps = {
   id: string;
@@ -21,10 +22,9 @@ const DESC_TEXT = look(fontSize.sm, font.sansWeight);
 export function Switch({ id, checked, onCheckedChange, label, hideLabel, description, disabled = false }: SwitchProps) {
   const t = useTokens();
   const c = t.c;
-  const focusRing = derive(t, "focus-ring:2:2", (tk) => ({ width: 2, offset: 2, color: tk.c.ring }));
   const toggle = disabled ? undefined : () => onCheckedChange?.(!checked);
   return (
-    <row id={`${id}-row`} gap={8} align="center">
+    <row id={`${id}-row`} gap={8} align="center" opacity={disabled ? DISABLED_OPACITY : undefined}>
       {label && !hideLabel ? (
         <text {...LABEL_TEXT} color={c.foreground} onPress={toggle}>
           {label}
@@ -35,38 +35,49 @@ export function Switch({ id, checked, onCheckedChange, label, hideLabel, descrip
           {description}
         </text>
       ) : null}
-      <box
-        id={id}
-        role="switch"
-        label={label}
-        checked={checked}
-        disabled={disabled}
-        focusable={!disabled}
-        keys={SWITCH_KEYS}
-        onKey={toggle}
-        focusRing={focusRing}
-        w={28}
-        h={16}
-        radius={radius.sm}
-        fill={checked ? c.primary : c.muted}
-        border={checked ? c.primary : c.border}
-        hoverBorder={disabled || checked ? undefined : c.ring}
-        motion={MOTION_150}
-        onPress={toggle}
-      >
-        <box
-          id={`${id}-thumb`}
-          absolute={checked ? THUMB_ON : THUMB_OFF}
-          w={checked ? 14 : 16}
-          h={checked ? 14 : 16}
-          radius={radius.xs}
-          fill={checked ? c.primaryForeground : c.background}
-          border={checked ? undefined : c.border}
-          shadows={t.shadow.subtle}
-          layout={0.15}
-          motion={MOTION_150}
-        />
-      </box>
+      <SwitchTrack id={id} label={label} checked={checked} disabled={disabled} onToggle={toggle} />
     </row>
+  );
+}
+
+/** The switch itself, a 28×16 track with a sliding thumb, for a caller that lays out its own label. */
+export function SwitchTrack({ id, label, checked, disabled = false, onToggle }: { id: string; label?: string; checked: boolean; disabled?: boolean; onToggle?: () => void }) {
+  const t = useTokens();
+  const c = t.c;
+  const focusRing = derive(t, "focus-ring:2:2", (tk) => ({ width: 2, offset: 2, color: tk.c.ring }));
+  const toggle = disabled ? undefined : onToggle;
+  return (
+    <box
+      id={id}
+      role="switch"
+      label={label}
+      checked={checked}
+      disabled={disabled}
+      focusable={!disabled}
+      keys={SWITCH_KEYS}
+      onKey={toggle}
+      focusRing={focusRing}
+      w={28}
+      h={16}
+      radius={radius.sm}
+      fill={checked ? c.primary : c.muted}
+      border={checked ? c.primary : c.border}
+      hoverBorder={disabled || checked ? undefined : c.ring}
+      motion={MOTION_150}
+      onPress={toggle}
+    >
+      <box
+        id={`${id}-thumb`}
+        absolute={checked ? THUMB_ON : THUMB_OFF}
+        w={checked ? 14 : 16}
+        h={checked ? 14 : 16}
+        radius={radius.xs}
+        fill={checked ? c.primaryForeground : c.background}
+        border={checked ? undefined : c.border}
+        shadows={t.shadow.subtle}
+        layout={0.15}
+        motion={MOTION_150}
+      />
+    </box>
   );
 }

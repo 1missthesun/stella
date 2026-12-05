@@ -119,7 +119,7 @@ export function DialogBody({ id, children }: { id?: string; children: ReactNode 
 
 export function DialogCloseButton({ id, onPress }: { id?: string; onPress: () => void }) {
   const t = useT();
-  return <IconButton id={id} icon={Icons.stella.X} label={t("common.close")} size={24} iconSize={16} onPress={onPress} />;
+  return <IconButton id={id} icon={Icons.stella.X} label={t("common.close")} size="md" onPress={onPress} />;
 }
 
 export type ImageLightboxProps = { id: string; open: boolean; onOpenChange: (open: boolean) => void; src: string; alt?: string; referrer?: "none" };

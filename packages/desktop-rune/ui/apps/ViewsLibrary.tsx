@@ -76,7 +76,7 @@ const ViewCard = memo(function ViewCard({
         </T>
       </Press>
       <box {...s.appsSectionCardAction} opacity={hovered ? 1 : 0} motion={{ dur: 0.12 }}>
-        <IconButton id={`apps-view-move-${key}`} icon={moveIcon} label={moveLabel} size={26} onPress={handleMove} />
+        <IconButton id={`apps-view-move-${key}`} icon={moveIcon} label={moveLabel} size="sm" onPress={handleMove} />
       </box>
     </row>
   );

@@ -294,7 +294,7 @@ function DownloadView({ filePath, label, variant }: { filePath: string; label: s
         ) : null}
         {onComputer ? (
           <row>
-            <Button size="small" variant="secondary" onPress={() => revealInFolder(filePath)}>
+            <Button size="sm" variant="secondary" onPress={() => revealInFolder(filePath)}>
               {revealLabel()}
             </Button>
           </row>

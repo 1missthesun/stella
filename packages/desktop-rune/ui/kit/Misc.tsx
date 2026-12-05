@@ -3,7 +3,8 @@ import { sampleWorkingDots, WORKING_DOTS_CYCLE_MS, WORKING_DOTS_STAGGER, working
 import { useDocumentVisible } from "@/shared/hooks/use-document-visible";
 import { useReducedMotion } from "@/shared/lib/interface-preferences";
 import { derive, font, fontSize, look, mix, mixOklch, radius, useTokens } from "../theme";
-import { Pill } from "./Button";
+import { Button } from "./Button";
+import { Segmented } from "./Segmented";
 import { Icon, Icons, type IconData } from "./icons";
 import type { Frame, Loop } from "../rune";
 import { MotifArt, type EmptyStateMotif } from "./empty-state/MotifArt";
@@ -11,17 +12,9 @@ import { StellaCharacter } from "./StellaCharacter";
 
 export type TabItem<T extends string = string> = { value: T; label: string; icon?: IconData; disabled?: boolean };
 
-/** A tab row of desktop-ui pills (`.pill-btn` / `--active`), arrow keys moving between tabs. */
+/** Tabs that switch what is shown below them: the kit `Segmented` control as a tablist. `large` is the 28 tall size. */
 export function Tabs<T extends string = string>({ id, value, onValueChange, items, large = false, label }: { id: string; value: T; onValueChange: (v: T) => void; items: ReadonlyArray<TabItem<T>>; large?: boolean; label?: string }) {
-  return (
-    <row id={id} role="tablist" label={label} focusGroup gap={4} align="center" wrap>
-      {items.map((it) => (
-        <Pill key={it.value} id={`${id}-${it.value}`} large={large} active={it.value === value} disabled={it.disabled} icon={it.icon} onPress={() => onValueChange(it.value)}>
-          {it.label}
-        </Pill>
-      ))}
-    </row>
-  );
+  return <Segmented id={id} role="tablist" value={value} onValueChange={onValueChange} items={items} size={large ? "md" : "sm"} label={label} />;
 }
 
 const AVATAR = {
@@ -318,9 +311,9 @@ export function EmptyState({
       {action || secondaryAction ? (
         <row gap={8} mt={compact ? 14 : 18} wrap justify="center">
           {[action, secondaryAction].filter(Boolean).map((a, i) => (
-            <Pill key={i} large={!compact} gap={6} textColor={t.c.textBase} iconColor={t.c.textWeak} icon={a!.icon} onPress={a!.onClick}>
+            <Button key={i} id={`${id}-action-${i}`} variant={i === 0 && action ? "primary" : "secondary"} size="md" icon={a!.icon} onPress={a!.onClick}>
               {a!.label}
-            </Pill>
+            </Button>
           ))}
         </row>
       ) : null}

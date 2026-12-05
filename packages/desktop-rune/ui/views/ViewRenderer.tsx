@@ -7,7 +7,7 @@ import type { ViewChild, ViewNode } from "@stella/views/protocol";
 import { VIEW_CENTRE_PROP, centreViewContent, viewGrow } from "@stella/views/layout";
 import { viewHrefUrl } from "@stella/views/links";
 import { isContainedSource, markdownContained } from "@stella/views/call-policy";
-import { Button, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, Icon, Icons, ImageLightbox, Markdown, Select, Switch, Tabs, TextField, type IconData } from "../kit";
+import { Button, Checkbox, DISABLED_OPACITY, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, Icon, Icons, ImageLightbox, Markdown, Segmented, Select, Switch, Tabs, TextField, type IconData } from "../kit";
 import { font, fontSize, hex, layer, look, mix, radius as radii, useTokens, type TextLook, type Tokens } from "../theme";
 import type { Cursor } from "../rune";
 import { ViewCanvas, type SubscribeCanvas } from "./ViewCanvas";
@@ -445,11 +445,11 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
     case "Button": {
       const press = fire("onPress");
       const label = (node.c ?? []).filter((c) => typeof c === "string").join("");
-      const variant = p.variant === "primary" || p.variant === "ghost" ? p.variant : p.variant === "danger" ? "primary" : "secondary";
+      const variant = p.variant === "primary" || p.variant === "ghost" || p.variant === "danger" ? p.variant : "secondary";
       const icon = iconNamed(p.icon);
       const iconRight = iconNamed(p.iconRight);
       return (
-        <Button id={id} variant={variant} size={(p.size as "small" | "normal" | "large") ?? "normal"} disabled={Boolean(p.disabled)} {...(icon ? { icon } : {})} {...(iconRight ? { iconRight } : {})} {...(typeof p.tooltip === "string" ? { title: p.tooltip } : {})} {...(p.fullWidth ? { w: "full" as const } : {})} {...(press ? { onPress: () => press() } : {})}>
+        <Button id={id} variant={variant} size={p.size === "small" ? "sm" : p.size === "large" ? "lg" : "md"} disabled={Boolean(p.disabled)} {...(icon ? { icon } : {})} {...(iconRight ? { iconRight } : {})} {...(typeof p.tooltip === "string" ? { title: p.tooltip } : {})} {...(p.fullWidth ? { w: "full" as const } : {})} {...(press ? { onPress: () => press() } : {})}>
           {label || undefined}
         </Button>
       );
@@ -474,7 +474,7 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
     case "Select":
       return <ViewSelect id={id} p={p} onChange={fire("onChange")} />;
     case "Segmented":
-      return <ViewSegmented id={id} p={p} t={t} onChange={fire("onChange")} />;
+      return <ViewSegmented id={id} p={p} onChange={fire("onChange")} />;
     case "Tabs": {
       const change = fire("onChange");
       return <Tabs id={id} value={String(p.value ?? "")} items={optionList(p.tabs)} onValueChange={(v) => change?.(v)} />;
@@ -743,12 +743,15 @@ function ViewCheckbox({ id, p, t, onChange }: { id: string; p: Record<string, un
   const { variants, color: bodyColor } = useContext(TextScale);
   const checked = Boolean(p.checked);
   const disabled = Boolean(p.disabled);
+  const label = typeof p.label === "string" ? p.label : undefined;
   return (
-    <row id={id} gap={8} align="center" role="checkbox" checked={checked} focusable={!disabled} {...(!disabled ? { onPress: () => onChange?.(!checked), cursor: "pointer" } : { opacity: 0.5 })}>
-      <box w={16} h={16} radius={4} center fill={checked ? t.c.primary : t.c.background} border={checked ? t.c.primary : t.c.border} borderWidth={1}>
-        {checked ? <Icon icon={Icons.stella.Check} size={12} color={t.c.primaryForeground} strokeWidth={3} /> : null}
-      </box>
-      {typeof p.label === "string" ? <text {...variants.body} color={bodyColor ?? t.c.foreground}>{p.label}</text> : null}
+    <row gap={8} align="center">
+      <Checkbox id={id} checked={checked} disabled={disabled} label={label} hideLabel onCheckedChange={(v) => onChange?.(v)} />
+      {label ? (
+        <text {...variants.body} color={bodyColor ?? t.c.foreground} opacity={disabled ? DISABLED_OPACITY : undefined} {...(disabled ? {} : { onPress: () => onChange?.(!checked), cursor: "pointer" as const })}>
+          {label}
+        </text>
+      ) : null}
     </row>
   );
 }
@@ -827,21 +830,8 @@ function ViewSelect({ id, p, onChange }: { id: string; p: Record<string, unknown
   );
 }
 
-function ViewSegmented({ id, p, t, onChange }: { id: string; p: Record<string, unknown>; t: Tokens; onChange?: (v: unknown) => void }) {
-  const value = String(p.value ?? "");
-  const text = useContext(TextScale).variants.label;
-  return (
-    <row id={id} role="radiogroup" pad={2} gap={2} radius={radii.md} fill={mix(t.c.foreground, 6, t.c.background)} focusGroup>
-      {optionList(p.options).map((o) => {
-        const on = o.value === value;
-        return (
-          <box key={o.value} grow={1} h={24} px={10} center radius={radii.sm} role="radio" checked={on} focusable cursor="pointer" fill={on ? t.c.background : undefined} shadows={on ? t.shadow.xsBorder : undefined} hoverFill={on ? undefined : mix(t.c.foreground, 5, "transparent")} onPress={() => (on ? undefined : onChange?.(o.value))} motion={{ dur: 0.2, bounce: 0 }}>
-            <text {...text} color={on ? t.c.foreground : t.c.textWeak} nowrap>{o.label}</text>
-          </box>
-        );
-      })}
-    </row>
-  );
+function ViewSegmented({ id, p, onChange }: { id: string; p: Record<string, unknown>; onChange?: (v: unknown) => void }) {
+  return <Segmented id={id} size="sm" value={String(p.value ?? "")} items={optionList(p.options)} disabled={Boolean(p.disabled)} {...(p.width === "full" ? { w: "full" as const } : {})} onValueChange={(v) => onChange?.(v)} />;
 }
 
 function ViewDisclosure({ p, t, onToggle, children }: { p: Record<string, unknown>; t: Tokens; onToggle?: (v: unknown) => void; children: ReactNode }) {

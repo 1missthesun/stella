@@ -111,7 +111,7 @@ function SharedView({ filePath, title, isPrivate }: { filePath: string; title: s
             <text {...PROBLEM} color={tk.c.foreground} grow={1} selectable maxLines={6} truncate>
               {problem.message}
             </text>
-            <IconButton id="shared-view-restart" icon={Icons.stella.RotateCcw} label={t("common.tryAgain")} size={22} onPress={() => views?.restart(filePath)} />
+            <IconButton id="shared-view-restart" icon={Icons.stella.RotateCcw} label={t("common.tryAgain")} size="sm" onPress={() => views?.restart(filePath)} />
           </row>
         ) : null}
         {/* The page's own footer (the cloud's picture of a view leaves it out: workers/browser-gateway/src/view-capture.ts). */}
@@ -129,7 +129,7 @@ function SharedView({ filePath, title, isPrivate }: { filePath: string; title: s
             />
           </row>
           {isPrivate ? null : (
-          <Button id="shared-view-make-your-own" variant="primary" size="large" onPress={makeYourOwn}>
+          <Button id="shared-view-make-your-own" variant="primary" size="lg" onPress={makeYourOwn}>
             {t("shell.display.viewShare.makeYourOwn")}
           </Button>
           )}

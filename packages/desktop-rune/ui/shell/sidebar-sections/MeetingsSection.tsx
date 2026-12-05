@@ -79,7 +79,7 @@ function StartButton({ big = false }: { big?: boolean }) {
   const t = useT();
   const { starting } = useMeetings();
   return (
-    <Button id="meetings-start" variant="primary" size={big ? "large" : "normal"} icon={Icons.stella.Mic} disabled={starting} onPress={() => void startMeeting()}>
+    <Button id="meetings-start" variant="primary" size={big ? "lg" : "md"} icon={Icons.stella.Mic} disabled={starting} onPress={() => void startMeeting()}>
       {starting ? t("meetings.starting") : t("meetings.start")}
     </Button>
   );
@@ -282,11 +282,11 @@ function RecordingScreen({ record, onStopped }: { record: MeetingRecord; onStopp
         <text {...XS} color={tk.c.textWeak} grow={1} minW={0} nowrap truncate>
           {sourcesLabel(t, record)}
         </text>
-        <IconButton id="meetings-pause" icon={paused ? Icons.stella.Play : Icons.stella.Pause} label={paused ? t("meetings.resume") : t("meetings.pause")} size={28} iconSize={15} onPress={paused ? resumeMeeting : pauseMeeting} />
+        <IconButton id="meetings-pause" icon={paused ? Icons.stella.Play : Icons.stella.Pause} label={paused ? t("meetings.resume") : t("meetings.pause")} size="md" onPress={paused ? resumeMeeting : pauseMeeting} />
         <Button
           id="meetings-stop"
           variant="secondary"
-          size="large"
+          size="lg"
           icon={Icons.stella.Square}
           disabled={stopping}
           onPress={() => {
@@ -454,10 +454,10 @@ function MeetingScreen({ id, onBack }: { id: string; onBack: () => void }) {
           </text>
         </row>
         <row align="center" gap={4}>
-          <Button id="meetings-ask" variant="ghost" size="large" icon={Icons.stella.MessageSquare} onPress={ask}>
+          <Button id="meetings-ask" variant="ghost" size="lg" icon={Icons.stella.MessageSquare} onPress={ask}>
             {t("meetings.askStella")}
           </Button>
-          <IconButton id="meetings-more" icon={Icons.stella.MoreHorizontal} label={t("meetings.more")} size={30} iconSize={16} onPress={more} />
+          <IconButton id="meetings-more" icon={Icons.stella.MoreHorizontal} label={t("meetings.more")} size="lg" onPress={more} />
         </row>
       </row>
       {confirmDelete ? (
@@ -465,13 +465,13 @@ function MeetingScreen({ id, onBack }: { id: string; onBack: () => void }) {
           <text {...SMALL} color={tk.c.textBase} grow={1}>
             {t("meetings.deleteConfirm")}
           </text>
-          <Button id="meetings-delete-cancel" variant="ghost" size="large" onPress={() => setConfirmDelete(false)}>
+          <Button id="meetings-delete-cancel" variant="ghost" size="lg" onPress={() => setConfirmDelete(false)}>
             {t("meetings.cancel")}
           </Button>
           <Button
             id="meetings-delete-confirm"
             variant="secondary"
-            size="large"
+            size="lg"
             onPress={() => {
               setConfirmDelete(false);
               void deleteMeeting(id).then(onBack);
@@ -534,7 +534,7 @@ function Status({ record, transcribeError }: { record: MeetingRecord; transcribe
         <text {...SMALL} color={tk.c.textBase} grow={1} minW={0}>
           {record.error ? t("meetings.failedWithReason", { reason: record.error }) : t("meetings.notWritten")}
         </text>
-        <Button id="meetings-retry" variant="secondary" size="large" onPress={() => rewriteNotes(record.id)}>
+        <Button id="meetings-retry" variant="secondary" size="lg" onPress={() => rewriteNotes(record.id)}>
           {t("meetings.tryAgain")}
         </Button>
       </row>

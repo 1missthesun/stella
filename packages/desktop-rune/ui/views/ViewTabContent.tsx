@@ -143,7 +143,7 @@ function ViewSurface({ filePath, shareable = true }: { filePath: string; shareab
           <text {...PROBLEM} color={tk.c.foreground} grow={1} selectable maxLines={6} truncate>
             {problem.message}
           </text>
-          <IconButton id={`${scope}-restart`} icon={Icons.stella.RotateCcw} label={t("common.tryAgain")} size={22} onPress={() => views.restart(target)} />
+          <IconButton id={`${scope}-restart`} icon={Icons.stella.RotateCcw} label={t("common.tryAgain")} size="sm" onPress={() => views.restart(target)} />
         </row>
       ) : null}
     </col>,

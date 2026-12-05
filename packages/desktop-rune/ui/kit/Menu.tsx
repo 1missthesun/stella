@@ -19,7 +19,10 @@ export const useMenuClose = () => useContext(MenuClose);
 const MOTION_120 = { dur: 0.12 } as const;
 const POPOVER_MODAL = { clickOutside: true, livePages: true } as const;
 const MENU_LABEL_TEXT = look(fontSize["2xs"], 600, { em: 0.08 });
-const SELECT_TEXT = look(fontSize.sm, font.emphasisWeight, { lh: 1.5 });
+const SELECT_LABEL_TEXT = look(fontSize.sm, font.emphasisWeight, { lh: 1.5 });
+const SELECT_TEXT = { md: look(fontSize.base, 500, { lh: 1.45 }), sm: look(fontSize.base, 500, { lh: 1.45 }) } as const;
+const SELECT_H = { md: 32, sm: 28 } as const;
+const POPOVER_TITLE_TEXT = look(fontSize.base, 600, { lh: 1.3, em: -0.01 });
 
 /** desktop-ui's dropdown chrome (`[data-component="dropdown-menu-content"]`) as Liquid Glass (`menuGlass`). */
 export function menuSurface(t: Tokens, replace = false) {
@@ -265,6 +268,8 @@ export type SelectProps<T extends string = string> = {
   placeholder?: string;
   label?: string;
   hideLabel?: boolean;
+  /** 32 tall (`md`, default) or 28 (`sm`, in Settings rows and toolbars). */
+  size?: "sm" | "md";
   w?: number | "full" | "fit";
   minW?: number;
   maxW?: number;
@@ -273,8 +278,8 @@ export type SelectProps<T extends string = string> = {
   trigger?: { h?: number; fill?: string; px?: number; pl?: number; pr?: number; hover?: string; color?: string; hoverColor?: string; border?: string; size?: number; weight?: number; tracking?: number };
 };
 
-/** desktop-ui's `Select`: a 32pt field-like trigger with a chevron, opening a radio menu at least as wide as itself. */
-export function Select<T extends string = string>({ id, value, onValueChange, options, open = false, onOpenChange, disabled = false, placeholder, label, hideLabel, w = "full", minW, maxW, radius: triggerRadius = radius.md, trigger: triggerStyle }: SelectProps<T>) {
+/** Stella's one select: boxed like a text field (8 corner, 32 tall or 28 at `sm`), the chevron at the right, opening a radio menu at least as wide as itself. */
+export function Select<T extends string = string>({ id, value, onValueChange, options, open = false, onOpenChange, disabled = false, placeholder, label, hideLabel, size = "md", w = "full", minW, maxW, radius: triggerRadius = radius.md, trigger: triggerStyle }: SelectProps<T>) {
   const t = useTokens();
   const c = t.c;
   const sel = derive(t, "select", (t) => ({
@@ -286,7 +291,7 @@ export function Select<T extends string = string>({ id, value, onValueChange, op
   return (
     <col w={w} minW={minW} maxW={maxW} gap={4}>
       {label && !hideLabel ? (
-        <text {...SELECT_TEXT} color={c.mutedForeground}>
+        <text {...SELECT_LABEL_TEXT} color={c.mutedForeground}>
           {label}
         </text>
       ) : null}
@@ -309,8 +314,8 @@ export function Select<T extends string = string>({ id, value, onValueChange, op
             w={w === "fit" ? "fit" : "full"}
             minW={w === "fit" ? minW : undefined}
             maxW={w === "fit" ? maxW : undefined}
-            h={triggerStyle?.h ?? 32}
-            px={triggerStyle?.px ?? 10 + 1}
+            h={triggerStyle?.h ?? SELECT_H[size]}
+            px={triggerStyle?.px ?? (size === "sm" ? 10 : 12)}
             pl={triggerStyle?.pl}
             pr={triggerStyle?.pr}
             gap={8}
@@ -325,10 +330,10 @@ export function Select<T extends string = string>({ id, value, onValueChange, op
             motion={MOTION_120}
             onPress={disabled ? undefined : trig.toggle}
           >
-            <text {...SELECT_TEXT} {...(triggerStyle?.size !== undefined ? { size: triggerStyle.size, lineHeight: Math.round(triggerStyle.size * 1.5) } : null)} {...(triggerStyle?.weight !== undefined ? { weight: triggerStyle.weight } : null)} {...(triggerStyle?.tracking !== undefined ? { tracking: triggerStyle.tracking } : null)} color={triggerStyle?.color ?? c.foreground} grow={1} shrink={w !== "fit"} truncate={w !== "fit"} nowrap>
+            <text {...SELECT_TEXT[size]} {...(triggerStyle?.size !== undefined ? { size: triggerStyle.size, lineHeight: Math.round(triggerStyle.size * 1.5) } : null)} {...(triggerStyle?.weight !== undefined ? { weight: triggerStyle.weight } : null)} {...(triggerStyle?.tracking !== undefined ? { tracking: triggerStyle.tracking } : null)} color={triggerStyle?.color ?? (selected ? c.textStrong : c.textWeaker)} grow={1} shrink={w !== "fit"} truncate={w !== "fit"} nowrap>
               {selected?.label ?? placeholder ?? ""}
             </text>
-            <Icon icon={Icons.stella.ChevronDown} size={14} color={c.mutedForeground} />
+            <Icon icon={Icons.stella.ChevronDown} size={14} color={c.textWeak} />
           </row>
         )}
       >
@@ -407,5 +412,21 @@ function PopoverGlass({ id, triggerId, side, align, sideOffset, width, padded, c
       <MenuSwitchTargets self={triggerId} close={close} />
       <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
     </Surface>
+  );
+}
+
+/**
+ * Stella's one popover header: the title at the left (13/600) and at most one control at the right
+ * (an `IconButton` ghost sm, or a `Button` ghost sm).
+ */
+export function PopoverHeader({ id, title, trailing }: { id?: string; title: string; trailing?: ReactNode }) {
+  const t = useTokens();
+  return (
+    <row id={id} w="full" minH={28} gap={8} align="center" justify="between">
+      <text {...POPOVER_TITLE_TEXT} color={t.c.textStrong} role="heading" grow={1} shrink minW={0} truncate>
+        {title}
+      </text>
+      {trailing}
+    </row>
   );
 }

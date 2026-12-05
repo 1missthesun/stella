@@ -174,8 +174,8 @@ function CanvasLinkPanel({ item }: { item: CanvasHtmlItem }) {
         {failed ? <State error>{failed.reason ?? t("shell.display.canvasShare.publishFailed")}</State> : null}
         <row wrap align="center" gap={6}>
           <Button id="canvas-share-make-public" variant="primary" icon={Icons.stella.Globe} disabled={pending !== null} busy={pending === "public"} onPress={() => void setVisibility("public")}>
-          {t("shell.display.canvasShare.makePublic")}
-        </Button>
+            {t("shell.display.canvasShare.makePublic")}
+          </Button>
         </row>
       </col>
     );
@@ -441,11 +441,11 @@ function ViewLinkPanel({ viewId }: { viewId: string | null }) {
         {failed ? <State error>{failed.reason ?? t("shell.display.canvasShare.publishFailed")}</State> : null}
         <row wrap align="center" gap={6}>
           <Button id="view-share-make-public" variant="primary" icon={Icons.stella.Globe} disabled={pending !== null} busy={pending === "public"} onPress={() => void setVisibility("public")}>
-          {t("shell.display.canvasShare.makePublic")}
-        </Button>
+            {t("shell.display.canvasShare.makePublic")}
+          </Button>
           <Button id="view-share-make-private" variant="secondary" icon={Icons.stella.Lock} disabled={pending !== null} busy={pending === "private"} onPress={() => void setVisibility("private")}>
-          {t("shell.display.viewShare.makePrivateLink")}
-        </Button>
+            {t("shell.display.viewShare.makePrivateLink")}
+          </Button>
         </row>
       </col>
     );

@@ -15,9 +15,8 @@ import { useUiState } from "@/context/ui-state";
 import { showToast } from "@/kit/compat";
 import { chosenBrainPlace, conversationBrainAvailable, useConversationBrain } from "@/features/execution-placement/conversation-brain";
 import { useCloudConversationBrain } from "@/features/execution-placement/cloud-conversation-brain";
-import { DropdownMenu, Icon, Icons, MenuItem, type IconData } from "../kit";
-import { fontSize, look, mix, radius, useTokens, derive } from "../theme";
-import { GroupIcon } from "./topbar/chrome";
+import { Button, DropdownMenu, Icon, Icons, MenuItem, type IconData } from "../kit";
+import { fontSize, look, mix, useTokens } from "../theme";
 
 const BLOCKER_LABELS: Record<DeviceExecutionBlocker, string> = {
   offline: "Offline",
@@ -39,9 +38,7 @@ export const CLOUD_ICON: IconData = {
 const moveErrorMessage = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/u, "");
 
-const TRIGGER_MOTION = { dur: 0.12 } as const;
 const FOOTER_LABEL = look(fontSize.sm, 400, { lh: 1.4 });
-const TRIGGER_TEXT = look(fontSize.sm, 500, { lh: 1.4, em: 0 });
 const NOTE_TEXT = look(fontSize.xs, 400);
 
 /** Lucide's `chevron-up`: the device trigger opens upward. */
@@ -66,10 +63,6 @@ function Trailing({ mark }: { mark?: { check: true } | { note: string } }) {
 export function ExecutionTargetFooter({ active, onClose }: { active: boolean; onClose: () => void }) {
   const isPrivate = useChatStorageMode() === "local";
   const palette = useTokens();
-  const triggerLook = derive(palette, "exec-target:trigger", (t) => ({
-    hover: mix(t.c.foreground, t.dark ? 8 : 5.5, "transparent"),
-    open: mix(t.c.foreground, t.dark ? 13 : 9.5, "transparent"),
-  }));
   const { isCloudConversationReady: authCloudReady } = useCloudConversationSession();
   const isCloudConversationReady = !isPrivate && authCloudReady;
   const { hasConnectedAccount } = useAuthSessionState();
@@ -163,33 +156,9 @@ export function ExecutionTargetFooter({ active, onClose }: { active: boolean; on
           maxW={300}
           maxH={320}
           trigger={(trig) => (
-            <row
-              id={trig.id}
-              role="button"
-              label={`${TRIGGER_LABEL}: ${chosenLabel}`}
-              expanded={trig.open}
-              focusable
-              focusRing={{ width: 2, offset: 0, color: palette.c.ring, radius: radius.md }}
-              h={28}
-              pl={8}
-              pr={6}
-              gap={6}
-              align="center"
-              radius={radius.md}
-              maxW={200}
-              fill={trig.open ? triggerLook.open : undefined}
-              hover={trig.open ? triggerLook.open : triggerLook.hover}
-              hoverGroup
-              opacity={busy ? 0.7 : undefined}
-              motion={TRIGGER_MOTION}
-              onPress={trig.toggle}
-            >
-              <GroupIcon icon={chosenIcon} size={14} color={palette.c.textBase} hoverColor={palette.c.textStrong} />
-              <text {...TRIGGER_TEXT} color={palette.c.textBase} hoverColor={palette.c.textStrong} shrink minW={0} truncate nowrap>
-                {chosenLabel}
-              </text>
-              <GroupIcon icon={CHEVRON_UP} size={13} color={palette.c.textWeak} hoverColor={palette.c.textStrong} />
-            </row>
+            <Button id={trig.id} variant="ghost" size="sm" icon={chosenIcon} iconRight={CHEVRON_UP} label={`${TRIGGER_LABEL}: ${chosenLabel}`} expanded={trig.open} selected={trig.open} busy={busy} maxW={200} onPress={trig.toggle}>
+              {chosenLabel}
+            </Button>
           )}
         >
           <MenuItem id="execution-target-automatic" icon={automaticIcon} trailing={<Trailing mark={target.mode === "automatic" ? { check: true } : undefined} />} onSelect={() => choose({ mode: "automatic" })}>

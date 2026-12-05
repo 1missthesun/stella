@@ -6,8 +6,8 @@ import { useT } from "@/shared/i18n";
 import { settingsPlace } from "@/global/settings/settings-place";
 import { answerUserAsk, declineUserAsk, recordUserAskAnswer, useUserAskRemainingMs } from "@/features/user-ask/user-ask-store";
 import { formatRemaining } from "@/features/user-ask/format-remaining";
-import { APP_TRACKING, Button, Form, NativeCheckbox, Select, T, TextField } from "../../kit/compat";
-import { Icon, Icons } from "../../kit";
+import { APP_TRACKING, Button, Form, Select, T, TextField } from "../../kit/compat";
+import { Checkbox, Icon, Icons } from "../../kit";
 import { derive, fontSize, mix, mixOklch, useTokens } from "../../theme";
 import { floatingCard } from "../surfaces";
 
@@ -343,24 +343,18 @@ function UserAskSecureInputBody({
         <row w="full" align="center" justify="end" gap={6} wrap>
           {offersRemember ? (
             <row grow={1} minW={0} shrink>
-            <row
-              align="center"
-              gap={7}
-              minW={0}
-              shrink
-              cursor="pointer"
+            <Checkbox
+              id="user-ask-remember"
+              checked={remember}
+              disabled={busy}
+              onCheckedChange={setRemember}
+              label={t(relayed ? "userAsk.secureInput.rememberRelayed" : "userAsk.secureInput.remember")}
               title={
                 remember
                   ? t("userAsk.secureInput.rememberOn", { label: detail.save?.label ?? "", place: settingsPlace(t, "settings.secureValues.title") })
                   : t("userAsk.secureInput.rememberOff")
               }
-              onPress={busy ? undefined : () => setRemember((on) => !on)}
-            >
-              <NativeCheckbox w={14} h={14} checked={remember} disabled={busy} accent={tokens.c.textStrong} onChange={setRemember} label={t(relayed ? "userAsk.secureInput.rememberRelayed" : "userAsk.secureInput.remember")} />
-              <text size={fontSize.sm} lineHeight={fontSize.sm * 1.45} tracking={APP_TRACKING} color={tokens.c.textBase} truncate nowrap minW={0}>
-                {t(relayed ? "userAsk.secureInput.rememberRelayed" : "userAsk.secureInput.remember")}
-              </text>
-            </row>
+            />
             </row>
           ) : null}
           <row align="center" gap={6} shrink={false}>

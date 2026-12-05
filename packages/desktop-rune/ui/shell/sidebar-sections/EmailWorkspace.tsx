@@ -220,8 +220,8 @@ function TellStellaComposer({ item, value, submitting, canCancel, autoFocus, onC
         </text>
         <row align="center" gap={6}>
           {canCancel ? <Button variant="ghost" size="sm" disabled={submitting} onPress={onCancel}>
-  {t("common.cancel")}
-</Button> : null}
+            {t("common.cancel")}
+          </Button> : null}
           <Button id={`email-tell-send-${item.id}`} variant="primary" size="sm" disabled={empty || submitting} onPress={() => {
               if (!empty && !submitting) onSubmit();
             }}>
@@ -304,13 +304,13 @@ function EmailDetailView({ item, accountsCount, locale, pending, tellOpen, tellD
     <>
       {item.action ? (
         <Button id={`email-action-${item.id}`} variant={handled ? "secondary" : "primary"} size={compact ? "sm" : "md"} icon={handled ? Icons.stella.RotateCcw : undefined} onPress={() => onPrimaryAction(item)}>
-  {item.action}
-</Button>
+          {item.action}
+        </Button>
       ) : null}
       {!inlineTell ? (
         <Button id={`email-tell-toggle-${item.id}`} variant="secondary" size={compact ? "sm" : "md"} icon={Icons.stella.MessageSquare} expanded={tellOpen} onPress={() => onToggleTell(item.id, !tellOpen)}>
-  {t("email.workspace.tell.action")}
-</Button>
+          {t("email.workspace.tell.action")}
+        </Button>
       ) : null}
     </>
   );
@@ -511,8 +511,8 @@ function EmailSettingsView({ state, locale, showBack, removingRuleId, turningOff
           {t("email.workspace.rules.settingsTitle")}
         </text>
         {showBack ? <Button id="email-settings-back" variant="ghost" size="sm" icon={Icons.stella.ArrowLeft} onPress={onBack}>
-  {t("common.back")}
-</Button> : null}
+          {t("common.back")}
+        </Button> : null}
       </row>
 
       <SettingsGroup first title={t("email.workspace.rules.yours")}>
@@ -524,8 +524,8 @@ function EmailSettingsView({ state, locale, showBack, removingRuleId, turningOff
                 <SettingsRow key={rule.ruleId}>
                   <RowCopy main={rule.text} sub={RULE_KIND_LABEL_KEY[rule.kind] ? t(RULE_KIND_LABEL_KEY[rule.kind]) : ""} />
                   <Button variant="ghost" size="sm" disabled={removing} onPress={() => onRemoveRule(rule.ruleId)}>
-  {removing ? t("global.schedule.removing") : t("email.section.remove")}
-</Button>
+                    {removing ? t("global.schedule.removing") : t("email.section.remove")}
+                  </Button>
                 </SettingsRow>
               );
             })}
@@ -563,16 +563,16 @@ function EmailSettingsView({ state, locale, showBack, removingRuleId, turningOff
             {confirmOff ? (
               <row align="center" gap={6} shrink={false}>
                 <Button variant="ghost" size="sm" disabled={turningOff} onPress={() => setConfirmOff(false)}>
-  {t("common.cancel")}
-</Button>
+                  {t("common.cancel")}
+                </Button>
                 <Button id="email-turn-off-confirm" variant="danger" size="sm" disabled={turningOff} onPress={onTurnOff}>
-  {turningOff ? t("email.workspace.off.working") : t("email.section.turnOff")}
-</Button>
+                  {turningOff ? t("email.workspace.off.working") : t("email.section.turnOff")}
+                </Button>
               </row>
             ) : (
               <Button id="email-turn-off" variant="secondary" size="sm" onPress={() => setConfirmOff(true)}>
-  {t("email.section.turnOff")}
-</Button>
+                {t("email.section.turnOff")}
+              </Button>
             )}
           </SettingsRow>
         </SettingsList>
@@ -767,15 +767,15 @@ const CompactItem = memo(function CompactItem({
           <row wrap align="center" gap={6} rowGap={6} mt={12}>
             {item.action ? (
               <Button id={`email-action-${item.id}`} variant={handled ? "secondary" : emphasizeAction ? "primary" : "secondary"} size="sm" icon={handled ? Icons.stella.RotateCcw : undefined} onPress={() => onPrimaryAction(item)}>
-  {item.action}
-</Button>
+                {item.action}
+              </Button>
             ) : null}
             {hasMore ? <Button id={`email-more-${item.id}`} variant="ghost" size="sm" expanded={open} onPress={() => onToggleOpen(item.id)}>
-  {open ? t("email.brief.hide") : item.draft ? t("email.workspace.draft.read") : t("email.workspace.details")}
-</Button> : null}
+              {open ? t("email.brief.hide") : item.draft ? t("email.workspace.draft.read") : t("email.workspace.details")}
+            </Button> : null}
             <Button id={`email-tell-toggle-${item.id}`} variant="ghost" size="sm" expanded={tellOpen} onPress={() => onToggleTell(item.id, !tellOpen)}>
-  {t("email.workspace.tell.action")}
-</Button>
+              {t("email.workspace.tell.action")}
+            </Button>
             {thread ? <box grow={1} /> : null}
             {thread ? (
               <row role="button" label="Gmail" focusable h={30} px={9} gap={6} align="center" radius={8} hover={l.gmailHoverFill} hoverGroup motion={{ dur: 0.12 }} focusRing={{ width: 2, offset: 0, color: tk.c.ring, radius: 8 }} onPress={() => openExternalUrl(gmailThreadUrl(thread))}>

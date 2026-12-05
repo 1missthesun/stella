@@ -171,7 +171,8 @@ export function MusicSection({ active, onOpenLibrary }: { active: boolean; onOpe
           <NowPlaying song={current} genre={state.genre} making={state.next?.state === "making"} waiting={state.advanceWhenReady} problem={state.problem} />
           {state.genre && !stationOn ? <StartButton genre={state.genre} /> : null}
         </row>
-        {current ? <Timeline time={time} duration={duration} onSeek={seek} /> : null}
+        {/* Drawn before a song too (empty), so nothing below moves when one arrives. */}
+        <Timeline time={current ? time : 0} duration={current ? duration : 0} onSeek={seek} />
         <Transport loaded={loaded} playing={state.playing} canSkip={canSkip} onToggle={toggle} />
         {state.problem ? <ProblemRow problem={state.problem} /> : null}
       </col>
@@ -250,7 +251,7 @@ const NowPlaying = memo(function NowPlaying({ song, genre, making, waiting, prob
 
 /**
  * The song's timeline: a press puts the playhead there and a drag moves it along (past the ends
- * too, as the surface keeps the pointer while held); vertical swipes still scroll the page.
+ * too, clamped), with a mouse or a finger.
  */
 const Timeline = memo(function Timeline({ time, duration, onSeek }: { time: number; duration: number; onSeek: (seconds: number) => void }) {
   const t = useT();
@@ -319,6 +320,9 @@ const Timeline = memo(function Timeline({ time, duration, onSeek }: { time: numb
           ) : null}
         </box>
         {seekable ? (
+          // A press puts the playhead there and a drag moves it (past the ends too, as the surface
+          // keeps the pointer while held). On a touch screen, sideways drags stay here and vertical
+          // ones scroll the page (`touch="pan-y"`). `x` is in the area's own points.
           <surface
             id="music-timeline-scrub"
             absolute={{ left: -6, right: -6, top: -14, bottom: -14 }}
@@ -326,7 +330,7 @@ const Timeline = memo(function Timeline({ time, duration, onSeek }: { time: numb
             cursor="pointer"
             onPointer={(e: SurfacePointer) => {
               const x = e.x - 6;
-              if (e.kind === "down" && e.button === "left") {
+              if (e.kind === "down" && (e.button === "left" || e.button === null)) {
                 held.current = true;
                 move(x, "start");
               } else if (e.kind === "move" && held.current) {

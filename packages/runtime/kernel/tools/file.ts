@@ -22,7 +22,7 @@ import {
   type AnchoredEditResult,
 } from "./hashline.js";
 import { isBlockedPath } from "./command-safety.js";
-import { scopedFileAccess } from "./identity-file-io.js";
+import { scopedFileAccess, scopedFileReader } from "./identity-file-io.js";
 import { sanitizeToolVisibleText } from "./safety.js";
 import { replaceFileText, withFileWriteLock } from "./file-write-lock.js";
 import {
@@ -106,17 +106,13 @@ const inIdentityWriteRoot = (filePath: string, context: ToolContext | undefined)
       context.toolIdentityWriteRoots?.some((root) => isPathInsideRoot(filePath, root)),
   );
 
-/** Largest file an edit rewrites in a scoped workspace (Read shows at most MAX_FILE_BYTES of it). */
-const MAX_EDIT_FILE_BYTES = 16 * 1024 * 1024;
-
 /**
  * The text an edit starts from. In a scoped workspace it is read the way Read reads (no-follow, bounded, as the task's
  * user when that is not this process), so a link swapped in can't make an edit copy another file's bytes.
  */
 const readTextForEdit = async (filePath: string, context: ToolContext | undefined): Promise<string> => {
-  const access = scopedFileAccess(context);
-  if (!access) return await fs.readFile(filePath, "utf-8");
-  return (await access.read(filePath, { maxBytes: MAX_EDIT_FILE_BYTES })).bytes.toString("utf8");
+  const read = scopedFileReader(context);
+  return read ? (await read(filePath)).toString("utf8") : await fs.readFile(filePath, "utf-8");
 };
 
 const writeToolFile = async (
@@ -515,7 +511,7 @@ const withMemorySyncNote = async (
   filePath: string,
   context: ToolContext | undefined,
 ): Promise<string> => {
-  const note = await memorySyncNoteForFile(filePath, context?.stellaDataDir);
+  const note = await memorySyncNoteForFile(filePath, context?.stellaDataDir, scopedFileReader(context));
   return note ? `${result}\n\n${note}` : result;
 };
 

@@ -18,7 +18,7 @@ import {
   withFileWriteLock,
   withFileWriteLocks,
 } from "./file-write-lock.js";
-import { scopedFileAccess } from "./identity-file-io.js";
+import { scopedFileAccess, scopedFileReader } from "./identity-file-io.js";
 import { MAX_FILE_BYTES } from "./utils.js";
 
 type FileOp =
@@ -811,6 +811,7 @@ export const handleApplyPatch = async (
       const note = await memorySyncNoteForFile(
         entry.movedTo ?? entry.path,
         context?.stellaDataDir,
+        scopedFileReader(context),
       );
       if (note) entry.note = entry.note ? `${entry.note} ${note}` : note;
     }

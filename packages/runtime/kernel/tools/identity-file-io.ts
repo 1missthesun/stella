@@ -349,6 +349,19 @@ export const scopedFileAccess = (context: ToolContext | undefined): ScopedFileAc
   };
 };
 
+/** Largest file the tools re-read whole in a scoped workspace (an edit's starting text, a memory file's note). */
+export const SCOPED_FILE_MAX_BYTES = 16 * 1024 * 1024;
+
+/** A whole-file reader for a scoped call (as the task when it is not this process); undefined for an unscoped one. */
+export const scopedFileReader = (
+  context: ToolContext | undefined,
+): ((filePath: string) => Promise<Buffer>) | undefined => {
+  const access = scopedFileAccess(context);
+  return access
+    ? async (filePath) => (await access.read(filePath, { maxBytes: SCOPED_FILE_MAX_BYTES })).bytes
+    : undefined;
+};
+
 /** What is at a path, following links, as the task would see it: null when nothing is (or it can't be seen). */
 export const statAsTask = async (context: ToolContext | undefined, filePath: string): Promise<FileKind | null> => {
   const identity = taskIoIdentity(context);

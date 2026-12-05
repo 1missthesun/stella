@@ -204,7 +204,8 @@ pub fn host_gone() {
     crate::exit_deadline(crate::EXIT_DEADLINE, 1);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
     let status = loop {
-        match c.try_wait() {
+        // Reaping it sends what it left in its group SIGTERM first, while the group id is surely still its own.
+        match crate::reap_host(&mut c) {
             Ok(Some(status)) => break Some(status),
             Ok(None) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(10)),
             _ => break None,
@@ -222,8 +223,6 @@ pub fn host_gone() {
     eprintln!("stella-engine: the TS host ended without quitting ({code}); exiting with its status");
     crate::p2p::close();
     let _ = rune::render::shutdown_gpu();
-    #[cfg(unix)]
-    crate::end_host_group();
     std::process::exit(code);
 }
 
@@ -248,8 +247,7 @@ pub fn quit(code: i32) {
     let _ = rune::render::shutdown_gpu();
     if let Some(mut c) = engine::with(|e| e.child.take()) {
         let pid = c.id();
-        let _ = c.kill();
-        let _ = c.wait();
+        crate::kill_host(&mut c);
         crate::release_shared_exe_hold(pid);
         if code == 0 {
             crate::release_shared_exe_try();

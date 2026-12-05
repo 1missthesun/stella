@@ -118,7 +118,7 @@ fn spawn_host(cmd: &mut Command) -> std::io::Result<(Child, Box<dyn std::io::Rea
         });
     }
     let child = cmd.spawn()?;
-    HOST_GROUP.store(child.id() as i32, std::sync::atomic::Ordering::Relaxed);
+    *host_group() = child.id() as i32;
     end_host_on_signals();
     drop(host_out);
     drop(host_in);
@@ -134,16 +134,76 @@ fn spawn_host(cmd: &mut Command) -> std::io::Result<(Child, Box<dyn std::io::Rea
     Ok((child, Box::new(out), Box::new(inp)))
 }
 
-/// The host's process group: the host and everything it starts (Bun workers, build children).
+/// The host's process group (the host and everything it starts: Bun workers, build children), while its leader is
+/// this process's unreaped child. Only then is the id surely the host's: a reaped leader frees it for reuse. Signals to
+/// the group and the reaping of its leader take this lock in turn, and the reaping clears it.
 #[cfg(unix)]
-static HOST_GROUP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static HOST_GROUP: std::sync::Mutex<i32> = std::sync::Mutex::new(0);
+
+#[cfg(unix)]
+fn host_group() -> std::sync::MutexGuard<'static, i32> {
+    HOST_GROUP.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Signals the host's group while its leader is still this process's child, never after it was reaped.
+#[cfg(unix)]
+fn signal_host_group(sig: libc::c_int) {
+    let g = host_group();
+    if *g > 0 {
+        // SAFETY: the group's leader is this process's unreaped child (the lock is held), so the id is the host's.
+        unsafe { libc::killpg(*g, sig) };
+    }
+}
 
 #[cfg(unix)]
 pub fn end_host_group() {
-    let g = HOST_GROUP.load(std::sync::atomic::Ordering::Relaxed);
-    if g > 0 {
-        // SAFETY: signals a process group this process created.
-        unsafe { libc::killpg(g, libc::SIGTERM) };
+    signal_host_group(libc::SIGTERM);
+}
+
+/// Whether the host's leader has ended, without reaping it (a reaped one counts as ended).
+#[cfg(unix)]
+fn host_ended(g: i32) -> bool {
+    // SAFETY: a non-blocking, non-reaping wait on this process's own child, into a zeroed siginfo.
+    let (r, pid) = unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        let r = libc::waitid(libc::P_PID, g as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT);
+        #[cfg(target_os = "linux")]
+        let pid = info.si_pid();
+        #[cfg(not(target_os = "linux"))]
+        let pid = info.si_pid;
+        (r, pid)
+    };
+    r != 0 || pid != 0
+}
+
+/// Reaps the host if it has ended. What it left in its group is sent SIGTERM first, while the unreaped leader still
+/// holds the group's id; from the reaping on, the group is no longer signalled.
+pub fn reap_host(c: &mut std::process::Child) -> std::io::Result<Option<std::process::ExitStatus>> {
+    #[cfg(unix)]
+    {
+        let mut g = host_group();
+        if *g > 0 && *g == c.id() as i32 {
+            if !host_ended(*g) {
+                return Ok(None);
+            }
+            // SAFETY: as in signal_host_group; the leader has ended but isn't reaped yet.
+            unsafe { libc::killpg(*g, libc::SIGTERM) };
+            // Cleared before the reaping below: from here on nothing signals the group.
+            *g = 0;
+        }
+    }
+    c.try_wait()
+}
+
+/// Kills and reaps the host; its group is no longer signalled after.
+pub fn kill_host(c: &mut std::process::Child) {
+    #[cfg(unix)]
+    let mut g = host_group();
+    let _ = c.kill();
+    let _ = c.wait();
+    #[cfg(unix)]
+    if *g == c.id() as i32 {
+        *g = 0;
     }
 }
 
@@ -159,14 +219,13 @@ pub fn end_host(mut c: std::process::Child) {
         end_host_group();
         let until = std::time::Instant::now() + HOST_QUIT_GRACE;
         while std::time::Instant::now() < until {
-            if !matches!(c.try_wait(), Ok(None)) {
+            if !matches!(reap_host(&mut c), Ok(None)) {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
-    let _ = c.kill();
-    let _ = c.wait();
+    kill_host(&mut c);
 }
 
 #[cfg(unix)]
@@ -191,18 +250,14 @@ pub fn exit_deadline(after: std::time::Duration, code: i32) {
     }
 }
 
-/// Ends the process at once: the host's group killed, no exit handlers.
+/// Ends this process at once, without exit handlers, and nothing else: no group is signalled here (this runs in the
+/// person's own Stella too, where a group id taken earlier may be anyone's by now). The host ends on its own when the
+/// bridge closes (and on Linux by its parent-death signal).
 fn exit_now(code: i32) -> ! {
     #[cfg(unix)]
     {
-        let g = HOST_GROUP.load(std::sync::atomic::Ordering::Relaxed);
-        // SAFETY: signals the process group this process created, then leaves without running exit handlers.
-        unsafe {
-            if g > 0 {
-                libc::killpg(g, libc::SIGKILL);
-            }
-            libc::_exit(code)
-        }
+        // SAFETY: leaves without running exit handlers.
+        unsafe { libc::_exit(code) }
     }
     #[cfg(windows)]
     {
@@ -241,22 +296,26 @@ fn end_host_on_signals() {
         let _ = std::thread::Builder::new().name("stella-second-signal".into()).spawn(|| {
             let again = wait_quit_signal();
             eprintln!("stella-engine: a second quit signal ({again}); ending now");
+            // Supervised: the group only while its leader is still ours (a held lock would mean it's being reaped).
+            if let Ok(g) = HOST_GROUP.try_lock()
+                && *g > 0
+            {
+                // SAFETY: the leader is this process's unreaped child while the lock is held.
+                unsafe { libc::killpg(*g, libc::SIGKILL) };
+            }
             exit_now(128 + again);
         });
         p2p::close();
-        let g = HOST_GROUP.load(std::sync::atomic::Ordering::Relaxed);
+        let g = *host_group();
         if g > 0 {
-            // SAFETY: signals the process group this process created.
-            unsafe { libc::killpg(g, libc::SIGTERM) };
+            signal_host_group(libc::SIGTERM);
             let until = std::time::Instant::now() + HOST_QUIT_GRACE;
-            // The host leads its group (pid = group id); reaping it here ends the wait as soon as
-            // it has quit, and what it leaves behind in the group is killed below.
-            // SAFETY: a non-blocking wait on this process's own child.
-            while std::time::Instant::now() < until && unsafe { libc::waitpid(g, std::ptr::null_mut(), libc::WNOHANG) } == 0 {
+            // The host leads its group (pid = group id). It is never reaped here, so the group id stays the host's
+            // while what it left behind is killed below.
+            while std::time::Instant::now() < until && !host_ended(g) {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            // SAFETY: as above.
-            unsafe { libc::killpg(g, libc::SIGKILL) };
+            signal_host_group(libc::SIGKILL);
         }
         std::process::exit(128 + sig);
     });

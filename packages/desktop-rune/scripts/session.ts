@@ -16,7 +16,10 @@
 // started by `start`, outside the copy) watches the owner and stops the run when it goes; on a terminate signal it
 // stops the run at once, and on Linux it also stops what's left (the private display, bus and desktop) once the app has
 // ended. The copy's host reads a lifeline only the warden holds (STELLA_RUNE_LIFELINE), so a copy whose warden is gone,
-// however it went, quits too. The run's process groups are in the starting task's ledger (STELLA_TASK_PROCESS_LEDGER),
+// however it went, quits too. What a run started is recorded outside the run folder (the copy can't reach it):
+// ~/.cache/stella-verify/run-control/<name>.json, beside the lock that keeps one name's starts and stops from
+// interleaving. Only that record says what `stop` ends; a start that fails or is cut short is rolled back from it, and a
+// warden's stop (`stop --mark`) ends only its own run, never a newer one of the same name. The run's process groups are in the starting task's ledger (STELLA_TASK_PROCESS_LEDGER),
 // so a Stella stopping that task ends them itself. The owner is the nearest ancestor that isn't a shell running a
 // command, a script runner or a wrapper: in a Stella task, that Stella's runtime; STELLA_VERIFY_OWNER_PID=<pid> names
 // another, STELLA_VERIFY_OWNER_PID=none lets a run outlive everything (stop it yourself).
@@ -144,7 +147,7 @@ type Run = {
   display?: string; slot?: string; unseen?: boolean; homeJail?: string; homeShared?: string[]; winJail?: { job: string; spec: string; account: string; granted: string[] }; runMark?: string; muted?: boolean; engine?: EngineChoice;
   /** Linux: the null sink all of the run's sound plays into, and its pactl module. */ sink?: { name: string; module: number };
   pids: Record<string, number>; /** each pid's birth (ms), so a reused id is never taken for it */ born?: Record<string, number>;
-  /** whom the run lives for, and the warden that stops it when they go (see warden()) */ owner?: Owner; warden?: { pid: number; born: number }; account?: { email?: string; plan?: string; mode?: "lent" }; headless: boolean; startedAt: string; startArgs?: string[];
+  /** whom the run lives for (see warden()) */ owner?: Owner; account?: { email?: string; plan?: string; mode?: "lent" }; headless: boolean; startedAt: string; startArgs?: string[];
 };
 
 const fail = (message: string): never => {
@@ -878,7 +881,7 @@ const sharedRuntime = (show: boolean, sound = true): string[] => {
  * registry and browser-bridge sockets stay in the run folder. Only sound (PipeWire, Pulse) and, with --show,
  * the real display are shared. --real-desktop skips it.
  */
-const privateDesktop = async (env: Record<string, string>, show: boolean, sound = true) => {
+const privateDesktop = async (env: Record<string, string>, show: boolean, sound = true, started?: (name: "bus" | "desktop", pid: number) => void) => {
   const real = process.env.XDG_RUNTIME_DIR;
   const runtime = path.join(RUN_DIR, "xdg");
   rmSync(runtime, { recursive: true, force: true });
@@ -909,6 +912,7 @@ const privateDesktop = async (env: Record<string, string>, show: boolean, sound 
   let failed: string | undefined;
   daemon.on("error", (error) => { failed = `${broker ? "dbus-broker-launch" : "dbus-daemon"}: ${error.message} (install dbus-daemon, or start with --real-desktop)`; });
   daemon.unref();
+  if (daemon.pid) started?.("bus", daemon.pid);
   for (let i = 0; i < 100 && !failed && !existsSync(socket); i++) await Bun.sleep(30);
   if (failed || !existsSync(socket)) { closeSync(log); try { process.kill(daemon.pid!); } catch {} throw new Error(failed ?? `The run's session bus did not start; see ${path.join(RUN_DIR, "desktop.log")}.`); }
   const address = `unix:path=${socket}`;
@@ -917,6 +921,7 @@ const privateDesktop = async (env: Record<string, string>, show: boolean, sound 
   const theme = process.env.THEME === "dark" || process.env.THEME === "light" ? ["--theme", process.env.THEME] : [];
   const desktop = spawn(process.execPath, [path.join(import.meta.dir, "harness-desktop.ts"), address, stateDir, ...theme], { stdio: ["ignore", log, log], detached: true });
   desktop.unref();
+  if (desktop.pid) started?.("desktop", desktop.pid);
   closeSync(log);
   for (let i = 0; i < 200 && alive(desktop.pid!) && !existsSync(path.join(stateDir, "control.sock")); i++) await Bun.sleep(25);
   if (!existsSync(path.join(stateDir, "control.sock"))) {
@@ -1023,7 +1028,12 @@ const lentAi = async () => {
   return { file, claudeConfigDir, claudeHome, antigravityHome: existsSync(agy) ? canonicalPath(agy) : undefined, preferences, claudeAnswered: !!claude };
 };
 
-async function start() {
+/** `start`: under the run's lock (see withRunLock). */
+function start() {
+  return withRunLock(startRun);
+}
+
+async function startRun() {
   // A draft: a worktree of the installed Stella (where its tasks change Stella). It runs as a draft copy: app-source
   // inert (STELLA_DRAFT_COPY), the shared git data and the installed packages read-only, never signed in, AI lent.
   const installedApp = installedAppSharingGit(REPO);
@@ -1044,15 +1054,15 @@ async function start() {
   if (draft && !backendUrl) fail("no backend address (VITE_STELLA_BACKEND_URL or STELLA_BACKEND_URL): run this from a task of the Stella whose AI the copy should use.");
   const lent = accountMode === "lent" ? await lentAi() : undefined;
   const BUN = stellaBunOrExit();
-  if (existsSync(POINTER)) {
-    const old = readRun();
-    if (Object.values(old.pids).some(alive)) fail(`Run ${runName} is still running; stop it first (or use another --name).`);
-    // A dead run's warden may still watch its owner: it goes before this run takes the folder.
-    if (old.warden) await endWarden(old.warden);
-  }
+  const prior = readGen();
+  const priorPids = [...Object.values(existsSync(POINTER) ? readRun().pids : {}), ...Object.values(prior?.pids ?? {})];
+  if (priorPids.some(alive)) fail(`Run ${runName} is still running; stop it first (or use another --name).`);
+  // A dead run's warden may still watch its owner: it goes before this run takes the folder (its later stop, if any,
+  // is for its own generation and leaves this one alone).
+  if (prior) await endWarden(prior);
   // A run that died without a stop, or a start that failed, may have left its own sink: it goes now that nothing of
   // that run plays, and only it (by its recorded module); its record would go with the folder otherwise.
-  if (!releaseRunSink(RUN_DIR, existsSync(POINTER) ? readRun().sink : undefined)) {
+  if (!releaseRunSink(RUN_DIR, prior?.sink ?? (existsSync(POINTER) ? readRun().sink : undefined))) {
     fail(`the private audio sink a previous ${runName} run left (${path.join(RUN_DIR, "sink.json")}) can't be unloaded yet: a process of it still runs, or pactl can't confirm.`);
   }
   const lastRun = path.join(RUN_DIR, "last-run.json");
@@ -1076,6 +1086,13 @@ async function start() {
   const keptEvidence = keepData && previous?.evidenceDir && isUnder(canonicalPath(evidenceRoot()))(canonicalPath(previous.evidenceDir)) && !lstatSync(previous.evidenceDir, { throwIfNoEntry: false })?.isSymbolicLink() ? previous.evidenceDir : undefined;
   const evidenceDir = keptEvidence ?? path.join(evidenceRoot(), `rune-${runName}-${stamp}`);
   mkdirSync(evidenceDir, { recursive: true });
+  // This run's generation, before anything of it starts: its warden then stops it when its owner goes even mid-start,
+  // and rolls back a start that fails or is cut short (each process is added as it starts, see track below).
+  const owner = runOwner();
+  writeGen({ mark: runMark, state: "starting", starter: { pid: process.pid, born: birthOf(process.pid) ?? 0 }, ...(owner ? { owner } : {}), pids: {}, born: {}, evidenceDir });
+  process.on("exit", () => updateGen(runMark, (gen) => (gen.state === "starting" ? { state: "failed" } : {})));
+  // The warden before anything of the copy runs: it holds the lifeline the copy's host reads (see warden()).
+  const guard = startWarden(runMark, evidenceDir);
   // The NVIDIA driver keeps its shader cache in ~/.cache only if the folder exists; without it every launch compiles
   // every shader again and the engine keeps ~100 MB more, so timings and memory wouldn't match a real home.
   mkdirSync(path.join(homeDir, ".cache"), { recursive: true });
@@ -1135,6 +1152,7 @@ async function start() {
   if (soundless) muted = true;
   if (muted) env.STELLA_RUNE_MUTE_AUDIO = "1";
   const sink = typeof opened === "string" ? undefined : opened;
+  if (sink) updateGen(runMark, () => ({ sink }));
   // Until the run record holds it, a start that fails unloads the sink itself, unless something it launched still
   // runs: then the sink and its record stay (a leftover sink is harmless, a stream moved to the speakers isn't)
   // for the next start or the sweep of dead runs.
@@ -1293,14 +1311,20 @@ async function start() {
   const openUrlArgs = openUrl ? [openUrl] : [];
 
   const log = openSync(path.join(RUN_DIR, "host.log"), "a");
-  // The warden before anything of the copy runs: it holds the lifeline the copy's host reads, and stops the run when
-  // its owner goes (see warden()).
-  const owner = runOwner();
-  const guard = startWarden(runMark, owner, evidenceDir);
   if (guard.lifeline) env.STELLA_RUNE_LIFELINE = guard.lifeline;
   let display: string | undefined;
   let softwareVulkan: string | undefined;
   let slot: string | undefined;
+  const winJail = (): Run["winJail"] => jail.job && jail.spec && jail.account ? { job: jail.job, spec: jail.spec, account: jail.account.sid, granted: [RUN_DIR, evidenceDir, ...[...hidden.readable, ...hidden.writable].filter(existsSync).map(canonicalPath)] } : undefined;
+  // Each process the run starts goes in its generation as it starts (with its birth), so a start cut short is rolled back.
+  const track = () => updateGen(runMark, (gen) => ({
+    pids: { ...pids },
+    born: { ...gen.born, ...Object.fromEntries(Object.entries(pids).filter(([name, pid]) => pid > 0 && !gen.born[name]).map(([name, pid]) => [name, birthOf(pid) ?? 0])) },
+    ...(engineChoice ? { engine: engineChoice.path } : {}),
+    ...(slot ? { slot } : {}),
+    ...(winJail() ? { winJail: winJail() } : {}),
+  }));
+  track();
   let spawnError: string | undefined;
   const unseen = MAC && !headless && !has("--show");
   const launch = (command: string[], stdio: ("ignore" | number)[]) => {
@@ -1315,10 +1339,11 @@ async function start() {
     child.unref();
     return child.pid ?? 0;
   };
-  if (privateBus) Object.assign(pids, await privateDesktop(env, has("--show") && !headless, !soundless));
+  if (privateBus) Object.assign(pids, await privateDesktop(env, has("--show") && !headless, !soundless, (name, pid) => { pids[name] = pid; track(); }));
   if (headless) {
     const stdoutLog = openSync(path.join(RUN_DIR, "host.stdout"), "a");
     pids.host = launch([BUN, path.join(ROOT, "host/services/headless.ts"), ...openUrlArgs], ["ignore", stdoutLog, log, ...(launcherChannel ? [3] : [])]);
+    track();
     closeSync(stdoutLog);
   } else {
     const w = Number(process.env.W ?? 1400);
@@ -1337,7 +1362,7 @@ async function start() {
     } else if (MAC) {
       env.RUNE_OPEN_INACTIVE = "1";
       if (unseen) env.RUNE_UNSEEN = "1";
-      else slot = acquireSlot();
+      else { slot = acquireSlot(); track(); }
     } else if (has("--show")) {
       for (const key of ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "HYPRLAND_INSTANCE_SIGNATURE", "XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE", "GDK_SCALE", "XCURSOR_THEME", "XCURSOR_SIZE", "XCURSOR_PATH"]) {
         if (privateBus && ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY"].includes(key)) continue;
@@ -1382,6 +1407,7 @@ async function start() {
         },
       });
       pids.compositor = compositor.pid!;
+      track();
       compositor.unref();
       display = path.join(runtime, "wayland-1");
       softwareVulkan = process.env.STELLA_RUNE_VK_ICD || [`lvp_icd.json`, `lvp_icd.${os.machine()}.json`].map((name) => path.join("/usr/share/vulkan/icd.d", name)).find(existsSync);
@@ -1416,12 +1442,14 @@ async function start() {
     if (display && softwareVulkan && !process.env.RUNE_CPU_FIRST) env.RUNE_CPU_FIRST = "0";
     if (!MAC && !WIN && has("--show")) pids.engine = await showOnHyprland(env, [...jailPrefix, engineChoice!.path], w, h);
     else pids.engine = launch([engineChoice!.path, ...openUrlArgs], ["ignore", log, log, ...(launcherChannel ? [3] : [])]);
+    track();
   }
   closeSync(log);
   const born = (() => { try { const table = processTable(); return Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, table.get(pid)?.born ?? 0])); } catch { return {}; } })();
   const startArgs = args.filter((a, i) => !["--keep-data"].includes(a) && args[i - 1] !== "--email" && a !== "--email");
-  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, ...(jail.shared?.length ? { homeShared: jail.shared } : {}), ...(jail.job && jail.spec && jail.account ? { winJail: { job: jail.job, spec: jail.spec, account: jail.account.sid, granted: [RUN_DIR, evidenceDir, ...[...hidden.readable, ...hidden.writable].filter(existsSync).map(canonicalPath)] } } : {}), runMark, muted, engine: engineChoice, sink, pids, born, ...(owner ? { owner } : {}), ...(guard.warden ? { warden: guard.warden } : {}), headless, account: minted ? { email: minted.email, plan: minted.plan } : lent ? { mode: "lent" } : undefined, startedAt: new Date().toISOString(), startArgs };
+  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, ...(jail.shared?.length ? { homeShared: jail.shared } : {}), ...(winJail() ? { winJail: winJail() } : {}), runMark, muted, engine: engineChoice, sink, pids, born, ...(owner ? { owner } : {}), headless, account: minted ? { email: minted.email, plan: minted.plan } : lent ? { mode: "lent" } : undefined, startedAt: new Date().toISOString(), startArgs };
   writeFileSync(POINTER, JSON.stringify(run, null, 1));
+  updateGen(runMark, (gen) => ({ state: "running", pids: { ...pids }, born: { ...gen.born, ...Object.fromEntries(Object.entries(born).filter(([, b]) => b > 0)) } }));
   sinkRecorded = true;
   recordInTaskLedger(Object.values(pids));
   const deadline = Date.now() + 90_000;
@@ -1658,14 +1686,35 @@ const saveRunLogs = (evidenceDir: string) => {
   return saved.length ? target : undefined;
 };
 
-async function stop(keepData = has("--keep-data"), how: { fast?: boolean; reason?: string } = { fast: process.env.STELLA_RUNE_STOP_FAST === "1", reason: process.env.STELLA_RUNE_STOP_REASON || undefined }): Promise<Run | null> {
-  if (!existsSync(POINTER)) { console.log("no run"); return null; }
-  const run = readRun();
-  // The run's warden goes first, so it never stops the run a second time under this stop (unless this is the warden).
-  if (run.warden && run.warden.pid !== process.pid) await endWarden(run.warden);
-  const app = run.pids.host ? "host" : run.pids.engine ? "engine" : undefined;
+/**
+ * Stops run `runName`: what it started (by the run's generation, a record outside the run folder) and what still
+ * carries its mark. With `how.mark` (`--mark`, STELLA_RUNE_STOP_MARK: a warden's stop) only that generation: a newer
+ * run of the same name is left as it is.
+ */
+async function stop(keepData = has("--keep-data"), how: { fast?: boolean; reason?: string; mark?: string } = { fast: process.env.STELLA_RUNE_STOP_FAST === "1", reason: process.env.STELLA_RUNE_STOP_REASON || undefined, mark: flag("--mark") ?? (process.env.STELLA_RUNE_STOP_MARK || undefined) }): Promise<Run | null> {
+  return withRunLock(() => stopLocked(keepData, how));
+}
+
+async function stopLocked(keepData: boolean, how: { fast?: boolean; reason?: string; mark?: string }): Promise<Run | null> {
+  const gen = readGen();
+  if (how.mark && gen?.mark !== how.mark) {
+    console.log(JSON.stringify({ untouched: runName, reason: `the run generation asked to stop is no longer run ${runName}'s` }));
+    return null;
+  }
+  let recorded: Run | undefined;
+  try { recorded = existsSync(POINTER) ? JSON.parse(readFileSync(POINTER, "utf8")) as Run : undefined; } catch {}
+  if (!gen && !recorded) { console.log("no run"); return null; }
+  // What is signalled, ended and deleted comes from the generation: the run folder's record is the copy's to rewrite.
+  // Runs from before generations: their record alone. A start cut short: its generation alone.
+  const base: Run = recorded ?? { runDir: RUN_DIR, dataDir: path.join(RUN_DIR, "data"), userDataDir: path.join(RUN_DIR, "user-data"), homeDir: path.join(RUN_DIR, "home"), evidenceDir: gen!.evidenceDir ?? "", ctlPort: 0, pids: {}, headless: false, startedAt: new Date().toISOString() };
+  const run: Run = gen
+    ? { ...base, runDir: RUN_DIR, pids: gen.pids, born: gen.born, runMark: gen.mark, evidenceDir: gen.evidenceDir ?? "", slot: gen.slot, sink: gen.sink, winJail: gen.winJail, engine: gen.engine ? { ...(base.engine ?? { source: "path" as const }), path: gen.engine } : undefined }
+    : base;
+  if (gen) await endWarden(gen);
+  // A generation's pids each carry their birth (one without is never taken for ours); runs from before generations
+  // fall back to "no later than the record".
+  const startedAt = gen ? Number.NEGATIVE_INFINITY : Date.parse(run.startedAt);  const app = run.pids.host ? "host" : run.pids.engine ? "engine" : undefined;
   const marker: Record<string, string | undefined> = { host: "host/services/headless.ts", engine: run.engine?.path ?? process.env.BIN ?? "stella-engine", compositor: path.join(RUN_DIR, "sway.conf"), bus: path.join(RUN_DIR, "dbus.conf"), desktop: "harness-desktop.ts" };
-  const startedAt = Date.parse(run.startedAt);
   // A recorded pid is this run's only while it carries the run's marker and its birth: recorded at start, or
   // (runs from before that) no later than the run record was written. Ids are reused, on Windows quickly.
   const roots = (table: Map<number, Proc>): Record<string, Proc> => {
@@ -1732,6 +1781,8 @@ async function stop(keepData = has("--keep-data"), how: { fast?: boolean; reason
   }
   const stopped = { ...run };
   rmSync(POINTER, { force: true });
+  // The generation goes last: until here a failed stop can be run again for it.
+  if (gen) for (const file of [GEN_FILE, STOP_FILE]) rmSync(file, { force: true });
   const claudeLoginRemoved = removeBorrowedClaudeLogin(path.join(RUN_DIR, "provider-homes", "claude"));
   let logs: string | undefined;
   if (keepData) {
@@ -1739,7 +1790,7 @@ async function stop(keepData = has("--keep-data"), how: { fast?: boolean; reason
     writeFileSync(path.join(RUN_DIR, "last-run.json"), JSON.stringify({ ...stopped, keptData: true }, null, 1));
   } else {
     // The run folder holds a whole Stella data dir; left behind, stopped runs pile up (see run-dirs.ts).
-    logs = saveRunLogs(run.evidenceDir);
+    logs = run.evidenceDir ? saveRunLogs(run.evidenceDir) : undefined;
     removeRunDir();
   }
   console.log(JSON.stringify({ ...(how.reason ? { endedBy: how.reason } : {}), stopped: run.pids, appExitMs, lingeringAfterQuit: lingering, ...(strays.length ? { strays: strays.map((p) => ({ pid: p.pid, command: p.command.split(/\s+/).slice(0, 3).join(" ") })) } : {}), evidenceDir: run.evidenceDir, ...(logs ? { logs } : {}), runDir: keepData ? RUN_DIR : "deleted", ...(claudeLoginRemoved ? { claudeLoginRemoved } : {}) }));
@@ -1747,7 +1798,7 @@ async function stop(keepData = has("--keep-data"), how: { fast?: boolean; reason
 }
 
 /** Whom a run lives for: a process and its birth, so a reused id is never taken for it. */
-type Owner = { pid: number; born: number; command: string };
+type Owner = { pid: number; born: number; /** its program's name only: a command line can hold a prompt or a secret */ exe: string };
 
 const SHELL_NAMES = new Set(["sh", "bash", "dash", "zsh", "ksh", "mksh", "tcsh", "csh", "fish", "pwsh", "powershell", "cmd"]);
 /** Programs that only run something else for a moment: never a run's owner. */
@@ -1784,7 +1835,7 @@ function runOwner(): Owner | undefined {
   if (given === "none") return undefined;
   let table: Map<number, Proc>;
   try { table = processTable(); } catch (error) { console.error(`session: no owner for the run (${(error as Error).message}); it lives until stopped.`); return undefined; }
-  const owner = (p: Proc | undefined): Owner | undefined => p && p.born > 0 ? { pid: p.pid, born: p.born, command: p.command.slice(0, 160) } : undefined;
+  const owner = (p: Proc | undefined): Owner | undefined => p && p.born > 0 ? { pid: p.pid, born: p.born, exe: programOf(p).name } : undefined;
   if (given) return owner(table.get(Number(given))) ?? fail(`STELLA_VERIFY_OWNER_PID=${given}: no such process.`);
   const chain: Proc[] = [];
   for (let child = table.get(process.pid); child && chain.length < 64;) {
@@ -1832,12 +1883,13 @@ function birthOf(pid: number): number | undefined {
   }
 }
 
-/** Whether `p` (pid and birth) still runs; `thorough` checks the birth too (always but on Windows, where that's slow). */
+/** Whether `p` (pid and birth) still runs; `thorough` checks the birth too (always but on Windows, where that's slow).
+ * Births are read the same way everywhere (processTable, birthOf), so the very process matches to the millisecond. */
 const stillRuns = (p: { pid: number; born: number }, thorough = true) => {
   try { process.kill(p.pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EPERM") return false; }
   if (!thorough || !(p.born > 0)) return true;
   const born = birthOf(p.pid);
-  return born !== undefined && Math.abs(born - p.born) < 1000;
+  return born !== undefined && Math.abs(born - p.born) < 1;
 };
 
 /** The process group `pid` is in (POSIX), so only a group's leader goes in a task's ledger. */
@@ -1869,11 +1921,94 @@ function recordInTaskLedger(pids: number[]) {
 }
 
 /**
+ * The run's control record, its lock and its stop requests live in a folder of the person's own (~/.cache/stella-verify/run-control),
+ * never in the run folder: a copy can write all of its run folder, and it can't reach this one (the Linux home jail
+ * mounts the run's home over the real one, the macOS sandbox denies the real home, and Windows denies the test account
+ * the real profile). What `stop` signals and deletes, and which warden goes with a run, is read from here only.
+ */
+const CONTROL_DIR = path.join(realUserHome(), ".cache", "stella-verify", "run-control");
+const GEN_FILE = path.join(CONTROL_DIR, `${runName}.json`);
+const LOCK_FILE = path.join(CONTROL_DIR, `${runName}.lock`);
+const STOP_FILE = path.join(CONTROL_DIR, `${runName}.stop`);
+
+/**
+ * One run's generation: `start` writes it (state "starting") before it starts anything of the run, adds each process as
+ * it starts, and marks it "running" once the run is recorded, or "failed" when the start ends without that.
+ */
+type Gen = {
+  mark: string; state: "starting" | "running" | "failed"; starter: { pid: number; born: number }; owner?: Owner; warden?: { pid: number; born: number };
+  pids: Record<string, number>; born: Record<string, number>; evidenceDir?: string; engine?: string; slot?: string; sink?: Run["sink"]; winJail?: Run["winJail"];
+};
+
+const readGen = (): Gen | undefined => { try { return JSON.parse(readFileSync(GEN_FILE, "utf8")) as Gen; } catch { return undefined; } };
+const writeGen = (gen: Gen) => {
+  mkdirSync(CONTROL_DIR, { recursive: true, mode: 0o700 });
+  const temp = `${GEN_FILE}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(gen, null, 1), { mode: 0o600 });
+  renameSync(temp, GEN_FILE);
+};
+/** Changes the generation `mark`, only while it is still the run's current one. */
+const updateGen = (mark: string, change: (gen: Gen) => Partial<Gen>) => {
+  const gen = readGen();
+  if (gen?.mark === mark) writeGen({ ...gen, ...change(gen) });
+};
+
+let lockDepth = 0;
+/**
+ * Runs `work` holding run `runName`'s lock: start, stop and restart of one name never interleave, and a stop of an older
+ * generation never lands in a newer one's start. Re-entrant (restart stops and starts under one hold). A holder that
+ * died (by its pid and birth) is replaced.
+ */
+async function withRunLock<T>(work: () => Promise<T>): Promise<T> {
+  if (lockDepth > 0) {
+    lockDepth++;
+    try { return await work(); } finally { lockDepth--; }
+  }
+  mkdirSync(CONTROL_DIR, { recursive: true, mode: 0o700 });
+  const me = { pid: process.pid, born: birthOf(process.pid) ?? 0 };
+  const until = Date.now() + 20 * 60_000;
+  for (let told = false; ;) {
+    try { writeFileSync(LOCK_FILE, JSON.stringify(me), { flag: "wx", mode: 0o600 }); break; } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    let holder: { pid: number; born: number } | undefined;
+    try { holder = JSON.parse(readFileSync(LOCK_FILE, "utf8")); } catch {}
+    // A lock with no readable holder is one being written, unless it has stayed so for a while (its writer died).
+    const stale = holder ? !stillRuns(holder) : Date.now() - (statSync(LOCK_FILE, { throwIfNoEntry: false })?.mtimeMs ?? 0) > 5000;
+    if (stale) {
+      // Moved aside first, so of two processes that found it dead only one deletes it; one that moved a fresh lock puts it back.
+      const aside = `${LOCK_FILE}.${process.pid}.${randomUUID()}`;
+      try {
+        renameSync(LOCK_FILE, aside);
+        const moved = (() => { try { return JSON.parse(readFileSync(aside, "utf8")); } catch { return undefined; } })();
+        if (holder ? moved?.pid === holder.pid && moved?.born === holder.born : !moved) rmSync(aside, { force: true });
+        else { try { linkSync(aside, LOCK_FILE); } catch {} rmSync(aside, { force: true }); }
+      } catch {}
+      continue;
+    }
+    if (Date.now() > until) fail(`run ${runName} is busy: process ${holder?.pid} is starting or stopping it (${LOCK_FILE}).`);
+    if (!told) { console.error(`session: waiting for process ${holder?.pid ?? "?"}, which is starting or stopping run ${runName}…`); told = true; }
+    await Bun.sleep(200);
+  }
+  lockDepth = 1;
+  const release = () => {
+    try { const held = JSON.parse(readFileSync(LOCK_FILE, "utf8")); if (held.pid === me.pid && held.born === me.born) rmSync(LOCK_FILE, { force: true }); } catch {}
+  };
+  process.on("exit", release);
+  try {
+    return await work();
+  } finally {
+    lockDepth = 0;
+    release();
+    process.off("exit", release);
+  }
+}
+
+/**
  * Starts the run's warden (`session.ts warden`), detached and outside the copy, before anything of the copy runs. On
  * POSIX it holds the write end of the run's lifeline (a FIFO in the run folder) and nothing else does: the copy's host
  * reads it (host/services/quit.ts) and quits when it ends, so a copy outlives its warden by no more than its quit.
+ * The warden is recorded in the run's generation only (never in the run folder): it is asked to go, never killed.
  */
-function startWarden(runMark: string, owner: Owner | undefined, evidenceDir: string): { warden?: { pid: number; born: number }; lifeline?: string } {
+function startWarden(runMark: string, evidenceDir: string): { lifeline?: string } {
   const lifeline = WIN ? undefined : path.join(RUN_DIR, "lifeline");
   let end: number | undefined;
   if (lifeline) {
@@ -1888,7 +2023,7 @@ function startWarden(runMark: string, owner: Owner | undefined, evidenceDir: str
   const out = openSync(path.join(evidenceDir, "warden.log"), "a");
   const child = spawn(process.execPath, [import.meta.path, "warden", "--name", runName], {
     cwd: REPO,
-    env: { ...process.env, STELLA_RUNE_WARDEN_MARK: runMark, STELLA_RUNE_WARDEN_OWNER: JSON.stringify(owner ?? null) },
+    env: { ...process.env, STELLA_RUNE_WARDEN_MARK: runMark },
     stdio: ["ignore", out, out, ...(end !== undefined ? [end] : [])],
     detached: true,
   });
@@ -1896,72 +2031,82 @@ function startWarden(runMark: string, owner: Owner | undefined, evidenceDir: str
   closeSync(out);
   if (end !== undefined) closeSync(end);
   if (!child.pid) fail("the run's warden did not start.");
-  const warden = { pid: child.pid!, born: birthOf(child.pid!) ?? 0 };
-  recordInTaskLedger([warden.pid]);
-  return { warden, lifeline };
+  updateGen(runMark, () => ({ warden: { pid: child.pid!, born: birthOf(child.pid!) ?? 0 } }));
+  recordInTaskLedger([child.pid!]);
+  return { lifeline };
 }
 
-/** Ends the run's warden (a stop of its own run must not race it), only while it is the very process recorded. */
-async function endWarden(warden: { pid: number; born: number }) {
-  if (!(warden.born > 0) || !stillRuns(warden)) return;
-  try { process.kill(warden.pid, WIN ? undefined : "SIGKILL"); } catch {}
-  for (let i = 0; i < 40 && stillRuns(warden, false); i++) await Bun.sleep(50);
+/** Asks generation `gen`'s warden to go (so it never stops the run a second time under this stop), and waits a moment. */
+async function endWarden(gen: Gen) {
+  if (!gen.warden || gen.warden.pid === process.pid) return;
+  try { writeFileSync(STOP_FILE, gen.mark, { mode: 0o600 }); } catch {}
+  for (let i = 0; i < 60 && stillRuns(gen.warden, !WIN || i % 10 === 0); i++) await Bun.sleep(50);
 }
 
 /**
  * `session.ts warden` (started by `start`): stops the run when its owner ends (a stopped task, a closed terminal, a quit
  * Stella), at once on a terminate signal (a Stella stopping the task signals it: its environment and ledger entry are
- * the task's), and on Linux once the app has ended with nothing of the copy left but its private display, bus and
- * desktop. It leaves on its own when the run is stopped, and with it goes the lifeline.
+ * the task's), rolls back a start that failed or was cut short, and on Linux stops the run once the app has ended with
+ * nothing of the copy left but its private display, bus and desktop. It reads only the run's generation (host-only),
+ * and leaves when that generation is stopped or replaced; with it goes the lifeline.
  */
 async function warden() {
   const mark = process.env.STELLA_RUNE_WARDEN_MARK ?? "";
-  const owner = JSON.parse(process.env.STELLA_RUNE_WARDEN_OWNER || "null") as Owner | null;
   const say = (line: string) => console.error(`[warden ${new Date().toISOString()}] ${runName}: ${line}`);
-  say(owner ? `watching owner ${owner.pid} (${owner.command})` : "no owner: the run lives until stopped");
+  const first = readGen();
+  if (!first || first.mark !== mark) { say("no such run generation"); process.exit(0); }
+  const owner = first!.owner;
+  say(owner ? `watching owner ${owner.pid} (${owner.exe})` : "no owner: the run lives until stopped");
   let ending = false;
   // The stop runs in a process of its own, detached and not the task's (no owner, no ledger entry): a Stella stopping
   // the task signals this warden and kills it 1.5 s later, which would cut the stop short (the run's sound sink, its
-  // record). The stop ends this warden first; the lifeline goes with it.
+  // record). It stops this generation only (--mark): a newer run of the same name is left alone.
   const end = async (reason: string, fast: boolean, keepData = false) => {
     if (ending) return;
     ending = true;
     say(`stopping the run: ${reason}`);
-    const env: Record<string, string | undefined> = { ...process.env, STELLA_RUNE_STOP_REASON: reason, STELLA_RUNE_STOP_FAST: fast ? "1" : "" };
+    // A start still under way is ended first (its identity is the generation's, outside the copy): the stop waits for it.
+    const gen = readGen();
+    if (gen?.mark === mark && gen.state === "starting" && stillRuns(gen.starter)) { try { process.kill(gen.starter.pid, "SIGTERM"); } catch {} }
+    const env: Record<string, string | undefined> = { ...process.env, STELLA_RUNE_STOP_REASON: reason, STELLA_RUNE_STOP_FAST: fast ? "1" : "", STELLA_RUNE_STOP_MARK: mark };
     delete env.STELLA_TASK_PROCESS_OWNER;
     delete env.STELLA_TASK_PROCESS_LEDGER;
-    const stopper = spawn(process.execPath, [import.meta.path, "stop", "--name", runName, ...(keepData ? ["--keep-data"] : [])], { cwd: REPO, env, stdio: ["ignore", 1, 2], detached: true });
+    delete env.STELLA_RUNE_WARDEN_MARK;
+    const stopper = spawn(process.execPath, [import.meta.path, "stop", "--name", runName, "--mark", mark, ...(keepData ? ["--keep-data"] : [])], { cwd: REPO, env, stdio: ["ignore", 1, 2], detached: true });
     stopper.on("error", (error) => say(`the stop did not start: ${error.message}`));
     stopper.unref();
     await Bun.sleep(100);
     process.exit(0);
   };
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, () => void end(`the warden got ${signal}`, true));
-  const since = Date.now();
-  let seen = false;
   let appGoneAt = 0;
-  for (let poll = 0; ; poll++) {
-    await Bun.sleep(1000);
+  for (let tick = 0; ; tick++) {
+    await Bun.sleep(250);
     if (ending) continue;
-    let run: Run | undefined;
-    try { run = existsSync(POINTER) ? JSON.parse(readFileSync(POINTER, "utf8")) as Run : undefined; } catch { continue; }
-    if (!run || run.runMark !== mark) {
-      // Before `start` writes the record (or after a start that failed), and once the run was stopped or replaced.
-      if (seen || Date.now() - since > 180_000) { say(seen ? "the run was stopped" : "the run never started"); process.exit(0); }
+    const gen = readGen();
+    if (!gen || gen.mark !== mark) { say("the run was stopped or replaced"); process.exit(0); }
+    let asked: string | undefined;
+    try { asked = readFileSync(STOP_FILE, "utf8"); } catch {}
+    if (asked === mark) { say("the run is being stopped"); process.exit(0); }
+    if (tick % 4) continue;
+    const poll = tick / 4;
+    const thorough = !WIN || poll % 10 === 0;
+    if (owner && !stillRuns(owner, thorough)) { await end(`its owner (${owner.pid}: ${owner.exe}) ended`, gen!.state !== "running"); continue; }
+    if (gen!.state === "failed") { await end("its start failed", true); continue; }
+    if (gen!.state === "starting") {
+      if (!stillRuns(gen!.starter, thorough)) await end("its start was cut short", true);
       continue;
     }
-    seen = true;
-    if (owner && !stillRuns(owner, !WIN || poll % 10 === 0)) { await end(`its owner (${owner.pid}: ${owner.command}) ended`, false); continue; }
     if (process.platform !== "linux") continue;
     // The app (engine, or a headless host) ended: what's left of the copy goes, once nothing carries the run's mark.
-    const app = run.pids.engine ? "engine" : run.pids.host ? "host" : undefined;
-    if (!app || stillRuns({ pid: run.pids[app]!, born: run.born?.[app] ?? 0 })) { appGoneAt = 0; continue; }
+    const app = gen!.pids.engine ? "engine" : gen!.pids.host ? "host" : undefined;
+    if (!app || stillRuns({ pid: gen!.pids[app]!, born: gen!.born[app] ?? 0 })) { appGoneAt = 0; continue; }
     appGoneAt ||= Date.now();
     if (Date.now() - appGoneAt < 4000) continue;
     let left: Proc[] = [];
-    try { left = run.runMark ? carrying(`STELLA_RUNE_RUN_MARK=${run.runMark}`, processTable()) : []; } catch {}
+    try { left = carrying(`STELLA_RUNE_RUN_MARK=${mark}`, processTable()); } catch {}
+    // Something of the copy still carries the mark (ending, or a build it left): checked again at the next poll.
     if (left.length === 0) await end(`its ${app} ended`, false, true);
-    else appGoneAt = Date.now() + 30_000;
   }
 }
 /** Windows: makes (or repairs) the local account test copies run as, with one administrator approval (UAC). */
@@ -1978,11 +2123,14 @@ async function windowsAccount() {
 }
 
 async function restart() {
-  const run = await stop(true);
-  if (!run) fail(`no run named ${runName} to restart.`);
-  writeFileSync(POINTER, JSON.stringify({ ...run, pids: {}, born: {} }, null, 1));
-  args = ["start", ...(run!.startArgs ?? []).filter((a) => a !== "start"), "--keep-data", ...(run!.account?.email ? ["--email", run!.account.email] : [])];
-  await start();
+  // One hold of the run's lock for the stop and the start: no other start or stop of this name lands in between.
+  await withRunLock(async () => {
+    const run = await stop(true, { fast: false });
+    if (!run) fail(`no run named ${runName} to restart.`);
+    writeFileSync(POINTER, JSON.stringify({ ...run, pids: {}, born: {} }, null, 1));
+    args = ["start", ...(run!.startArgs ?? []).filter((a) => a !== "start"), "--keep-data", ...(run!.account?.email ? ["--email", run!.account.email] : [])];
+    await startRun();
+  });
 }
 
 const [command, ...rest] = args;

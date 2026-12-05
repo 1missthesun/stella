@@ -7,16 +7,22 @@
 //
 // The reconciler tells this about `<audio>` elements as React commits them (`setAudioHost`), and
 // `stella.engine.media.play|pause|seek|state(target)` for those elements are answered here from a
-// mirror the app keeps current, so they never wait on the engine either. Every other element
-// (`<video>`) still goes to the engine.
+// mirror the app keeps current, so they never wait on the engine either.
+//
+// `<video>` on iOS still goes to the engine (Rune's AVPlayer). Android's engine has no player, so
+// there each `<video>` is driven from here the same way, with `{cmd:"video", …}`, by the app's own
+// player (android/.../Videos.kt), which decodes into the element's surface for the engine to draw
+// (engine/src/mobile/video.rs) and answers with the same `phone.media` events.
 
-import { setAudioHost } from "../../desktop-rune/host/reconciler";
+import { setAudioHost, setVideoHost } from "../../desktop-rune/host/reconciler";
 import { onPhoneEvent, phonePost } from "../ui/native/app";
 
 type State = { time: number; duration: number | null; playing: boolean; buffered: [number, number][]; error: string | null };
 
 type Clip = {
   n: number;
+  /** Which of the app's players has it: `playback` (sound) or `video` (Android's pictures). */
+  cmd: "playback" | "video";
   target: string | null;
   src: string;
   sent: string;
@@ -50,22 +56,22 @@ function index(clip: Clip, target: string | null) {
   if (target) byTarget.set(target, clip.n);
 }
 
-function mount(n: number, p: any) {
+function mount(n: number, p: any, cmd: Clip["cmd"] = "playback") {
   const src = typeof p.src === "string" && p.src ? p.src : null;
   if (!src) return;
   const s = settings(p);
-  const clip: Clip = { n, target: null, src, sent: JSON.stringify(s), time: 0, at: performance.now(), advancing: false, playing: Boolean(p.autoplay), duration: null, buffered: [], error: null };
+  const clip: Clip = { n, cmd, target: null, src, sent: JSON.stringify(s), time: 0, at: performance.now(), advancing: false, playing: Boolean(p.autoplay), duration: null, buffered: [], error: null };
   clips.set(n, clip);
   index(clip, s.target);
-  phonePost({ cmd: "playback", op: "load", n, src, autoplay: Boolean(p.autoplay), ...s });
+  phonePost({ cmd, op: "load", n, src, autoplay: Boolean(p.autoplay), ...s });
 }
 
-function update(n: number, p: any) {
+function update(n: number, p: any, cmd: Clip["cmd"] = "playback") {
   const clip = clips.get(n);
   const src = typeof p.src === "string" && p.src ? p.src : null;
   if (!clip || clip.src !== src) {
     if (clip) unmount(n);
-    mount(n, p);
+    mount(n, p, cmd);
     return;
   }
   const s = settings(p);
@@ -73,7 +79,7 @@ function update(n: number, p: any) {
   if (sent === clip.sent) return;
   clip.sent = sent;
   index(clip, s.target);
-  phonePost({ cmd: "playback", op: "update", n, ...s });
+  phonePost({ cmd: clip.cmd, op: "update", n, ...s });
 }
 
 function unmount(n: number) {
@@ -81,7 +87,7 @@ function unmount(n: number) {
   if (!clip) return;
   clips.delete(n);
   index(clip, null);
-  phonePost({ cmd: "playback", op: "release", n });
+  phonePost({ cmd: clip.cmd, op: "release", n });
 }
 
 function snapshot(c: Clip): State {
@@ -105,7 +111,7 @@ function command(target: string, op: "play" | "pause" | "seek", time?: number): 
     clip.playing = false;
     clip.advancing = false;
   }
-  phonePost({ cmd: "playback", op, n: clip.n, ...(op === "seek" ? { time: clip.time } : {}) });
+  phonePost({ cmd: clip.cmd, op, n: clip.n, ...(op === "seek" ? { time: clip.time } : {}) });
   return snapshot(clip);
 }
 
@@ -117,6 +123,10 @@ export function installAudioHost() {
   // A soft reload (another server) starts a new run: what the old one left playing stops.
   phonePost({ cmd: "playback", op: "reset" });
   setAudioHost({ mount, update, unmount });
+  if (__native.env.platform === "android") {
+    phonePost({ cmd: "video", op: "reset" });
+    setVideoHost({ mount: (n, p) => mount(n, p, "video"), update: (n, p) => update(n, p, "video"), unmount });
+  }
   onPhoneEvent<Report>("media", (e) => {
     if (e.kind !== "state" || typeof e.n !== "number") return;
     const clip = clips.get(e.n);

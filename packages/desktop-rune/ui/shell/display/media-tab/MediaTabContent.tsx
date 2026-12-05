@@ -381,7 +381,7 @@ function usePlaybackFailure(url: string | null) {
 }
 
 /**
- * The engine's answer when this device's build has no video player (Rune's Android engine so far).
+ * The engine's answer when this device's build has no video player (Android and iOS both have one; kept for a build that doesn't).
  * Once a clip gets it, every video in this run is known to end there: the viewer shows it at once
  * and a video paging in previews as that, not as a poster and play button that turn into it.
  */

@@ -825,6 +825,15 @@ let audioHost: AudioHost | null = null;
 export function setAudioHost(host: AudioHost | null) {
   audioHost = host;
 }
+/**
+ * A host that plays `<video>` elements itself (Android: mobile-rune/js/audio-host.ts, whose player
+ * decodes into the element the engine draws). Same calls as `AudioHost`; the engine still gets the element.
+ */
+let videoHost: AudioHost | null = null;
+export function setVideoHost(host: AudioHost | null) {
+  videoHost = host;
+}
+const mediaHost = (type: string): AudioHost | null => (type === "audio" ? audioHost : type === "video" ? videoHost : null);
 
 /** Sends an element React is committing, and the subtree its render built, to the engine. */
 function place(inst: Instance) {
@@ -846,7 +855,7 @@ function place(inst: Instance) {
     noteModal(inst, props);
     inst.json = serialize(inst, props);
     sendProps(inst, inst.json);
-    if (audioHost && inst.type === "audio") audioHost.mount(inst.id, props);
+    mediaHost(inst.type)?.mount(inst.id, props);
     if (typeof props.id === "string" && inst.handlers.layout) {
       fresh.push(inst);
       layoutHolder.set(layoutKey(inst)!, inst);
@@ -866,7 +875,7 @@ export const modalOpen = () => modals.size > 0;
 const noteModal = (inst: Instance, props: any) => { if (props.modal) modals.add(inst.id); else modals.delete(inst.id); };
 
 function release(inst: Instance) {
-  if (audioHost && inst.type === "audio") audioHost.unmount(inst.id);
+  mediaHost(inst.type)?.unmount(inst.id);
   modals.delete(inst.id);
   indexReactId(inst, undefined);
   const id = layoutKey(inst);
@@ -1024,7 +1033,7 @@ const config: any = {
     }
     indexReactId(inst, typeof next.id === "string" ? next.id : undefined);
     noteModal(inst, next);
-    if (audioHost && inst.type === "audio") audioHost.update(inst.id, next);
+    mediaHost(inst.type)?.update(inst.id, next);
     const json = serialize(inst, next);
     if (TRACE) traceUpdate(typeof next.id === "string" ? next.id : inst.type, json !== inst.json);
     if (json !== inst.json) { inst.json = json; sendProps(inst, json); }

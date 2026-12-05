@@ -6437,6 +6437,7 @@ static bool requestFocus() {
 static void refreshInstallInfo();
 static void hydrateStart();
 static bool hydrationRunning();
+static bool markBundleKnownGood(const string &commit);
 static bool setupActive(int stage);
 static SetupStartup gSetupStartup;
 // Provenance only for a bundle this run took from the default published channel.
@@ -6447,9 +6448,15 @@ static bool quitDuringSetupTest();
 
 static Outcome supervise(const wstring &electron) {
     const char *child = isEngine(electron) ? "stella-engine" : "Electron";
-    string spawnedHead;
+    string spawnedHead, spawnedBundle;
     if (!gBundleStage)
         try { spawnedHead = readGitHead(P.app()); } catch (const LauncherError &) {}
+    else {
+        // A first install runs its app bundle before hydration gives it a checkout: that commit is
+        // the one to mark known-good once it has run stable.
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        spawnedBundle = S.bundleCommit;
+    }
     if (setupActive(0)) {
         string release;
         if (O.source.empty() && !O.backendOverride && !O.backendArg && !gHasServer) {
@@ -6601,6 +6608,8 @@ static Outcome supervise(const wstring &electron) {
                 } catch (const LauncherError &e) {
                     LOG("supervisor: could not mark known-good: %s", e.message.c_str());
                 }
+            } else if (name == "stable" && !pending && !spawnedBundle.empty()) {
+                if (markBundleKnownGood(spawnedBundle)) refreshInstallInfo();
             } else if (name == "self-test-quit" && !quitRequested && hydrationRunning() && !quitDuringSetupTest()) {
                 // A self-test proves the whole install, hydration included.
                 process->events.after(0.5, "self-test-quit");
@@ -8447,8 +8456,44 @@ static void hydrate(bool rune) {
     }
 }
 
+// A first install's bundle commit that ran stable while hydration was still placing its checkout:
+// hydrateMain marks it when it finishes.
+static std::mutex gKnownGoodOwedLock;
+static string gKnownGoodOwed;
+
+static bool markKnownGood(const string &commit) {
+    // Without the checkout, git would look for a repository above the app folder.
+    if (!exists(P.app() + L"\\.git") || !gGit) {
+        LOG("supervisor: %s ran stable, but its checkout isn't there; not marking it known-good", short12(commit).c_str());
+        return false;
+    }
+    try {
+        gGit->run({"update-ref", kKnownGoodRef, commit}, P.app());
+        LOG("supervisor: %ds stable; %s = %s (the app bundle's)", (int)O.stableSeconds, kKnownGoodRef, short12(commit).c_str());
+        return true;
+    } catch (const LauncherError &e) {
+        LOG("supervisor: could not mark known-good: %s", e.message.c_str());
+        return false;
+    }
+}
+
+// A first install's app bundle ran stable: its commit is the last working version, so a change that
+// won't start before Stella next restarts still has one to go back to. Hydration may still be placing
+// the checkout; then the mark waits for it. True when it was marked now.
+static bool markBundleKnownGood(const string &commit) {
+    std::lock_guard<std::mutex> lock(gKnownGoodOwedLock);
+    if (hydrationRunning()) {
+        gKnownGoodOwed = commit;
+        LOG("supervisor: %ds stable on the app bundle %s; marking it known-good once setup finishes", (int)O.stableSeconds,
+            short12(commit).c_str());
+        return false;
+    }
+    return markKnownGood(commit);
+}
+
 static void hydrateMain() {
     ULONGLONG started = GetTickCount64();
+    bool hydrated = false;
     // Behind the open window: never ahead of it for the CPU.
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     tChildPriority = BELOW_NORMAL_PRIORITY_CLASS;
@@ -8461,6 +8506,7 @@ static void hydrateMain() {
             gHydrateStep = "done";
         }
         hydrationWrite("done");
+        hydrated = true;
         LOG("hydrate: done in %.1fs", (GetTickCount64() - started) / 1000.0);
         setupEnd(SetupHydrate, "done");
     } catch (const LauncherError &e) {
@@ -8479,6 +8525,9 @@ static void hydrateMain() {
         setupEnd(SetupHydrate, "failed", error);
     }
     setupCountsFlush();
+    std::lock_guard<std::mutex> lock(gKnownGoodOwedLock);
+    if (hydrated && !gKnownGoodOwed.empty()) markKnownGood(gKnownGoodOwed);
+    gKnownGoodOwed.clear();
     gHydrateFinished = true;
 }
 

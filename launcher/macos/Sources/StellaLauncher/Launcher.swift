@@ -97,6 +97,9 @@ final class Launcher {
     private var hydrationAbandon = false
     /// This hydration signed its checkout: a try after that only installs the packages.
     private var hydrationSigned = false
+    /// A first install's bundle commit that ran stable while hydration was still placing its
+    /// checkout (hydrationLock): the hydration marks it known-good when it finishes.
+    private var knownGoodOwed: String?
     /// Quit chosen while setup before the window waits for the connection (setupLock).
     private let setupLock = NSLock()
     private var setupStopped = false
@@ -998,6 +1001,8 @@ final class Launcher {
             }
             setup.flush()
             hydrationLock.lock()
+            if failure == nil, let owed = knownGoodOwed { markKnownGood(owed) }
+            knownGoodOwed = nil
             hydrationFinished = true
             hydrationLock.unlock()
         }
@@ -1006,6 +1011,35 @@ final class Launcher {
         // hydration to 35 s (and the old fetch path's checkout from 0.3 to 10 s).
         thread.qualityOfService = .default
         thread.start()
+    }
+
+    /// A first install's app bundle ran stable: its commit is the last working version, so a change
+    /// that won't start before Stella next restarts still has one to go back to. Hydration may still
+    /// be placing the checkout; then the mark waits for it.
+    private func markBundleKnownGood(_ commit: String) {
+        hydrationLock.lock()
+        defer { hydrationLock.unlock() }
+        if hydrating && !hydrationFinished {
+            knownGoodOwed = commit
+            log("supervisor: \(Int(options.stableSeconds))s stable on the app bundle \(commit.prefix(12)); marking it known-good once setup finishes")
+        } else {
+            markKnownGood(commit)
+        }
+    }
+
+    private func markKnownGood(_ commit: String) {
+        // Without the checkout, git would look for a repository above the app folder.
+        guard FileManager.default.fileExists(atPath: paths.app.appendingPathComponent(".git").path) else {
+            log("supervisor: \(commit.prefix(12)) ran stable, but its checkout isn't there; not marking it known-good")
+            return
+        }
+        do {
+            let (git, _) = try tools(quiet: true)
+            try git.run(["update-ref", Launcher.knownGoodRef, commit], cwd: paths.app)
+            log("supervisor: \(Int(options.stableSeconds))s stable; \(Launcher.knownGoodRef) = \(commit.prefix(12)) (the app bundle's)")
+        } catch {
+            log("supervisor: could not mark known-good: \(error)")
+        }
     }
 
     private var hydrationAbandonRequested: Bool {
@@ -1363,6 +1397,8 @@ final class Launcher {
         guard signer != nil else { return .failed("The launcher is not set up.", []) }
         // A first install's app bundle has no checkout yet (bundleStage).
         let spawnedHead = (try? git?.run(["rev-parse", "HEAD"], cwd: paths.app)) ?? ""
+        // Its commit, marked known-good once it has run stable.
+        let spawnedBundle = bundleStage ? state.current.bundleCommit : nil
         if setup.active(.install) {
             var release: String?
             if options.source == nil, options.backend == nil, paths.server == nil {
@@ -1512,6 +1548,8 @@ final class Launcher {
                     } catch {
                         log("supervisor: could not mark known-good: \(error)")
                     }
+                case "stable" where pending == nil && spawnedHead.isEmpty && spawnedBundle != nil:
+                    markBundleKnownGood(spawnedBundle ?? "")
                 case "self-test-quit" where hydrationRunning && !quitDuringSetupTest:
                     // A self-test proves the whole install, hydration included.
                     process.after(0.5, "self-test-quit")

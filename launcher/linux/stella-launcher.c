@@ -5430,6 +5430,7 @@ static void handle_sign(Electron *e, const mj_value *msg, int ahead) {
 
 static void hydrate_start(void);
 static int hydration_running(void);
+static void mark_bundle_known_good(const char *commit);
 enum { SETUP_INSTALL, SETUP_HYDRATE, SETUP_STAGES };
 static int g_install_failed;
 static SetupStartup g_setup_startup;
@@ -5443,7 +5444,7 @@ static int quit_during_setup_test(void);
 static Outcome supervise(const char *electron_bin) {
     Outcome result;
     Electron *e;
-    char *err = NULL, *spawned_head;
+    char *err = NULL, *spawned_head, *spawned_bundle;
     double timers[T_COUNT] = {0};
     double ready_at = 0, now;
     char *pending_reason = NULL;
@@ -5458,6 +5459,9 @@ static Outcome supervise(const char *electron_bin) {
     const char *child = g_engine_bin && !strcmp(electron_bin, g_engine_bin) ? "stella-engine" : "Electron";
     spawned_head = g_bundle_stage ? NULL : GIT("rev-parse", "HEAD");
     if (!spawned_head) spawned_head = xstrdup("");
+    /* A first install runs its app bundle before hydration gives it a checkout: that commit is
+     * the one to mark known-good once it has run stable. */
+    spawned_bundle = g_bundle_stage && S.bundle_commit ? xstrdup(S.bundle_commit) : NULL;
     if (setup_active(SETUP_INSTALL)) {
         int published_channel = !O.source && !O.backend && !g_server;
         char *published = published_channel && !g_bundle_stage && *spawned_head
@@ -5483,6 +5487,7 @@ static Outcome supervise(const char *electron_bin) {
         result.reason = xasprintf("Stella could not be started: %s", err);
         free(err);
         free(spawned_head);
+        free(spawned_bundle);
         return result;
     }
     if (g_setup_startup.phase) g_setup_startup.phase = "spawned";
@@ -5656,6 +5661,8 @@ static Outcome supervise(const char *electron_bin) {
                     if (out) LOG("supervisor: %ds stable; %s = %.12s", (int)O.stable_seconds, KNOWN_GOOD_REF, spawned_head);
                     else LOG("supervisor: could not mark known-good: %s", last_error());
                     free(out);
+                } else if (!pending_reason && spawned_bundle) {
+                    mark_bundle_known_good(spawned_bundle);
                 }
                 break;
             case T_SELF_TEST_QUIT:
@@ -5772,6 +5779,7 @@ static Outcome supervise(const char *electron_bin) {
     }
 done:
     free(spawned_head);
+    free(spawned_bundle);
     return result;
 }
 
@@ -8409,6 +8417,40 @@ out:
     return rc;
 }
 
+/* A first install's bundle commit that ran stable while hydration was still placing its checkout:
+ * hydrate_main marks it when it finishes. */
+static pthread_mutex_t g_known_good_owed_lock = PTHREAD_MUTEX_INITIALIZER;
+static char *g_known_good_owed;
+
+static void mark_known_good(const char *commit) {
+    char *git_dir = xasprintf("%s/.git", P.app);
+    /* Without the checkout, git would look for a repository above the app folder. */
+    if (!file_exists(git_dir)) {
+        LOG("supervisor: %.12s ran stable, but its checkout isn't there; not marking it known-good", commit);
+    } else {
+        char *out = GIT("update-ref", KNOWN_GOOD_REF, commit);
+        if (out) LOG("supervisor: %ds stable; %s = %.12s (the app bundle's)", (int)O.stable_seconds, KNOWN_GOOD_REF, commit);
+        else LOG("supervisor: could not mark known-good: %s", last_error());
+        free(out);
+    }
+    free(git_dir);
+}
+
+/* A first install's app bundle ran stable: its commit is the last working version, so a change
+ * that won't start before Stella next restarts still has one to go back to. Hydration may still be
+ * placing the checkout; then the mark waits for it. */
+static void mark_bundle_known_good(const char *commit) {
+    pthread_mutex_lock(&g_known_good_owed_lock);
+    if (hydration_running()) {
+        free(g_known_good_owed);
+        g_known_good_owed = xstrdup(commit);
+        LOG("supervisor: %ds stable on the app bundle %.12s; marking it known-good once setup finishes", (int)O.stable_seconds, commit);
+    } else {
+        mark_known_good(commit);
+    }
+    pthread_mutex_unlock(&g_known_good_owed_lock);
+}
+
 static void *hydrate_main(void *arg) {
     double started = now_seconds();
     (void)arg;
@@ -8445,7 +8487,12 @@ static void *hydrate_main(void *arg) {
         free(error);
     }
     setup_counts_flush();
+    pthread_mutex_lock(&g_known_good_owed_lock);
+    if (g_known_good_owed && rc == 0) mark_known_good(g_known_good_owed);
+    free(g_known_good_owed);
+    g_known_good_owed = NULL;
     g_hydrate_finished = 1;
+    pthread_mutex_unlock(&g_known_good_owed_lock);
     return NULL;
 }
 

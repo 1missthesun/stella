@@ -113,7 +113,7 @@ export function TimeInput({ id, value, onValueChange, label, disabled }: TimeInp
   );
 
   return (
-    <row id={base} dir="ltr" w={120} h={FIELD_H} pl={12} pr={4} align="center" radius={radius.md} fill={f.fill} border={f.edge} hoverBorder={disabled ? undefined : f.hoverEdge} opacity={disabled ? DISABLED_OPACITY : undefined} label={label}>
+    <row id={base} dir="ltr" w={120} shrink={false} h={FIELD_H} pl={12} pr={4} align="center" radius={radius.md} fill={f.fill} border={f.edge} hoverBorder={disabled ? undefined : f.hoverEdge} opacity={disabled ? DISABLED_OPACITY : undefined} label={label}>
       <row grow={1} shrink minW={0} align="center">
         {segment("hour", h12 === null ? "--" : pad(h12))}
         <text {...SEGMENT_TEXT} color={c.textStrong} px={1}>

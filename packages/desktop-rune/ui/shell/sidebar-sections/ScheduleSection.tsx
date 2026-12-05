@@ -222,7 +222,7 @@ function EditInput({ id, value, label, onChange, onSubmit, short = false, multil
 function Hint({ children }: { children: string }) {
   const t = useTokens();
   return (
-    <text {...XS} color={t.c.textWeak}>
+    <text {...XS} color={t.c.textWeak} shrink={false} nowrap>
       {children}
     </text>
   );
@@ -243,7 +243,9 @@ function TimingFields({ id, draft, onChange, onSubmit }: { id: string; draft: Ti
     const [date, time] = splitLocal(draft.local);
     return (
       <row align="center" gap={6}>
-        <EditInput id={`${id}-date`} value={date} label={t("schedule.edit.when")} onSubmit={onSubmit} onChange={(next) => onChange({ ...draft, local: `${next}T${time}` })} />
+        <col grow={1} minW={0}>
+          <EditInput id={`${id}-date`} value={date} label={t("schedule.edit.when")} onSubmit={onSubmit} onChange={(next) => onChange({ ...draft, local: `${next}T${time}` })} />
+        </col>
         <TimeInput id={`${id}-time`} value={time} label={t("schedule.edit.time")} onValueChange={(next) => onChange({ ...draft, local: `${date}T${next}` })} />
       </row>
     );
@@ -260,7 +262,8 @@ function TimingFields({ id, draft, onChange, onSubmit }: { id: string; draft: Ti
           hideLabel
           open={unitOpen}
           onOpenChange={setUnitOpen}
-          minW={72}
+          w="fit"
+          minW={96}
           onValueChange={(unit) => onChange({ kind: "every", amount: draft.amount, unit })}
           options={[
             { value: "minutes", label: t("schedule.edit.minutes") },

@@ -1,4 +1,4 @@
-export const GALLERY_PAGES = ["all", "buttons", "icon-buttons", "segmented", "fields", "toggles", "notice", "overlays", "popover", "dialog", "empty", "misc", "type", "icons", "markdown"] as const;
+export const GALLERY_PAGES = ["all", "buttons", "icon-buttons", "segmented", "fields", "toggles", "notice", "overlays", "popover", "dialog", "confirm", "empty", "misc", "type", "icons", "markdown"] as const;
 
 export type GalleryPage = (typeof GALLERY_PAGES)[number];
 

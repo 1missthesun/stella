@@ -4,6 +4,7 @@ import {
   Avatar,
   Button,
   Checkbox,
+  ConfirmDialog,
   Dialog,
   DialogBody,
   DialogCloseButton,
@@ -28,6 +29,7 @@ import {
   PopoverHeader,
   Segmented,
   Select,
+  TimeInput,
   StellaMark,
   Switch,
   TextField,
@@ -242,6 +244,7 @@ function FieldsPage() {
   const [sel, setSel] = useState("opus");
   const [small, setSmall] = useState("en");
   const [bare, setBare] = useState("Lisbon weekend");
+  const [time, setTime] = useState("09:30");
   const t = useTokens();
   const models = [{ value: "opus", label: "Claude Opus 5.5" }, { value: "gpt", label: "GPT 6.1" }, { value: "gemini", label: "Gemini 4" }];
   return (
@@ -271,6 +274,12 @@ function FieldsPage() {
         <col w={420}>
           <TextField id="tf-multi" multiline label="Feedback" placeholder="What should Stella do better?" />
         </col>
+      </Section>
+      <Section title="TimeInput" note="the boxed field's look; arrows, digits or the clock's columns">
+        <Row gap={20}>
+          <TimeInput id="ti-1" label="Time" value={time} onValueChange={setTime} />
+          <TimeInput id="ti-2" label="Time" value="18:05" onValueChange={() => {}} disabled />
+        </Row>
       </Section>
       <Section title="TextField · bare" note="only for editing in place inside a component">
         <row w={360} h={36} px={12} align="center" radius={radius.md} fill={t.c.surfaceInset}>
@@ -440,6 +449,16 @@ function DialogPage() {
   );
 }
 
+function ConfirmPage() {
+  const [open, setOpen] = useState(true);
+  return (
+    <col gap={16} w="full" align="start">
+      <Button id="open-confirm" variant="danger" size="sm" onPress={() => setOpen(true)}>Delete</Button>
+      <ConfirmDialog id="confirm" open={open} onOpenChange={setOpen} title="Delete “Morning briefing”?" body="It stops running and can't be undone." confirmLabel="Delete" onConfirm={() => new Promise((done) => setTimeout(done, 600))} />
+    </col>
+  );
+}
+
 function MiscPage() {
   return (
     <col gap={28} w="full">
@@ -601,6 +620,7 @@ const PAGES: Record<GalleryPage, () => ReactNode> = {
   overlays: OverlaysPage,
   popover: PopoverPage,
   dialog: DialogPage,
+  confirm: ConfirmPage,
   empty: EmptyPage,
   misc: MiscPage,
   type: TypePage,

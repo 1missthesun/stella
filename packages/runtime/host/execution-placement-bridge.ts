@@ -1074,6 +1074,7 @@ export class ExecutionPlacementBridge {
     connected: async (frame) => {
       this.options.event?.("placement.presence-connected", {
         reauth: frame.reauth === true,
+        restartNotice: frame.restartNotice === true,
         sinceDialMs: Math.round(this.steady() - this.socketDialedAt),
       });
       this.socketProven = true;

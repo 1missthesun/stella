@@ -164,9 +164,12 @@ const main = async () => {
       interruptWork: () => runtimeServer.interruptWork(),
       resumeWork: () => runtimeServer.resumeWork(),
       shouldKeepAlive: () => runtimeServer.holdsWorkerAlive(),
+      // A restart tells the backend at once, before interrupting work takes its seconds.
+      onShutdownStarting: (reason) => {
+        if (reason === "restart") noteRestarting();
+      },
       onShutdown: async (reason) => {
         shutdownReason = reason;
-        if (reason === "restart") noteRestarting();
         const startedAt = Date.now();
         const closed = await Promise.race([
           closeRootScope().then(() => true),

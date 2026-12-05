@@ -26,6 +26,8 @@ export type LifecycleServerOptions = {
   /** Defer arming the initial idle timer until `armIdleShutdown()` is called (e.g. after transport listen). */
   deferIdleTimer?: boolean;
   onShutdown: (reason: WorkerShutdownReason) => Promise<void> | void;
+  /** Called the moment a shutdown begins, before work is interrupted (which can take seconds). */
+  onShutdownStarting?: (reason: WorkerShutdownReason) => void;
 };
 
 export type WorkerShutdownReason = "idle" | "quit" | "signal" | "restart";
@@ -297,6 +299,10 @@ export class WorkerLifecycleServer {
       pid: process.pid,
       reason,
     });
+    try {
+      this.options.onShutdownStarting?.(reason);
+    } catch {
+    }
     if (this.idleTimer) {
       this.idleTimer.cancel();
       this.idleTimer = null;

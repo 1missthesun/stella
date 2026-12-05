@@ -350,6 +350,23 @@ pub static MAIN_BOUND: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 /// (`hidden_until_content`); cleared by the show that opens it.
 pub static OPENS_ON_CONTENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// A macOS run nobody sees (`RUNE_UNSEEN`: a test or draft copy, scripts/session.ts). Rune keeps its windows at
+/// alpha zero on the floating level of every Space so they keep presenting, which is only safe while they ignore
+/// the mouse: every window of it is click-through, whatever its props say (`takes_no_clicks`). Shots, element
+/// reads and input reach it through the control port, never the person's pointer.
+pub fn unseen_run() -> bool {
+    static UNSEEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *UNSEEN.get_or_init(|| cfg!(target_os = "macos") && std::env::var_os("RUNE_UNSEEN").is_some_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// Whether the window takes no clicks: asked for, a background window, or any window of an unseen run. An unseen
+/// run's main window once took them: binding the host's main `<window>` found nothing applied and set
+/// `click_through: false`, which put back the hit-testing `RUNE_UNSEEN` had taken away, and an invisible
+/// window floating over the person's own swallowed every click in its frame.
+fn takes_no_clicks(p: &Props) -> bool {
+    p.click_through || is_background(p) || unseen_run()
+}
+
 /// A tool's launch (`RUNE_OPEN_INACTIVE`, `RUNE_UNSEEN`), or an update's relaunch of a Stella that
 /// wasn't in front (`quiet_relaunch`), leaves the user's focus where it is.
 pub fn opens_inactive() -> bool {
@@ -395,7 +412,7 @@ pub fn options(p: &Props) -> WindowOptions {
     WindowOptions {
         transparent: p.transparent || overlay || background,
         borderless: p.frameless || overlay || background,
-        click_through: p.click_through || background,
+        click_through: takes_no_clicks(p),
         always_on_top: p.always_on_top || overlay,
         visible: opens(p),
         logical_position: placed(p).map(|[x, y]| (f64::from(x), f64::from(y))),
@@ -803,7 +820,7 @@ fn applied_at_open(p: &Props) -> Applied {
         position: p.position,
         dark: Some(p.dark),
         titlebar: p.titlebar,
-        click_through: Some(p.click_through || is_background(p)),
+        click_through: Some(takes_no_clicks(p)),
         content_protection: Some(p.content_protection || is_background(p)),
         font_smoothing: None,
         size_limits: Some((p.min_size, p.max_size)),
@@ -1116,7 +1133,7 @@ fn apply_window_props(node: u32, tx: &mut Tx) {
         }
         if !dirty && slot.handle.is_some() {
             let bg = is_background(p);
-            let click_through = p.click_through || bg;
+            let click_through = takes_no_clicks(p);
             let protect = p.content_protection || bg;
             dirty = Some(opens(p)) != a.visible
                 || Some(p.always_on_top) != a.on_top
@@ -1192,7 +1209,7 @@ fn apply_window_props(node: u32, tx: &mut Tx) {
             }
             next.position = p.position;
         }
-        let click_through = p.click_through || is_background(&p);
+        let click_through = takes_no_clicks(&p);
         if Some(click_through) != applied.click_through {
             if let Err(e) = h.set_click_through(click_through) {
                 eprintln!("stella-engine: click-through: {e}");

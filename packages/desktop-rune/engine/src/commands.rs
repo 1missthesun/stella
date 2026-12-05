@@ -200,6 +200,8 @@ pub fn route(v: Value) {
 /// answered, and a launcher that saw exit 0 or waited out its ready timeout.
 pub fn host_gone() {
     let Some(mut c) = engine::with(|e| e.child.take()) else { return };
+    // Whatever the steps below wait on, the engine is gone by then (`exit_deadline`).
+    crate::exit_deadline(crate::EXIT_DEADLINE, 1);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
     let status = loop {
         match c.try_wait() {
@@ -241,6 +243,7 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 }
 
 pub fn quit(code: i32) {
+    crate::exit_deadline(crate::EXIT_DEADLINE, code);
     crate::p2p::close();
     let _ = rune::render::shutdown_gpu();
     if let Some(mut c) = engine::with(|e| e.child.take()) {

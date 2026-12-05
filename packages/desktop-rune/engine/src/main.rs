@@ -149,7 +149,7 @@ pub fn end_host_group() {
 
 /// The host's own deadline for main's quit on a signal (`SIGNAL_QUIT_DEADLINE_MS`).
 #[cfg(unix)]
-const HOST_QUIT_GRACE: std::time::Duration = std::time::Duration::from_secs(8);
+const HOST_QUIT_GRACE: std::time::Duration = std::time::Duration::from_secs(HOST_QUIT_GRACE_S);
 
 /// The host runs main's own quit on SIGTERM (before-quit cleanups, the runtime told to quit);
 /// it is killed only if that outlasts `HOST_QUIT_GRACE`.
@@ -172,6 +172,47 @@ pub fn end_host(mut c: std::process::Child) {
 #[cfg(unix)]
 const QUIT_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
 
+/// How long an exit that has begun may take before it is cut short (`exit_deadline`): the host's grace, then
+/// a little for the GPU drain and the exit itself.
+pub const EXIT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(HOST_QUIT_GRACE_S + 4);
+const HOST_QUIT_GRACE_S: u64 = 8;
+
+/// Ends the process `after` from now, whatever the exit under way waits on: a GPU drain, a lock a stuck thread
+/// holds, exit handlers run from a side thread while AppKit owns the main one. A terminated Stella (a test copy
+/// whose task was stopped above all) must not stay on screen because its cleanup hung. The host's group goes too.
+pub fn exit_deadline(after: std::time::Duration, code: i32) {
+    let armed = std::thread::Builder::new().name("stella-exit-deadline".into()).spawn(move || {
+        std::thread::sleep(after);
+        eprintln!("stella-engine: exiting took longer than {}s; ending now", after.as_secs());
+        exit_now(code);
+    });
+    if armed.is_err() {
+        exit_now(code);
+    }
+}
+
+/// Ends the process at once: the host's group killed, no exit handlers.
+fn exit_now(code: i32) -> ! {
+    #[cfg(unix)]
+    {
+        let g = HOST_GROUP.load(std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: signals the process group this process created, then leaves without running exit handlers.
+        unsafe {
+            if g > 0 {
+                libc::killpg(g, libc::SIGKILL);
+            }
+            libc::_exit(code)
+        }
+    }
+    #[cfg(windows)]
+    {
+        use ::windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: terminates this process; the pseudo-handle needs no closing.
+        let _ = unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
+        std::process::abort()
+    }
+}
+
 /// Leaves the quit signals to `end_host_on_signals`' thread: called first in `main`, so every
 /// thread the process starts blocks them too (the host unblocks them in `spawn_host`).
 #[cfg(unix)]
@@ -190,21 +231,18 @@ fn block_quit_signals() {
 /// A launcher's terminate (SIGTERM), Ctrl+C or a closed terminal gives the host's whole group
 /// the same grace as a quit (`HOST_QUIT_GRACE`), then kills what is left and exits. The wait runs
 /// on its own thread, so the windows keep answering the compositor (no "not responding" prompt)
-/// and close as soon as the host has quit.
+/// and close as soon as the host has quit. A second signal ends it at once, and nothing it waits
+/// on keeps it past `EXIT_DEADLINE`.
 #[cfg(unix)]
 fn end_host_on_signals() {
     let spawned = std::thread::Builder::new().name("stella-quit-signals".into()).spawn(|| {
-        // SAFETY: sigwait on a local set of the signals every thread blocks.
-        let sig = unsafe {
-            let mut set: libc::sigset_t = std::mem::zeroed();
-            libc::sigemptyset(&mut set);
-            for sig in QUIT_SIGNALS {
-                libc::sigaddset(&mut set, sig);
-            }
-            let mut sig: libc::c_int = 0;
-            libc::sigwait(&set, &mut sig);
-            sig
-        };
+        let sig = wait_quit_signal();
+        exit_deadline(EXIT_DEADLINE, 128 + sig);
+        let _ = std::thread::Builder::new().name("stella-second-signal".into()).spawn(|| {
+            let again = wait_quit_signal();
+            eprintln!("stella-engine: a second quit signal ({again}); ending now");
+            exit_now(128 + again);
+        });
         p2p::close();
         let g = HOST_GROUP.load(std::sync::atomic::Ordering::Relaxed);
         if g > 0 {
@@ -224,6 +262,22 @@ fn end_host_on_signals() {
     });
     if let Err(e) = spawned {
         eprintln!("stella-engine: no quit-signal thread: {e}");
+    }
+}
+
+/// The next of `QUIT_SIGNALS` sent to the process (every thread blocks them: `block_quit_signals`).
+#[cfg(unix)]
+fn wait_quit_signal() -> libc::c_int {
+    // SAFETY: sigwait on a local set of the signals every thread blocks.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for sig in QUIT_SIGNALS {
+            libc::sigaddset(&mut set, sig);
+        }
+        let mut sig: libc::c_int = 0;
+        libc::sigwait(&set, &mut sig);
+        sig
     }
 }
 

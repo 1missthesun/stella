@@ -587,6 +587,13 @@ export function setElementStyler(styler: ElementStyler | null) {
 /** Props where `false` differs from leaving them out. */
 const KEEPS_FALSE = new Set(["visible", "activate", "resizable", "spellcheck", "dark", "checked", "expanded", "selected", "growth"]);
 
+/** A macOS run nobody sees (`RUNE_UNSEEN`: a test or draft copy, scripts/session.ts). Rune keeps its windows at alpha
+ * zero on the floating level of every Space so they keep presenting, which is only safe while they take no clicks:
+ * every window of it is click-through, whatever its props say. Engines from before windows.rs `takes_no_clicks` put
+ * the main window's hit-testing back when the host bound it, and the invisible window swallowed every click over the
+ * person's own Stella. The copy is driven through its control port, never the pointer. */
+const UNSEEN_RUN = process.platform === "darwin" && !!process.env.RUNE_UNSEEN && process.env.RUNE_UNSEEN !== "0";
+
 function serialize(inst: Instance, reactProps: Record<string, any>): string {
   inst.react = reactProps;
   let props = inst.direct ? { ...reactProps, ...inst.direct } : reactProps;
@@ -632,6 +639,7 @@ function serialize(inst: Instance, reactProps: Record<string, any>): string {
   } else {
     inst.handlers = EMPTY_HANDLERS;
   }
+  if (UNSEEN_RUN && inst.type === "window") out.clickThrough = true;
   if (inst.type === "text") {
     const t = textOf(props.children);
     if (t !== undefined) out.content = t;

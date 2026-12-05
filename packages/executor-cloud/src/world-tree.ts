@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { constants as fsConstants, createReadStream, existsSync } from "node:fs";
 import {
   chmod,
+  link,
   lstat,
   lutimes,
   mkdir,
@@ -44,9 +45,15 @@ export type WorldIndexEntry = Omit<WorldListingEntry, "path"> & WorldLocalIdenti
 
 export type WorldIndex = Record<string, WorldIndexEntry>;
 
+/**
+ * What a path held at the last sync (the workspace's index entry), or null for nothing. A pull changes a path only
+ * while it still holds that: a path a tool changed since is the task's own unsaved work, which the next save sends.
+ */
+export type WorldExpectation = WorldIndexEntry | null;
+
 export type WorldTreeOperation =
-  | { op: "delete"; path: string }
-  | { op: "dir"; path: string; mode: number }
+  | { op: "delete"; path: string; expect: WorldExpectation }
+  | { op: "dir"; path: string; mode: number; expect: WorldExpectation }
   | {
       op: "file";
       path: string;
@@ -54,10 +61,20 @@ export type WorldTreeOperation =
       mtime: number;
       size: number;
       sha256: string;
+      expect: WorldExpectation;
     }
-  | { op: "symlink"; path: string; target: string; mtime: number }
+  | { op: "symlink"; path: string; target: string; mtime: number; expect: WorldExpectation }
   | { op: "times"; path: string; mtime: number };
 
+/**
+ * What a pull did: the paths it left as the workspace holds them because they changed there since the last sync (or
+ * were in the way), and the inode and change time of each file it installed or found already holding the new content.
+ */
+export type WorldApplyResult = {
+  applied: number;
+  kept: string[];
+  identities: Record<string, { ino: number; ctimeMs: number }>;
+};
 export const WORLD_PATH_LIMIT_BYTES = 1_024;
 /** Largest single file a save holds (the world's own limit; about the sandbox's whole disk). */
 export const WORLD_FILE_LIMIT_BYTES = 20 * 1024 * 1024 * 1024;
@@ -331,11 +348,6 @@ const ensureDirectoryPath = async (
   }
 };
 
-const ensureParentDirectories = async (root: string, relative: string) => {
-  const parent = path.posix.dirname(relative);
-  if (parent !== ".") await ensureDirectoryPath(root, parent);
-};
-
 const clearSyncedEntries = async (
   root: string,
   relative = "",
@@ -427,6 +439,7 @@ export type WorldTreeRequest =
   | Readonly<{ op: "node-modules" }>
   | Readonly<{ op: "apply" }>
   | Readonly<{ op: "extract" }>
+  | Readonly<{ op: "merge"; base: WorldIndex }>
   | Readonly<{ op: "read"; files: readonly { path: string; size: number; offset?: number }[] }>;
 
 export const WORLD_TREE_DATA_FRAME_BYTES = 1024 * 1024;
@@ -485,9 +498,9 @@ async function* dataUntilEnd(frames: WorldTreeFrames): AsyncGenerator<Buffer> {
 
 const writeStagedFile = async (
   staged: string,
-  entry: Extract<WorldTreeOperation, { op: "file" }>,
+  entry: Readonly<{ path: string; mode: number; mtime: number; size: number; sha256?: string }>,
   bytes: AsyncIterable<Buffer>,
-): Promise<void> => {
+): Promise<string> => {
   const handle = await open(
     staged,
     fsConstants.O_CREAT |
@@ -517,101 +530,492 @@ const writeStagedFile = async (
   } finally {
     await handle.close();
   }
-  if (size !== entry.size || hasher.digest("hex") !== entry.sha256) {
+  const sha256 = hasher.digest("hex");
+  if (size !== entry.size || (entry.sha256 !== undefined && sha256 !== entry.sha256)) {
     throw new Error(`World blob integrity check failed for ${entry.path}.`);
   }
+  return sha256;
+};
+
+const isExpectation = (value: unknown): boolean => {
+  if (value === null) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return (
+    (row.kind === "file" || row.kind === "dir" || row.kind === "symlink") &&
+    Number.isSafeInteger(row.size) &&
+    Number.isSafeInteger(row.mtime) &&
+    (row.sha256 === undefined || typeof row.sha256 === "string") &&
+    (row.target === undefined || typeof row.target === "string") &&
+    (row.ino === undefined || Number.isSafeInteger(row.ino)) &&
+    (row.ctimeMs === undefined || typeof row.ctimeMs === "number")
+  );
 };
 
 const parseOperation = (line: string): WorldTreeOperation => {
   const value = JSON.parse(line) as WorldTreeOperation;
   validateRelativePath(value.path);
   const integer = (input: unknown) => Number.isSafeInteger(input);
+  const guarded = value.op === "times" || isExpectation(value.expect);
   if (
-    (value.op === "dir" && integer(value.mode)) ||
-    value.op === "delete" ||
-    (value.op === "times" && integer(value.mtime)) ||
-    (value.op === "symlink" &&
-      typeof value.target === "string" &&
-      integer(value.mtime)) ||
-    (value.op === "file" &&
-      integer(value.mode) &&
-      integer(value.mtime) &&
-      integer(value.size) &&
-      value.size >= 0 &&
-      value.size <= WORLD_FILE_LIMIT_BYTES &&
-      /^[0-9a-f]{64}$/u.test(value.sha256))
+    guarded &&
+    ((value.op === "dir" && integer(value.mode)) ||
+      value.op === "delete" ||
+      (value.op === "times" && integer(value.mtime)) ||
+      (value.op === "symlink" &&
+        typeof value.target === "string" &&
+        integer(value.mtime)) ||
+      (value.op === "file" &&
+        integer(value.mode) &&
+        integer(value.mtime) &&
+        integer(value.size) &&
+        value.size >= 0 &&
+        value.size <= WORLD_FILE_LIMIT_BYTES &&
+        /^[0-9a-f]{64}$/u.test(value.sha256)))
   ) {
     return value;
   }
   throw new Error("World operation is invalid.");
 };
 
+const lstatOrNull = async (target: string) => {
+  try {
+    return await lstat(target);
+  } catch (error) {
+    if (isErrno(error, "ENOENT") || isErrno(error, "ENOTDIR")) return null;
+    throw error;
+  }
+};
+
+/**
+ * Whether a path still holds what the last sync left there. A file is judged by the inode and change time it was
+ * listed at (any write moves them); an entry without them is read and compared by its sum.
+ */
+const holdsExpected = async (
+  destination: string,
+  expected: WorldExpectation,
+): Promise<boolean> => {
+  const stat = await lstatOrNull(destination);
+  if (expected === null) return stat === null;
+  if (!stat) return false;
+  if (expected.kind === "dir") return stat.isDirectory();
+  if (expected.kind === "symlink") {
+    return stat.isSymbolicLink() && (await readlink(destination)) === expected.target;
+  }
+  if (
+    !stat.isFile() ||
+    stat.size !== expected.size ||
+    Math.abs(Math.trunc(stat.mtimeMs) - expected.mtime) > 1
+  ) {
+    return false;
+  }
+  if (expected.ino !== undefined && expected.ctimeMs !== undefined) {
+    return stat.ino === expected.ino && stat.ctimeMs === expected.ctimeMs;
+  }
+  return (
+    expected.sha256 !== undefined &&
+    (await fileSha256(destination, stat.size).catch(() => null)) === expected.sha256
+  );
+};
+
+type WantedEntry = Readonly<{
+  kind: "file" | "symlink";
+  mode: number;
+  mtime: number;
+  size: number;
+  sha256?: string;
+  target?: string;
+}>;
+
+/** The identity of a path that already holds exactly what a pull would put there (a tool wrote the same), else null. */
+const holdsWanted = async (
+  destination: string,
+  wanted: WantedEntry,
+): Promise<{ ino: number; ctimeMs: number } | null> => {
+  const stat = await lstatOrNull(destination);
+  if (!stat || Math.abs(Math.trunc(stat.mtimeMs) - wanted.mtime) > 1) return null;
+  if (wanted.kind === "symlink") {
+    return stat.isSymbolicLink() && (await readlink(destination)) === wanted.target
+      ? { ino: stat.ino, ctimeMs: stat.ctimeMs }
+      : null;
+  }
+  if (!stat.isFile() || stat.size !== wanted.size || (stat.mode & 0o7777) !== (wanted.mode & 0o7777)) return null;
+  if ((await fileSha256(destination, stat.size).catch(() => null)) !== wanted.sha256) return null;
+  const again = await lstatOrNull(destination);
+  return again && again.ino === stat.ino && again.ctimeMs === stat.ctimeMs && again.size === stat.size
+    ? { ino: stat.ino, ctimeMs: stat.ctimeMs }
+    : null;
+};
+
+/** Creates the missing folders above a path; false when something other than a folder is in the way (left alone). */
+const guardedParents = async (root: string, relative: string): Promise<boolean> => {
+  const parent = path.posix.dirname(relative);
+  if (parent === ".") return true;
+  let current = root;
+  for (const segment of parent.split("/")) {
+    current = path.join(current, segment);
+    const stat = await lstatOrNull(current);
+    if (stat?.isDirectory()) continue;
+    if (stat) return false;
+    await mkdir(current, { mode: 0o755 }).catch((error: unknown) => {
+      if (!isErrno(error, "EEXIST")) throw error;
+    });
+    if (!(await lstat(current)).isDirectory()) return false;
+  }
+  return true;
+};
+
+/** Empties the way for a new entry where the last sync left a folder: only an empty one goes. */
+const clearExpectedDirectory = async (destination: string): Promise<boolean> => {
+  try {
+    await rmdir(destination);
+    return true;
+  } catch (error) {
+    if (isErrno(error, "ENOENT")) return true;
+    if (isErrno(error, "ENOTEMPTY") || isErrno(error, "EEXIST")) return false;
+    throw error;
+  }
+};
+
+const fileIdentity = async (
+  destination: string,
+  entry: Readonly<{ size: number; mtime: number }>,
+): Promise<{ ino: number; ctimeMs: number } | undefined> => {
+  const stat = await lstatOrNull(destination);
+  return stat?.isFile() && stat.size === entry.size && Math.abs(Math.trunc(stat.mtimeMs) - entry.mtime) <= 1
+    ? { ino: stat.ino, ctimeMs: stat.ctimeMs }
+    : undefined;
+};
+
+/**
+ * Puts a pulled file or link in place, but only over what the last sync left there (or where nothing was and nothing
+ * is). Anything else at the path is the workspace's own change since, so it stays and the path is reported as kept.
+ * `staged` is the file's bytes beside the tree; null when the workspace already holds them (only its times and mode
+ * move). Returns the installed file's identity, "placed" for a link, or "kept".
+ */
+const placeEntry = async (
+  root: string,
+  relative: string,
+  wanted: WantedEntry,
+  expected: WorldExpectation,
+  staged: string | null,
+): Promise<{ ino: number; ctimeMs: number } | "placed" | "kept"> => {
+  const destination = absoluteWorldPath(root, relative);
+  const already = async () => {
+    const held = await holdsWanted(destination, wanted);
+    return held ? (wanted.kind === "file" ? held : "placed") : "kept";
+  };
+  if (!(await holdsExpected(destination, expected))) return await already();
+  if (expected?.kind === "dir" && !(await clearExpectedDirectory(destination))) return "kept";
+  if (!(await guardedParents(root, relative))) return "kept";
+  const fresh = expected === null || expected.kind === "dir";
+  if (wanted.kind === "symlink") {
+    if (fresh) {
+      try {
+        await symlink(wanted.target ?? "", destination);
+      } catch (error) {
+        if (isErrno(error, "EEXIST")) return await already();
+        throw error;
+      }
+    } else {
+      const aside = path.join(absoluteWorldPath(root, STAGING), randomUUID());
+      await ensureDirectoryPath(root, STAGING);
+      await symlink(wanted.target ?? "", aside);
+      await rename(aside, destination);
+    }
+    await lutimes(destination, wanted.mtime / 1_000, wanted.mtime / 1_000);
+    return "placed";
+  }
+  if (staged === null) {
+    // The workspace already holds these bytes (the last sync's); only a mode or time the save changed moves.
+    if (expected?.kind !== "file") return "kept";
+    if ((expected.mode & 0o7777) === (wanted.mode & 0o7777) && Math.abs(expected.mtime - wanted.mtime) <= 1) {
+      return expected.ino !== undefined && expected.ctimeMs !== undefined
+        ? { ino: expected.ino, ctimeMs: expected.ctimeMs }
+        : ((await fileIdentity(destination, wanted)) ?? "kept");
+    }
+    await chmod(destination, wanted.mode & 0o7777);
+    await utimes(destination, wanted.mtime / 1_000, wanted.mtime / 1_000);
+  } else if (fresh) {
+    // A tool that creates the same path at the same moment keeps its file: link never replaces one.
+    try {
+      await link(staged, destination);
+    } catch (error) {
+      if (isErrno(error, "EEXIST")) return await already();
+      throw error;
+    }
+  } else {
+    await rename(staged, destination);
+  }
+  return (await fileIdentity(destination, wanted)) ?? "kept";
+};
+
+const emptyApplyResult = (): WorldApplyResult => ({ applied: 0, kept: [], identities: {} });
+
 export const applyWorldOperations = async (
   root: string,
   input: AsyncIterable<Buffer>,
-): Promise<number> => {
+): Promise<WorldApplyResult> => {
   const reader = new ExactReader(input[Symbol.asyncIterator]());
   const staging = absoluteWorldPath(root, STAGING);
-  let applied = 0;
+  const result = emptyApplyResult();
   for (;;) {
-    const line = await reader.line(WORLD_PATH_LIMIT_BYTES * 8);
-    if (line === null) return applied;
+    const line = await reader.line(WORLD_PATH_LIMIT_BYTES * 8 + 4_096);
+    if (line === null) return result;
     const operation = parseOperation(line);
     const destination = absoluteWorldPath(root, operation.path);
+    let outcome: "applied" | "kept" = "applied";
     if (operation.op === "delete") {
-      const stat = await lstat(destination).catch((error: unknown) => {
-        if (isErrno(error, "ENOENT")) return null;
-        throw error;
-      });
-      if (stat?.isDirectory()) {
-        await rmdir(destination).catch((error: unknown) => {
-          if (!isErrno(error, "ENOTEMPTY") && !isErrno(error, "EEXIST")) {
-            throw error;
-          }
-        });
-      } else if (stat) {
-        await rm(destination, { force: true });
+      if (await holdsExpected(destination, operation.expect)) {
+        const stat = await lstatOrNull(destination);
+        if (stat?.isDirectory()) {
+          if (!(await clearExpectedDirectory(destination))) outcome = "kept";
+        } else if (stat) {
+          await rm(destination, { force: true });
+        }
+      } else if (await lstatOrNull(destination)) {
+        outcome = "kept";
       }
     } else if (operation.op === "dir") {
-      await ensureParentDirectories(root, operation.path);
-      const stat = await lstat(destination).catch((error: unknown) => {
-        if (isErrno(error, "ENOENT")) return null;
-        throw error;
-      });
-      if (stat && !stat.isDirectory()) {
-        await removeTree(destination);
-      }
-      if (!stat || !stat.isDirectory()) {
-        await mkdir(destination, { mode: operation.mode & 0o7777 });
-      }
-      await chmod(destination, operation.mode & 0o7777);
+      outcome = (await placeDirectory(root, operation.path, operation.expect, operation.mode)) ? "applied" : "kept";
+      if (outcome === "applied") await chmod(destination, operation.mode & 0o7777);
     } else if (operation.op === "file") {
       await ensureDirectoryPath(root, STAGING);
       const staged = path.join(staging, randomUUID());
       try {
-        await writeStagedFile(
-          staged,
-          operation,
-          reader.exactly(operation.size),
-        );
-        await ensureParentDirectories(root, operation.path);
-        await removeTree(destination);
-        await rename(staged, destination);
+        await writeStagedFile(staged, operation, reader.exactly(operation.size));
+        const placed = await placeEntry(root, operation.path, { ...operation, kind: "file" }, operation.expect, staged);
+        if (placed === "kept") outcome = "kept";
+        else if (placed !== "placed") result.identities[operation.path] = placed;
       } finally {
         await rm(staged, { force: true });
       }
     } else if (operation.op === "symlink") {
-      await ensureParentDirectories(root, operation.path);
-      await removeTree(destination);
-      await symlink(operation.target, destination);
-      await lutimes(destination, operation.mtime / 1_000, operation.mtime / 1_000);
-    } else {
+      const placed = await placeEntry(
+        root,
+        operation.path,
+        { kind: "symlink", mode: 0o777, mtime: operation.mtime, size: 0, target: operation.target },
+        operation.expect,
+        null,
+      );
+      if (placed === "kept") outcome = "kept";
+    } else if ((await lstatOrNull(destination))?.isDirectory()) {
       await utimes(destination, operation.mtime / 1_000, operation.mtime / 1_000);
     }
-    applied += 1;
+    if (outcome === "kept") result.kept.push(operation.path);
+    else result.applied += 1;
   }
 };
 
+/**
+ * Makes a pulled folder exist: an existing folder stays as it is, and a file or link in the way goes only when it is
+ * what the last sync left there. False when something the workspace changed is in the way.
+ */
+const placeDirectory = async (
+  root: string,
+  relative: string,
+  expected: WorldExpectation,
+  mode: number,
+): Promise<boolean> => {
+  const destination = absoluteWorldPath(root, relative);
+  const stat = await lstatOrNull(destination);
+  if (stat?.isDirectory()) return true;
+  if (stat) {
+    if (!(await holdsExpected(destination, expected))) return false;
+    await rm(destination, { force: true });
+  }
+  if (!(await guardedParents(root, relative))) return false;
+  await mkdir(destination, { mode: (mode & 0o7777) | 0o700 }).catch((error: unknown) => {
+    if (!isErrno(error, "EEXIST")) throw error;
+  });
+  return (await lstat(destination)).isDirectory();
+};
+
+/** A tar entry's size field: octal, or base-256 when its first byte has the high bit (files past 8 GiB). */
+const tarNumber = (field: Buffer): number => {
+  if ((field[0]! & 0x80) !== 0) {
+    let value = 0n;
+    for (let index = 1; index < field.byteLength; index += 1) value = (value << 8n) | BigInt(field[index]!);
+    return Number(value);
+  }
+  const text = field.toString("latin1").replace(/[\0 ]+$/u, "").trim();
+  const value = text ? Number.parseInt(text, 8) : 0;
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error("World export has an invalid tar header.");
+  return value;
+};
+
+const tarText = (field: Buffer): string => {
+  const end = field.indexOf(0);
+  return field.subarray(0, end < 0 ? field.byteLength : end).toString("utf8");
+};
+
+const paxRecords = (payload: Buffer): Record<string, string> => {
+  const records: Record<string, string> = {};
+  let at = 0;
+  while (at < payload.byteLength) {
+    const space = payload.indexOf(0x20, at);
+    const length = space < 0 ? NaN : Number(payload.subarray(at, space).toString("latin1"));
+    if (!Number.isSafeInteger(length) || length <= 0 || at + length > payload.byteLength) {
+      throw new Error("World export has an invalid PAX record.");
+    }
+    const body = payload.subarray(space + 1, at + length - 1).toString("utf8");
+    const equals = body.indexOf("=");
+    if (equals > 0) records[body.slice(0, equals)] = body.slice(equals + 1);
+    at += length;
+  }
+  return records;
+};
+
+const paxMtime = (value: string): number => {
+  const [seconds = "", fraction = ""] = value.split(".");
+  const whole = Number(seconds);
+  if (!/^\d+$/u.test(seconds) || !/^\d*$/u.test(fraction) || !Number.isSafeInteger(whole)) {
+    throw new Error("World export has an invalid PAX time.");
+  }
+  return whole * 1_000 + Number(fraction.padEnd(3, "0").slice(0, 3));
+};
+
+type ExportMember = WorldListingEntry & { staged?: string };
+
+const TAR_META_LIMIT_BYTES = 1024 * 1024;
+
+/**
+ * Reads a save's archive (cloud-builder world store export: ustar headers, PAX path/linkpath/mtime records) to its end
+ * without touching the tree. A file whose bytes differ from the workspace's last synced copy is kept beside the tree;
+ * one with the same sum is only noted. An archive cut off before its end throws, leaving the tree as it was.
+ */
+const stageWorldExport = async (
+  staging: string,
+  base: WorldIndex,
+  input: AsyncIterable<Buffer>,
+): Promise<ExportMember[]> => {
+  const reader = new ExactReader(input[Symbol.asyncIterator]());
+  const members: ExportMember[] = [];
+  const seen = new Set<string>();
+  const skip = async (bytes: number) => {
+    for await (const _ of reader.exactly(bytes)) void _;
+  };
+  let pax: Record<string, string> = {};
+  let longName: string | undefined;
+  let longLink: string | undefined;
+  for (;;) {
+    const header = await reader.bytes(512);
+    if (!header || header.byteLength < 512) {
+      throw new Error("The world export ended before the whole workspace arrived.");
+    }
+    if (header.every((byte) => byte === 0)) break;
+    const type = String.fromCharCode(header[156]!);
+    const size = tarNumber(header.subarray(124, 136));
+    const padding = (512 - (size % 512)) % 512;
+    if (type === "x" || type === "g" || type === "L" || type === "K") {
+      if (size > TAR_META_LIMIT_BYTES) throw new Error("World export has an oversized tar header.");
+      const payload = (await reader.bytes(size)) ?? Buffer.alloc(0);
+      await skip(padding);
+      if (type === "x") pax = { ...pax, ...paxRecords(payload) };
+      else if (type === "L") longName = tarText(payload);
+      else if (type === "K") longLink = tarText(payload);
+      continue;
+    }
+    const prefix = tarText(header.subarray(345, 500));
+    const name = tarText(header.subarray(0, 100));
+    const archived = pax.path ?? longName ?? (prefix ? `${prefix}/${name}` : name);
+    const target = pax.linkpath ?? longLink ?? tarText(header.subarray(157, 257));
+    const mtime = pax.mtime !== undefined ? paxMtime(pax.mtime) : tarNumber(header.subarray(136, 148)) * 1_000;
+    pax = {};
+    longName = undefined;
+    longLink = undefined;
+    const kind = type === "5" ? "dir" : type === "2" ? "symlink" : type === "0" || type === "\0" ? "file" : null;
+    if (!kind) throw new Error(`World export has an unsupported entry type ${JSON.stringify(type)}.`);
+    const relative = validateRelativePath(archived.replace(/^(\.\/)+/u, "").replace(/\/+$/u, ""));
+    const mode = tarNumber(header.subarray(100, 108)) & 0o7777;
+    if (!isSyncedPath(relative) || seen.has(relative)) {
+      await skip(size + padding);
+      continue;
+    }
+    seen.add(relative);
+    if (kind !== "file") {
+      await skip(size + padding);
+      members.push({ path: relative, kind, mode, mtime, size: 0, ...(kind === "symlink" ? { target } : {}) });
+      continue;
+    }
+    const staged = path.join(staging, String(members.length));
+    const sha256 = await writeStagedFile(staged, { path: relative, mode, mtime, size }, reader.exactly(size));
+    await skip(padding);
+    const prior = base[relative];
+    const unchanged = prior?.kind === "file" && prior.sha256 === sha256 && prior.size === size;
+    if (unchanged) await rm(staged, { force: true });
+    members.push({ path: relative, kind, mode, mtime, size, sha256, ...(unchanged ? {} : { staged }) });
+  }
+  // The rest is the archive's closing zeros.
+  while (await reader.bytes(512)) {
+    /* drain */
+  }
+  return members;
+};
+
+/**
+ * Brings the workspace to a whole save while tools may still be writing in it: every path changes only where it
+ * still holds what the last sync left there (`base`), so a file a tool wrote, changed or deleted since stays as the
+ * tool left it and is reported as kept. The archive is read to its end before the tree is touched, so one cut off
+ * changes nothing. Returns the save's own listing (what the workspace now has in sync with it, with the identity of
+ * each file in place) and the kept paths.
+ */
+export const mergeWorldExport = async (
+  root: string,
+  base: WorldIndex,
+  input: AsyncIterable<Buffer>,
+): Promise<{ index: WorldIndex; kept: string[] }> => {
+  await ensureDirectoryPath(root, STAGING);
+  const staging = path.join(absoluteWorldPath(root, STAGING), randomUUID());
+  await mkdir(staging, { mode: 0o700 });
+  try {
+    const members = await stageWorldExport(staging, base, input);
+    const exported = new Set(members.map((member) => member.path));
+    const kept: string[] = [];
+    const index: WorldIndex = {};
+    // What the save no longer has goes first (deepest first), so a folder it turned into a file is empty by then.
+    const gone = Object.keys(base)
+      .filter((entryPath) => !exported.has(entryPath) && isSyncedPath(entryPath))
+      .sort((left, right) => right.length - left.length);
+    for (const entryPath of gone) {
+      const destination = absoluteWorldPath(root, entryPath);
+      if (!(await holdsExpected(destination, base[entryPath]!))) continue;
+      const stat = await lstatOrNull(destination);
+      if (stat?.isDirectory()) await clearExpectedDirectory(destination);
+      else if (stat) await rm(destination, { force: true });
+    }
+    const placedDirectories: ExportMember[] = [];
+    for (const member of members) {
+      const { staged, path: entryPath, ...entry } = member;
+      const expected = base[entryPath] ?? null;
+      if (entry.kind === "dir") {
+        if (await placeDirectory(root, entryPath, expected, entry.mode)) placedDirectories.push(member);
+        else kept.push(entryPath);
+        index[entryPath] = entry;
+        continue;
+      }
+      const placed = await placeEntry(
+        root,
+        entryPath,
+        entry as WantedEntry,
+        expected,
+        entry.kind === "file" ? (staged ?? null) : null,
+      );
+      if (placed === "kept") kept.push(entryPath);
+      index[entryPath] = typeof placed === "object" ? { ...entry, ...placed } : entry;
+    }
+    // Folder modes and times last, deepest first: writing inside a folder moves its time.
+    for (const member of placedDirectories.reverse()) {
+      const destination = absoluteWorldPath(root, member.path);
+      if (!(await lstatOrNull(destination))?.isDirectory()) continue;
+      await chmod(destination, member.mode & 0o7777);
+      await utimes(destination, member.mtime / 1_000, member.mtime / 1_000);
+    }
+    return { index, kept };
+  } finally {
+    await removeTree(staging);
+  }
+};
 export const extractWorldTree = async (
   root: string,
   input: NodeJS.ReadableStream,
@@ -691,10 +1095,12 @@ const serve = async (root: string): Promise<void> => {
     } else if (request.op === "node-modules") {
       result = await indexWorldNodeModules(root);
     } else if (request.op === "apply") {
-      result = { applied: await applyWorldOperations(root, dataUntilEnd(frames)) };
+      result = await applyWorldOperations(root, dataUntilEnd(frames));
     } else if (request.op === "extract") {
       await extractWorldTree(root, Readable.from(dataUntilEnd(frames)));
       result = { extracted: true };
+    } else if (request.op === "merge") {
+      result = await mergeWorldExport(root, request.base, dataUntilEnd(frames));
     } else if (request.op === "read") {
       await readWorldFiles(root, request.files, (chunk) => send("D", chunk));
       result = { read: request.files.length };

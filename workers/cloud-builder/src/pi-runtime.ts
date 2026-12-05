@@ -1,4 +1,5 @@
 import { isScheduleGoneText } from "@stella/contracts/agent-waiting";
+import { CLOUD_DRIVE_VIEW_MISSING_ERROR } from "@stella/contracts/cloud-tool-home";
 import { parseHandoffTokens } from "@stella/contracts/context-handoff";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
@@ -661,6 +662,8 @@ export class PiConversationRuntime {
   #modelKey: string | undefined;
   readonly #runs = new Map<string, ActiveRun[]>();
   readonly #leases = new Map<number, Promise<AgentLease>>();
+  /** The turn each agent conversation last found its sandbox without the Drive in. */
+  readonly #driveMissing = new Map<number, string>();
   readonly #ending = new Map<string, { runs: number; ended: Promise<void>; resolve: () => void }>();
   readonly #live = new Map<string, AgentLease>();
   #brokerClaims: Promise<unknown> = Promise.resolve();
@@ -1635,6 +1638,9 @@ export class PiConversationRuntime {
       }
       return result;
     } catch (error) {
+      if (error instanceof Error && error.message === CLOUD_DRIVE_VIEW_MISSING_ERROR) {
+        this.#driveMissing.set(agentConversationId, active.turnId);
+      }
       void this.#dropLease(agentConversationId, held).catch((dropError: unknown) => this.#options.report(dropError));
       const budget = containerBudgetMessage(error);
       throw budget ? new Error(budget) : error;
@@ -1792,6 +1798,8 @@ export class PiConversationRuntime {
   }
 
   async #lease(agentConversationId: ConversationId, active: ActiveRun, context: Context): Promise<AgentLease> {
+    // Once a turn found its sandbox without the Drive, its later tool calls fail the same way instead of booting again.
+    if (this.#driveMissing.get(agentConversationId) === active.turnId) throw new Error(CLOUD_DRIVE_VIEW_MISSING_ERROR);
     const current = this.#leases.get(agentConversationId);
     if (current) {
       const held = await current;

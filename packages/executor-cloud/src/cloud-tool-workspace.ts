@@ -87,8 +87,9 @@ export type TurnDrive = {
 
 /**
  * Readies the user's drive for a task's turn: attaches to the whole-Drive view (drive-view.ts) the container mounted at
- * boot, downloading nothing. Without the view the turn refuses to run (CLOUD_DRIVE_VIEW_MISSING_ERROR): an empty drive
- * folder would pass for an empty Drive. The backend moves the task's thread to a fresh sandbox on that answer.
+ * boot, downloading nothing. Only a confirmed absent view answers CLOUD_DRIVE_VIEW_MISSING_ERROR (an empty drive folder
+ * would pass for an empty Drive; the backend moves the thread to a fresh sandbox on it); a daemon that does not answer
+ * fails the turn with a retryable error.
  */
 export const prepareTurnDrive = async (options: {
   turnId: string;
@@ -105,7 +106,8 @@ export const prepareTurnDrive = async (options: {
   });
   markTurnStep("toolFilesystemPrepared");
   const link = await attachDriveView(options.post, options.turnId);
-  if (!link) throw new Error(CLOUD_DRIVE_VIEW_MISSING_ERROR);
+  // The view is mounted but its daemon did not answer: a retry may reach it, and the thread stays on this sandbox.
+  if (!link) throw new Error("The Drive in this task's cloud sandbox did not answer, so the task did not run. Try again.");
   try {
     const [journal, pending] = await Promise.all([
       link.journal(),

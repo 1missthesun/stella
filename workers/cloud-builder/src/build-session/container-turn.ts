@@ -1,4 +1,5 @@
 import { agentIdentityText } from "@stella/contracts/agent-messaging";
+import { CLOUD_DRIVE_VIEW_MISSING_ERROR } from "@stella/contracts/cloud-tool-home";
 import { parseHandoffTokens } from "@stella/contracts/context-handoff";
 import {
   agentContainerSize,
@@ -111,6 +112,7 @@ import {
   exactTurnIdentityMatches,
   json,
   log,
+  AGENT_DRIVE_MOVE_KEY,
   nativeStateIntegrityKeyFor,
   nativeStateIntegrityKeysFor,
   nativeStateThreadHash,
@@ -201,6 +203,38 @@ export type ContainerTurnHost = Pick<
 
 const AGENT_SESSION_OPEN_DEADLINE_MS = 120_000;
 const AGENT_SESSION_STUCK_MESSAGE = "Agent container session did not settle.";
+
+/**
+ * A task whose sandbox has no whole-Drive view (the executor confirmed it) did not run. Its thread moves to a fresh
+ * sandbox once, as a stuck one does (c4906bb82b), so the next try boots there; when the sandbox it moved to has no view
+ * either, it stays and the turn just fails with CLOUD_DRIVE_VIEW_MISSING_ERROR. Nothing retries on its own, and the VM
+ * is left as it is (anything still running there drains). `agent_drive_view_missing` is the one event to count.
+ */
+const leaveSandboxWithoutDrive = async (
+  host: Pick<ContainerTurnHost, "ctx">,
+  turn: TurnRequest,
+  sandboxId: string,
+): Promise<void> => {
+  const movable =
+    turn.agentRole !== "orchestrator" &&
+    turn.threadId !== undefined &&
+    (await host.ctx.storage.get<string>(AGENT_DRIVE_MOVE_KEY)) !== sandboxId;
+  const next = movable
+    ? await moveThreadOffStuckSandbox(
+        host.ctx.storage,
+        { ownerId: turn.ownerId, threadId: turn.threadId! },
+        sandboxId,
+      ).catch(() => null)
+    : null;
+  if (next) await host.ctx.storage.put(AGENT_DRIVE_MOVE_KEY, next);
+  log("error", "agent_drive_view_missing", {
+    turnId: turn.turnId,
+    threadId: turn.threadId,
+    role: turn.agentRole ?? "agent",
+    sandbox: sandboxId.slice(0, 16),
+    next: next ? next.slice(0, 16) : null,
+  });
+};
 
 const turnWorldName = async (
   env: { DB?: D1Database },
@@ -864,6 +898,9 @@ export const runContainerAgentTurn = async (
         sessionId,
       });
       execution.assertActive();
+    }
+    if (!attempt.result.ok && attempt.result.error === CLOUD_DRIVE_VIEW_MISSING_ERROR) {
+      await leaveSandboxWithoutDrive(host, turn, sandboxId);
     }
     await completeAgentTurn(host, {
       turn,
@@ -2297,8 +2334,9 @@ export const runAgentAttempt = async (
       turnId: turn.turnId,
       attemptGeneration: turn.attemptGeneration,
       prompt: turn.prompt,
+      // Read only by executors from before the Drive view was required (their drive download). Delete once no
+      // container booted before that release can still run (MAX_IDLE_TIMEOUT_MS after it deploys).
       workspaceRestored: Boolean(args.turnStateWorkspaceRestore),
-      ...(turn.preclaimed?.driveEmpty ? { driveEmpty: true } : {}),
       nativeStateIntegrityKey,
       ...(nativeStatePreviousIntegrityKeys.length > 0
         ? { nativeStatePreviousIntegrityKeys }

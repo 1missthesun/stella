@@ -160,6 +160,10 @@ export type AttachedToolHostHandoff = Readonly<{
   turnId: string;
   attemptGeneration: number;
   threadId: string;
+  /**
+   * Required only by tool hosts from before the Drive view was required (their drive download). Delete both once no
+   * container booted before that release can still run (MAX_IDLE_TIMEOUT_MS after it deploys).
+   */
   prompt: string;
   workspaceRestored: boolean;
   turnBroker: Readonly<{ credentialsPath: string }>;

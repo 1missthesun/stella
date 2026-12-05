@@ -40,6 +40,7 @@ export const TURN_BROKER_DRIVE_PATHS = {
   files: "/api/cloud/drive/files",
   stage: "/api/cloud/drive/stage",
   delete: "/api/cloud/drive/delete",
+  /** Only executors from before the Drive view was required call this; deleted with drive.turnSync (drive.ts). */
   sync: "/api/cloud/drive/sync",
   /** A task's Drive view (the container's `stella-saves-fs drive` mount): one folder of the Drive. */
   tree: "/api/cloud/drive/tree",

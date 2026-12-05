@@ -48,6 +48,8 @@ import { startTurnExecution } from "./turn-cancellation.js";
 import { initialInstanceSize, type InstanceSize } from "./instance-size.js";
 import { issueWorldCapability } from "./world-capability.js";
 import { agentSandboxId, turnSaveKey, WORLD_ROOT, worldName } from "./workspace.js";
+import { CLOUD_DRIVE_VIEW_MISSING_ERROR } from "@stella/contracts/cloud-tool-home";
+import { DRIVE_VIEW_MOUNTED_SCRIPT } from "./sandbox-drive-view.js";
 
 export type PiComputeEnv = Pick<
   Cloudflare.Env,
@@ -242,6 +244,42 @@ const piAgentSandboxId = async (
 };
 
 /**
+ * A task runs only where the whole-Drive view is mounted (an empty drive folder would pass for an empty Drive). On a
+ * confirmed absence the thread moves to a fresh sandbox once, so its next turn boots there, and this turn fails; a probe
+ * that throws proves nothing and lets the turn on. Nothing on the VM is stopped: work already there drains.
+ */
+const requireDriveView = async (
+  host: PiComputeHost,
+  session: ExecutionSession,
+  args: { owner: PiComputeOwner; threadId: string; turnId: string; sandboxId: string },
+): Promise<void> => {
+  const probe = await session.exec(DRIVE_VIEW_MOUNTED_SCRIPT).catch(() => null);
+  if (probe?.exitCode !== 1) return;
+  const { owner, threadId, sandboxId } = args;
+  const movedKey = `piThreadDriveMovedTo:${threadId}`;
+  const pinnedKey = piAgentThreadSandboxKey(threadId);
+  let next: string | null = null;
+  if (!isSlackConversationId(owner.conversationId) && (await host.storage.get<string>(movedKey)) !== sandboxId) {
+    const fresh = await agentSandboxId(owner.ownerId, `pi:${owner.conversationId}:${threadId}:after-drive:${crypto.randomUUID()}`);
+    next = await host.storage.transaction(async (txn) => {
+      const pinned = await txn.get<string>(pinnedKey);
+      if (pinned !== undefined && pinned !== sandboxId) return null;
+      await txn.put(pinnedKey, fresh);
+      await txn.put(movedKey, fresh);
+      return fresh;
+    });
+  }
+  host.log("agent_drive_view_missing", {
+    turnId: args.turnId,
+    threadId,
+    role: "pi",
+    sandbox: sandboxId.slice(0, 16),
+    next: next ? next.slice(0, 16) : null,
+  });
+  throw new Error(CLOUD_DRIVE_VIEW_MISSING_ERROR);
+};
+
+/**
  * Puts the owner's skills in the task's ~/.stella/skills, as a desktop task has them: the skills
  * this release ships, then the user's own mirrored from their computers. A container that already
  * holds this exact set (a spare booted with it, or this thread's earlier attempt) is left alone.
@@ -364,6 +402,7 @@ export const openPiComputeLease = async (
     const session: ExecutionSession = await openAgentSession(sandbox, options);
     const openSessionMs = Math.round(performance.now() - openSessionStarted);
     context.assertActive();
+    await requireDriveView(host, session, { owner, threadId, turnId, sandboxId: target.sandboxId });
     const coldContainerStartMs = Date.now() - started;
     const restoring = Date.now();
     // normalizeToolWorkspaceRootLines runs inside worldMaterializationCommand

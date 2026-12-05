@@ -24,6 +24,9 @@ export const AGENT_CONTAINER_SIZE_KEY = "agentContainerSize";
 /** The container a thread adopted as its owner's spare; every later turn of the thread runs there too. */
 export const AGENT_THREAD_SANDBOX_KEY = "agentThreadSandbox";
 
+/** The sandbox a thread last moved to because its own had no whole-Drive view: it never moves again from there. */
+export const AGENT_DRIVE_MOVE_KEY = "agentDriveViewMovedTo";
+
 /** Exact identity of the last durably accepted turn, kept across terminal cleanup for dispatch reconciliation. */
 export const LAST_ACCEPTED_TURN_KEY = "lastAcceptedTurn";
 

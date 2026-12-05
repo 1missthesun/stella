@@ -3471,6 +3471,12 @@ type SyncFileRow = Pick<
   "path" | "r2_key" | "name" | "size_bytes" | "content_type" | "source" | "origin" | "updated_at"
 >;
 
+/**
+ * The most recent files for a turn to download, for executors from before the whole-Drive view was required (their
+ * drive-sync.ts), which a container booted before that release still runs. Delete it with `/api/cloud/drive/sync`
+ * (turn-credential-broker.ts, turn-broker.ts) once no such container can run: MAX_IDLE_TIMEOUT_MS (6 h) after that
+ * release deploys, so with the release after it.
+ */
 const turnSync = async (ctx: OwnerContext, raw: unknown): Promise<DriveSyncManifest> => {
   const input = record(raw);
   const space = spaceOf(ctx);

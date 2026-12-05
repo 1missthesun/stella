@@ -36,8 +36,9 @@ const within = <T>(run: () => Promise<T>, ms: number, late: () => T): Promise<T>
     ),
   );
 
+/** Whether the view is mounted; throws when the mount table can't be read (no proof either way). */
 export const driveViewMounted = async (mountsFile = "/proc/self/mounts"): Promise<boolean> => {
-  const mounts = await readFile(mountsFile, "utf8").catch(() => "");
+  const mounts = await readFile(mountsFile, "utf8");
   return mounts
     .split("\n")
     .some((line) => {

@@ -5492,7 +5492,8 @@ static void settleInterruptedMove() {
         if (!kept.empty()) LOG("settle: kept edits in %s%s", kept[0].c_str(), kept.size() > 1 ? " and more" : "");
         if (sk_settle_drops_journal(step, j.has_receipt)) removeApplyJournal();
     } catch (const LauncherError &e) {
-        LOG("settle: could not settle the move %s -> %s: %s", short12(j.from).c_str(), short12(j.to).c_str(),
+        LOG("settle: could not settle the move %s -> %s: %s", short12(j.from ? j.from : "").c_str(),
+            short12(j.to ? j.to : "").c_str(),
             e.message.c_str());
     }
 }

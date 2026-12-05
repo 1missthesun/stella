@@ -11,6 +11,7 @@ import type { ViewTheme } from "@stella/views/protocol";
 import { VIEW_HOST_FEATURES } from "@stella/views/protocol";
 import { latestConversationViews, supersedesConversationView, viewOwnedBy, type ConversationView, type ViewToolEvent } from "@stella/views/conversation";
 import { isViewPath, viewFileName, viewIdentityFromPath, viewKey, viewTitle } from "@stella/views/paths";
+import * as capabilityModule from "./capabilities";
 import { browserCapabilities, type RelayFetch } from "./capabilities";
 import type { ViewDriveClient } from "@stella/views/picked-files";
 import { MovableViewStorage, ViewStorageSync, backendViewStorageRemote, syncedViewId, viewSlugFromPath, type ViewStorageBackend, type ViewStorageRemote } from "@stella/views/storage-sync";
@@ -204,6 +205,8 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
     if (!entry) return;
     if (entry.waitTimer) clearTimeout(entry.waitTimer);
     entry.liveOff?.();
+    // A recording the view left running stops with it (a platform's own capabilities may have no recorder).
+    (capabilityModule as { closeBrowserView?: (viewId: string) => void }).closeBrowserView?.(entry.session.id);
     entry.session.dispose();
     entries.delete(filePath);
   };

@@ -116,8 +116,14 @@ export const VIEW_CALL_METHODS = [
   "sound.play",
   "ask", "send",
   "location",
-  // A local desktop App's own (desktop only): its helper's URL and a folder the user picks.
-  "helper.url", "pickFolder",
+  // A local desktop App's own (desktop only): its helper's URL.
+  "helper.url",
+  // Folders the user picked for the view, jailed to them (`@stella/views/folders`): pick one, the ones it was given, and the work inside one.
+  "pickFolder", "folders", "folder",
+  // The microphone (`@stella/views/recording`): a recording runs as one call whose progress carries its levels; `record.control` pauses, resumes, stops or cancels it.
+  "record", "record.control",
+  // Speech to text of a recording or an audio file, through Stella's own dictation.
+  "transcribe",
 ] as const;
 export type ViewCallMethod = (typeof VIEW_CALL_METHODS)[number];
 

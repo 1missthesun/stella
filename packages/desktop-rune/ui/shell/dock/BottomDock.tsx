@@ -465,6 +465,13 @@ const RailZoneUnderMenu = memo(function RailZoneUnderMenu({ onHover, onPress }: 
   );
 });
 
+/** Keeps what the rail's menus list live while the rail is on screen, so a menu opened or switched to has its rows on its first frame rather than after a round trip. */
+const RailMenusLive = memo(function RailMenusLive() {
+  useWorkFileEntries();
+  useIndexedViews();
+  return null;
+});
+
 /** Isolates vertical viewport resize updates to the rail's outer position wrapper so resizing the window never re-renders the rail buttons, icons, or closed popovers. */
 const LeftRailPosition = memo(function LeftRailPosition({
   hoverHeld,
@@ -680,6 +687,7 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
 
   return (
     <>
+      <RailMenusLive />
       {drawPlaces ? ownPlaces : (
       <LeftRailPosition hoverHeld={hoverHeld} onHover={onZoneHover}>
         <Surface slot="rail" as="col"
@@ -766,6 +774,8 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
         label={RAIL_MENU_LABELS[shownMenu]}
         behind={drawPlaces ? null : <RailZoneUnderMenu onHover={onZoneUnderMenuHover} onPress={closeMenuFromRail} />}
       >
+        {/* Keyed per menu and shown whole: a switch draws the new menu in the frame it lands, with nothing of the old one fading out over it. */}
+        <col key={shownMenu} w="full" grow={1} minH={0} shrink enter="none" exit="none">
         {shownMenu === "files" ? (
           <FilesPopoverBody onClose={closeMenu} />
         ) : shownMenu === "apps" ? (
@@ -779,6 +789,7 @@ export const LeftGlassRail = memo(function LeftGlassRail() {
             <WorkList section="home" embedded onPick={closeMenu} />
           </col>
         )}
+        </col>
       </Panel>
     </>
   );

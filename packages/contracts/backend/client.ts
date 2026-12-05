@@ -358,6 +358,12 @@ export class BackendClient {
     this.ensureSocket();
   }
 
+  /** What a live subscription to `view` with `args` holds right now, the value `watch` hands a new listener at once; undefined while there is none. */
+  peek<K extends ViewName>(view: K, args: ViewArgs<K>): { value: ViewResult<K> } | undefined {
+    const cached = this.subscriptions.get(subscriptionKey(view, args));
+    return cached?.hasValue ? { value: cached.value as ViewResult<K> } : undefined;
+  }
+
   read<K extends ViewName>(
     view: K,
     args: ViewArgs<K>,

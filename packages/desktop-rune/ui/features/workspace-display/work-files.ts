@@ -81,6 +81,8 @@ const sha256Hex = async (value: string): Promise<string> => {
 
 /** Digest folder per local path, kept across renders: a path's copy folder never changes. */
 const copyFolderByPath = new Map<string, string>();
+/** This computer's id once read: with it, folders already worked out are known without waiting. */
+let knownDeviceId: string | null = null;
 
 const copyFolderFor = async (deviceId: string, sourcePath: string): Promise<string> => {
   const key = deviceFileCopyDigestInput(deviceId, sourcePath);
@@ -89,6 +91,18 @@ const copyFolderFor = async (deviceId: string, sourcePath: string): Promise<stri
   const folder = deviceFileCopyDigestFolder(await sha256Hex(key));
   copyFolderByPath.set(key, folder);
   return folder;
+};
+
+/** The copy folders of these paths if every one is already worked out, so a list that mounts again has them on its first frame. */
+const knownCopyFolders = (pathsKey: string): ReadonlySet<string> | null => {
+  if (!knownDeviceId) return null;
+  const folders = new Set<string>();
+  for (const filePath of pathsKey.split("\0")) {
+    const folder = copyFolderByPath.get(deviceFileCopyDigestInput(knownDeviceId, filePath));
+    if (!folder) return null;
+    folders.add(folder);
+  }
+  return folders;
 };
 
 const isComputerPath = (filePath: string | undefined): filePath is string =>
@@ -103,23 +117,25 @@ const useOwnCopyFolders = (localEntries: readonly FileEntry[], needed: boolean):
     for (const entry of localEntries) if (isComputerPath(entry.filePath)) unique.add(entry.filePath);
     return [...unique].sort().join("\0");
   }, [localEntries, needed]);
-  const [folders, setFolders] = useState<ReadonlySet<string>>(NO_FOLDERS);
+  const known = useMemo(() => (pathsKey ? knownCopyFolders(pathsKey) : null), [pathsKey]);
+  const [folders, setFolders] = useState<ReadonlySet<string>>(() => known ?? NO_FOLDERS);
 
   useEffect(() => {
-    if (!pathsKey) return;
+    if (!pathsKey || known) return;
     let live = true;
     void (async () => {
       const deviceId = await getDeviceIdOrNull();
       if (!deviceId) return;
+      knownDeviceId = deviceId;
       const next = new Set(await Promise.all(pathsKey.split("\0").map((filePath) => copyFolderFor(deviceId, filePath))));
       if (live) setFolders(next);
     })().catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [pathsKey]);
+  }, [pathsKey, known]);
 
-  return pathsKey ? folders : NO_FOLDERS;
+  return pathsKey ? (known ?? folders) : NO_FOLDERS;
 };
 
 export function useWorkFileEntries(): readonly WorkFileEntry[] {

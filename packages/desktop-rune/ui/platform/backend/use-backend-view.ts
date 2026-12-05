@@ -43,24 +43,38 @@ export function useBackendView<K extends ViewName>(
       argsJson === null ? "skip" : (JSON.parse(argsJson) as ViewArgs<K>),
     [argsJson],
   );
-  const [state, setState] = useState<BackendViewState<ViewResult<K>>>(LOADING);
+  // A view another part of the window already watches is known now: show it on the first frame rather than
+  // a loading one, as the watch would hand it over at once anyway.
+  const [state, setState] = useState<BackendViewState<ViewResult<K>>>(() => {
+    if (stableArgs === "skip") return LOADING;
+    const known = backendClient.peek(view, stableArgs);
+    return known ? { status: "ready", value: known.value, error: undefined, valueFor: argsJson ?? undefined } : LOADING;
+  });
   const subscribedEpoch = useRef(epoch);
   const keepPreviousValue = options.keepPreviousValue === true;
 
   useEffect(() => {
     const sameAccount = subscribedEpoch.current === epoch;
     subscribedEpoch.current = epoch;
-    setState((previous) =>
-      keepPreviousValue && sameAccount && stableArgs !== "skip"
-        ? { status: "loading", value: previous.value, error: undefined, ...(previous.valueFor !== undefined ? { valueFor: previous.valueFor } : {}) }
-        : LOADING,
-    );
+    // A known value comes from the watch below before anything draws, so it isn't put back to loading first.
+    if (stableArgs === "skip" || !backendClient.peek(view, stableArgs)) {
+      setState((previous) =>
+        keepPreviousValue && sameAccount && stableArgs !== "skip"
+          ? { status: "loading", value: previous.value, error: undefined, ...(previous.valueFor !== undefined ? { valueFor: previous.valueFor } : {}) }
+          : LOADING,
+      );
+    }
     if (stableArgs === "skip") return;
     const valueFor = stableStringify(stableArgs);
     return backendClient.watch(
       view,
       stableArgs,
-      (value) => setState({ status: "ready", value, error: undefined, valueFor }),
+      (value) =>
+        setState((previous) =>
+          previous.status === "ready" && previous.value === value && previous.valueFor === valueFor
+            ? previous
+            : { status: "ready", value, error: undefined, valueFor },
+        ),
       (error) =>
         setState((previous) => ({
           status: "error",

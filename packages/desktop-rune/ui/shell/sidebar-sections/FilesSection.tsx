@@ -397,6 +397,8 @@ function WorkListBody({
           <Icon icon={Icons.stella.Search} size={15} strokeWidth={1.75} color={tk.c.textMuted} />
           <input
             id={SEARCH_INPUT_ID}
+            // A field doesn't take `enter="none"` from the menu around it: without its own it fades in after the rest.
+            enter="none"
             grow={1}
             minW={0}
             h={28}

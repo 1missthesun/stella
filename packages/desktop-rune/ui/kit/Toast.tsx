@@ -1,6 +1,6 @@
 import { Surface } from "../looks/seams";
 import { useState, useSyncExternalStore } from "react";
-import { fontSize, look, radius, useTokens, derive } from "../theme";
+import { fontSize, layer, look, radius, useTokens, derive } from "../theme";
 import { useT } from "../i18n";
 import { Button, ButtonSpinner, IconButton } from "./Button";
 import { Icon, Icons } from "./icons";
@@ -75,7 +75,7 @@ export function ToastRegion({ top = 48 }: { top?: number }) {
   const list = useSyncExternalStore(subscribe, () => toasts);
   if (list.length === 0) return null;
   return (
-    <Surface slot="toast.region" as="col" id="toast-region" fixed absolute={{ top, right: 16 }} raise={1000} w={400} maxW="100%" gap={8}>
+    <Surface slot="toast.region" as="col" id="toast-region" fixed absolute={{ top, right: 16 }} raise={layer.toast} w={400} maxW="100%" gap={8}>
       {list.map((t) => (
         <ToastItem key={t.id} toast={t} onClose={() => dismissToast(t.id)} />
       ))}

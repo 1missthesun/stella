@@ -1,6 +1,7 @@
 import { Surface } from "../looks/seams";
 import { createContext, isValidElement, useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { DismissLayer } from "./dismiss-layer";
+import { OverlayFloor, useOverlayRaise } from "./overlay-floor";
 import { MenuSwitchTargets, useMenuAnchor, useMenuTriggerPress } from "./menu-switch";
 import { AppModeScope, derive, font, fontSize, layer, look, mix, radius, type Tokens, useTokens } from "../theme";
 import { MENU_GLASS_RADIUS, menuGlass, POPOVER_GLASS_RADIUS } from "./menu-glass";
@@ -105,13 +106,14 @@ function MenuPanel(props: MenuPanelProps) {
 function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, maxH, matchTriggerWidth, returnFocus, livePages, replace, close, children }: MenuPanelProps) {
   const t = useTokens();
   const entry = useMenuEntryFocus();
+  const raise = useOverlayRaise(layer.menu);
   return (
     <Surface slot="menu" as="col"
       id={`${id}-content`}
       role="menu"
       dir="ltr"
       anchor={{ to: triggerId, side, align, gap: sideOffset, fit: matchTriggerWidth }}
-      raise={layer.menu}
+      raise={raise}
       modal={{ clickOutside: true, returnFocus, livePages }}
       onDismiss={close}
       focusGroup
@@ -124,7 +126,9 @@ function MenuPanelGlass({ id, triggerId, side, align, sideOffset, minW, maxW, ma
     >
       <MenuSwitchTargets self={triggerId} close={close} />
       <col w="full" minH={0} shrink scrollY>
-        <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
+        <OverlayFloor.Provider value={raise}>
+          <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
+        </OverlayFloor.Provider>
       </col>
     </Surface>
   );
@@ -398,13 +402,14 @@ export function Popover({ id, open, onOpenChange, trigger, anchorTo, side = "bot
 
 function PopoverGlass({ id, triggerId, side, align, sideOffset, width, maxH, padded, pad, label, close, children }: { id: string; triggerId: string; side: Side; align: Align; sideOffset: number; width?: number; maxH?: number; padded: boolean; pad?: number; label?: string; close: () => void; children: ReactNode }) {
   const g = menuGlass(useTokens());
+  const raise = useOverlayRaise(layer.popover);
   return (
     <Surface slot="popover" as="col"
       id={`${id}-content`}
       role="dialog"
       label={label}
       anchor={{ to: triggerId, side, align, gap: sideOffset }}
-      raise={layer.popover}
+      raise={raise}
       modal={POPOVER_MODAL}
       onDismiss={close}
       w={width}
@@ -420,7 +425,9 @@ function PopoverGlass({ id, triggerId, side, align, sideOffset, width, maxH, pad
       pad={pad ?? (padded ? 12 + 1 : 1)}
     >
       <MenuSwitchTargets self={triggerId} close={close} />
-      <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
+      <OverlayFloor.Provider value={raise}>
+        <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
+      </OverlayFloor.Provider>
     </Surface>
   );
 }

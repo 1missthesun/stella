@@ -3,6 +3,7 @@ import type { TableAction } from "../../host/rune-jsx/props";
 import { derive, fontSize, layer, mix, type Tokens, useTokens } from "../theme";
 import { systemFontFamily } from "../theme/system-font";
 import { engine } from "./engine";
+import { useOverlayRaise } from "./overlay-floor";
 import { markdownStyle } from "./Markdown";
 import { tableWidthStyle } from "./markdown-table-width";
 import { STREAMDOWN_ICON as ICON } from "./streamdown-icons";
@@ -89,6 +90,7 @@ const downloadTable = (t: Table, f: Format) => engine.saveText(f === "csv" ? `ï»
 type Menu = { kind: "copy" | "download"; anchor: string; rect?: TableAction["rect"] };
 
 function FormatMenu({ id, menu, table, onClose, onCopied }: { id: string; menu: Menu; table: Table; onClose: () => void; onCopied: () => void }) {
+  const raise = useOverlayRaise(layer.menu);
   const t = useTokens();
   const c = t.c;
   const formats = menu.kind === "copy" ? COPY_FORMATS : DOWNLOAD_FORMATS;
@@ -103,7 +105,7 @@ function FormatMenu({ id, menu, table, onClose, onCopied }: { id: string; menu: 
         id={`${id}-menu`}
         role="menu"
         anchor={{ to: menu.anchor, side: "bottom", align: "end", gap: 4 }}
-        raise={layer.menu}
+        raise={raise}
         modal={{ clickOutside: true }}
         onDismiss={onClose}
         focusGroup

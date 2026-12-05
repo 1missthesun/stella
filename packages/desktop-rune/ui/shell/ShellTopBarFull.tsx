@@ -13,7 +13,7 @@ import { WindowControls } from "./WindowControls";
 import { TopBarScheduleControl } from "./topbar/TopBarUtilityControls";
 import { ShellTopBarStellaBubble } from "./topbar/ShellTopBarStellaBubble";
 import { chromeGlass, GlassSheen } from "./glass";
-import { useTokens } from "../theme";
+import { layer, useTokens } from "../theme";
 import type { BoxProps } from "../../host/rune-jsx/props";
 
 const CAPSULE_H = 32;
@@ -79,7 +79,7 @@ const ArrangedTopBar = memo(function ArrangedTopBar({
   if (!arrange) return null;
   const frame = layout?.topBarFrame ?? { absolute: { left: 0, top: 0, right: 0 }, h: SHELL_TOPBAR_HEIGHT, windowDrag: true };
   return (
-    <row id="shell-topbar-full" raise={80} {...frame}>
+    <row id="shell-topbar-full" raise={layer.chrome} {...frame}>
       {arrange({
         start: <TopBarLeftControls isMac={isMac} />,
         center: <ShellTopBarStellaBubble />,
@@ -122,7 +122,7 @@ export const ShellTopBarFull = memo(function ShellTopBarFull({ onSignIn }: { onS
       h={SHELL_TOPBAR_HEIGHT}
       align="center"
       justify="between"
-      raise={80}
+      raise={layer.chrome}
       windowDrag
     >
       {/* The sides split the room equally but never below their controls: in a narrow window the

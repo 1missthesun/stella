@@ -3,6 +3,7 @@ import { font, fontSize, layer, look, mix, radius, useTokens } from "../theme";
 import { DISABLED_OPACITY } from "./Button";
 import { Icon, Icons } from "./icons";
 import { FIELD_H, fieldLook } from "./TextField";
+import { useOverlayRaise } from "./overlay-floor";
 
 type Segment = "hour" | "minute" | "period";
 const SEGMENTS: Segment[] = ["hour", "minute", "period"];
@@ -41,6 +42,7 @@ export function TimeInput({ id, value, onValueChange, label, disabled }: TimeInp
   const [focus, setFocus] = useState<Segment | null>(null);
   const [typed, setTyped] = useState("");
   const [open, setOpen] = useState(false);
+  const pickerRaise = useOverlayRaise(layer.popover);
   const time = parse(value);
   const h12 = time ? time.h % 12 || 12 : null;
   const period = time ? (time.h < 12 ? "AM" : "PM") : null;
@@ -127,7 +129,7 @@ export function TimeInput({ id, value, onValueChange, label, disabled }: TimeInp
         <Icon icon={Icons.stella.Clock} size={14} color={c.textWeak} />
       </box>
       {open ? (
-        <row anchor={{ to: `${base}-picker`, side: "bottom", align: "end", gap: 4 }} raise={layer.popover} modal={{ clickOutside: true }} onDismiss={() => setOpen(false)} fill={c.popover} border={c.border} radius={radius.md} shadows={t.shadow.lg} pad={5} gap={2} h={220}>
+        <row anchor={{ to: `${base}-picker`, side: "bottom", align: "end", gap: 4 }} raise={pickerRaise} modal={{ clickOutside: true }} onDismiss={() => setOpen(false)} fill={c.popover} border={c.border} radius={radius.md} shadows={t.shadow.lg} pad={5} gap={2} h={220}>
           <TimeColumn values={Array.from({ length: 12 }, (_, i) => pad(i + 1))} selected={h12 === null ? null : pad(h12)} onPick={(v) => set((+v % 12) + ((time?.h ?? 0) >= 12 ? 12 : 0), time?.m ?? 0)} />
           <TimeColumn values={Array.from({ length: 60 }, (_, i) => pad(i))} selected={time ? pad(time.m) : null} onPick={(v) => set(time?.h ?? 0, +v)} />
           <TimeColumn values={["AM", "PM"]} selected={period} onPick={(v) => set(((time?.h ?? 0) % 12) + (v === "PM" ? 12 : 0), time?.m ?? 0)} />

@@ -1,6 +1,7 @@
 import { Surface } from "../looks/seams";
 import { useCallback, useRef, type ReactNode } from "react";
-import { font, fontSize, look, radius, useTokens } from "../theme";
+import { fixed, font, fontSize, layer, look, radius, useTokens } from "../theme";
+import { OverlayFloor, useOverlayRaise } from "./overlay-floor";
 import { useT } from "../i18n";
 import { IconButton } from "./Button";
 import { Icon, Icons } from "./icons";
@@ -36,8 +37,8 @@ export type DialogProps = {
 };
 
 /** A window-covering scrim that fades in (desktop-ui's dialog and lightbox overlays). */
-export function Scrim({ id, color, onPress }: { id: string; color: string; onPress?: () => void }) {
-  return <box id={id} fixed inset={0} raise={50} fill={color} enter={SCRIM_ENTER} exit={SCRIM_EXIT} onPress={onPress} />;
+export function Scrim({ id, color, raise = layer.dialog, onPress }: { id: string; color: string; raise?: number; onPress?: () => void }) {
+  return <box id={id} fixed inset={0} raise={raise} fill={color} enter={SCRIM_ENTER} exit={SCRIM_EXIT} onPress={onPress} />;
 }
 
 /**
@@ -50,12 +51,13 @@ export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
   const close = useCallback(() => onOpenChangeRef.current(false), []);
+  const raise = useOverlayRaise(layer.dialog);
   if (!open) return null;
   const s = SIZES[size];
   return (
     <>
-      <Scrim id={`${id}-scrim`} color={t.c.scrim} />
-      <col id={`${id}-layer`} fixed inset={0} raise={51} center pad={8} onPress={closeOnBackdrop ? close : undefined}>
+      <Scrim id={`${id}-scrim`} color={t.c.scrim} raise={raise} />
+      <col id={`${id}-layer`} fixed inset={0} raise={raise + 1} center pad={8} onPress={closeOnBackdrop ? close : undefined}>
         <col id={`${id}-container`} w={s.w} maxW="100%" h={fit ? undefined : s.h} maxH="100%" align="center" justify="start">
           <Surface slot="dialog" as="col" variant={size}
             id={id}
@@ -82,7 +84,9 @@ export function Dialog({ id, open, onOpenChange, size = "md", fit = false, label
             exit={instant ? undefined : DIALOG_EXIT}
             onPress={NOOP}
           >
-            <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
+            <OverlayFloor.Provider value={raise + 1}>
+              <DismissLayer.Provider value={close}>{children}</DismissLayer.Provider>
+            </OverlayFloor.Provider>
           </Surface>
         </col>
       </col>
@@ -138,11 +142,12 @@ export function ImageLightbox({ id, open, onOpenChange, src, alt, referrer }: Im
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
   const close = useCallback(() => onOpenChangeRef.current(false), []);
+  const raise = useOverlayRaise(layer.lightbox);
   if (!open) return null;
   return (
     <>
-      <Scrim id={`${id}-scrim`} color="#0000008c" />
-      <col id={`${id}-layer`} fixed inset={0} raise={61} center pad={40} onPress={close}>
+      <Scrim id={`${id}-scrim`} color={fixed.shade(0.55)} raise={raise} />
+      <col id={`${id}-layer`} fixed inset={0} raise={raise + 1} center pad={40} onPress={close}>
         <box
           id={id}
           role="dialog"

@@ -711,6 +711,10 @@ export const bodyForUpstream = (
   }
   delete (body as Record<string, unknown>).agentType;
   delete body.service_tier;
+  // The gateway alone picks the model and its fallbacks: OpenRouter would otherwise try a
+  // caller's `models` list (or `route: "fallback"`) itself, past Stella's routing rules and price.
+  delete body.models;
+  delete body.route;
   if (provider === "google") {
     delete body.model;
   }

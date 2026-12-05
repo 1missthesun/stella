@@ -141,7 +141,8 @@ export function useChatScrollManagement({
   // tree and its id, React's `useId` counting as the same id from mount to mount (engine swap_view.rs).
   // A module-level counter gave the remounted list a new id, so after an update the chat was never put
   // back: a reader higher up landed at the end, or the restore could go to another list that took the old id.
-  const scrollId = `chat-scroll-${useId()}`;
+  // The surface keeps the main chat and a focus view apart: their `useId`s read as the same id to the engine.
+  const scrollId = `chat-scroll-${surface}-${useId()}`;
   const metricsRef = useRef<Metrics | null>(null);
   const paginationGateRef = useRef(new ChatHistoryPaginationGate());
   const newerPaginationGateRef = useRef(new ChatHistoryPaginationGate("end"));

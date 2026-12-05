@@ -9,6 +9,9 @@ export const DEMO_RADIUS = radius["2xl"];
 export const DETAIL_WIDTH = 600;
 export const RAIL_WIDTH = 252;
 export const DETAIL_PADDING = 48;
+/** The space between demos side by side, and the narrowest a demo gets before they stack instead. */
+export const GALLERY_GAP = 14;
+export const GALLERY_MIN_TILE = 240;
 
 export const useWhatsNew = sheet((c) => ({
     whatsNew: { grow: 1, shrink: true, minH: 0, w: "full" },
@@ -21,16 +24,29 @@ export const useWhatsNew = sheet((c) => ({
   whatsNewItemTitleActive: { color: c.selectText, hoverColor: c.selectText },
   whatsNewItemDate: { ...body(fontSize.sm, font.sansWeight, 1.35), color: c.textWeak, maxLines: 2, truncate: true },
   whatsNewItemDateActive: { color: mixOklch(c.selectText, 62, "transparent") },
-  // The chosen day: its releases together, newest first, a short hairline between them.
-  whatsNewPane: { grow: 1, shrink: true, minW: 0, minH: 0, pt: 44, pb: 40, px: DETAIL_PADDING, scrollY: true },
-  whatsNewDetail: { maxW: DETAIL_WIDTH, w: "full" },
-  whatsNewDayTitle: { mb: 26, ...look(fontSize["2xl"], 600, { em: -0.03, lh: 1.2, family: font.display }), color: c.textStrong, role: "heading", balance: true },
-  whatsNewDivider: { w: 72, h: 1, my: 30, fill: c.borderWeak },
+  // The chosen day: its releases together, newest first, a full-width hairline between them. Each
+  // reads like a short post: its date and title, its features (a heading, what changed, the demo under
+  // it), the other highlights as a list, the rest behind a toggle.
+  whatsNewPane: { grow: 1, shrink: true, minW: 0, minH: 0, pt: 44, pb: 56, px: DETAIL_PADDING, scrollY: true },
+  whatsNewDetail: { maxW: DETAIL_WIDTH, w: "full", selfAlign: "center" },
+  whatsNewDivider: { w: "full", h: 1, mt: 44, mb: 40, fill: c.borderWeak },
   whatsNewRelease: { gap: 0 },
-  whatsNewReleaseTime: { mb: 4, ...body(fontSize.sm), color: c.textWeak },
-  whatsNewReleaseTitle: { mb: 14, ...look(fontSize.lg, 600, { em: -0.01, lh: 1.35, family: systemFontFamily() }), color: c.textStrong, role: "heading", balance: true },
+  whatsNewReleaseHead: { gap: 6, mb: 26 },
+  whatsNewReleaseTime: { ...body(fontSize.sm, 500, 1.4), color: c.textWeak },
+  whatsNewReleaseTitle: { ...look(fontSize["3xl"], 650, { em: -0.025, lh: 1.2, family: font.display }), color: c.textStrong, role: "heading", balance: true },
+  // Features: the note's words, then its demo right under them; generous space between one feature
+  // and the next, so each heading clearly owns the demo below it.
+  whatsNewFeatures: { w: "full", gap: 40, mb: 40 },
+  whatsNewFeature: { gap: 0 },
+  whatsNewFeatureTitle: { mb: 5, ...look(fontSize.lg, 600, { em: -0.012, lh: 1.35, family: systemFontFamily() }), color: c.textStrong, role: "heading", balance: true },
+  whatsNewFeatureText: { mb: 16, ...body(fontSize.md, font.sansWeight, 1.55), color: c.textBase },
+  whatsNewFeatureLead: { mb: 16, ...body(fontSize.md, 500, 1.55), color: c.textStrong },
   // A release demo: 16:10, the page's own background behind it while it loads.
-  whatsNewDemo: { w: "full", aspect: 16 / 10, mb: 26, radius: DEMO_RADIUS, clip: DEMO_RADIUS, fill: c.background, border: c.borderWeak },
+  whatsNewDemo: { w: "full", aspect: 16 / 10, radius: DEMO_RADIUS, clip: DEMO_RADIUS, fill: c.background, border: c.borderWeak },
+  // Demos no note names, under the title: side by side in pairs, each described under it.
+  whatsNewGallery: { gap: 22, mb: 30 },
+  whatsNewGalleryItem: { gap: 9 },
+  whatsNewCaption: { ...body(fontSize.sm, font.sansWeight, 1.45), color: c.textWeak, maxLines: 3, truncate: true },
   whatsNewNotesHighlights: { gap: 14 },
   whatsNewNotesMore: { gap: 9 },
   whatsNewNote: { pl: 18, w: "full" },
@@ -38,7 +54,7 @@ export const useWhatsNew = sheet((c) => ({
   whatsNewNoteMoreText: { ...body(fontSize.base, font.sansWeight, 1.55), color: c.textBase, w: "full" },
   whatsNewDotHighlight: { absolute: { left: 2, top: Math.round(fontSize.md * 0.62) }, w: 5, h: 5, radius: radius.full, fill: c.textWeak },
   whatsNewDotMore: { absolute: { left: 2, top: Math.round(fontSize.base * 0.68) }, w: 4, h: 4, radius: radius.full, fill: c.textWeak, opacity: 0.7 },
-  whatsNewMore: { mt: 12, w: "full" },
+  whatsNewMore: { mt: 18, w: "full" },
   whatsNewMoreToggle: { selfAlign: "start", align: "center", gap: 6, py: 4, px: 6, ml: -6, radius: radius.sm, hover: mixOklch(c.foreground, 5, "transparent"), focusRing: { width: 2, offset: 0, color: mixOklch(c.ring, 50, "transparent"), radius: radius.sm } },
   whatsNewMoreTitle: { ...body(fontSize.sm, 600), color: c.textBase },
   whatsNewMoreCount: { ...body(fontSize.sm), color: c.textWeak },

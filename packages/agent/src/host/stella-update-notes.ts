@@ -72,7 +72,7 @@ export const createStellaUpdateNotes = (options: {
       const { stellaReleases } = await import("@stella/contracts/stella-releases");
       const entry = stellaReleases.find((candidate) => candidate.release === release);
       return entry?.highlights
-        ?.map((note) => (typeof note === "string" ? note : `${note.product}: ${note.text}`))
+        ?.map((note) => (typeof note === "string" ? note : note.product ? `${note.product}: ${note.text}` : note.text))
         .slice(0, MAX_HIGHLIGHTS);
     } catch {
       return undefined;

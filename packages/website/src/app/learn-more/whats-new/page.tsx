@@ -3,14 +3,18 @@ import {
   noteProduct,
   releaseAnchor,
   noteText,
+  noteTitle,
   releaseDayAnchor,
   releaseDayLabel,
   releaseDays,
   releaseDemoUrl,
   releaseHeadline,
   releaseKey,
+  releaseLayout,
   stellaReleases,
   type StellaRelease,
+  type StellaReleaseDemo,
+  type StellaReleaseFeature,
   type StellaReleaseNote,
 } from "@stella/contracts/stella-releases";
 import Link from "next/link";
@@ -29,8 +33,10 @@ export const metadata: Metadata = {
 
 /**
  * A demo's first frame (whats-new-demos/posters.ts), shown under its frame until the page inside
- * paints the same frame; a few-dozen-pixel copy inlined under it is there from the first paint. Below the scene's narrowBelow the demo lays out its narrow window, so the
- * frame turns square and shows the phone poster; reduced motion opens on the held frame instead.
+ * paints the same frame; a few-dozen-pixel copy inlined under it is there from the first paint. Below
+ * the scene's narrowBelow (measured on the demo's own box, `.media`) the demo lays out its narrow
+ * window, so the frame turns square and shows the phone poster; reduced motion opens on the held frame
+ * instead.
  */
 const DEMO_SCENES: Record<string, { narrowBelow: number; tiny?: Record<string, string | undefined> }> = posterManifest.scenes;
 const POSTER_VARIANTS = ["wide-full", "wide-reduce", "phone-full", "phone-reduce"] as const;
@@ -73,6 +79,33 @@ function DemoPosters({ id }: { id: string }) {
 
 const PRODUCT_LABEL = { Mobile: "Phone", Launcher: "Installer", Backend: "Cloud" } as const;
 
+function Demo({ demo }: { demo: StellaReleaseDemo }) {
+  return (
+    <div className={w.media}>
+      <figure className={w.demo} data-demo={demo.id}>
+        <DemoPosters id={demo.id} />
+        <iframe src={releaseDemoUrl(demo, { origin: "" })} title={demo.label} loading="lazy" tabIndex={-1} />
+      </figure>
+    </div>
+  );
+}
+
+/** A change with its demo: a short heading, what changed, then the demo playing right under it. */
+function Feature({ feature }: { feature: StellaReleaseFeature }) {
+  const title = noteTitle(feature.note);
+  const product = noteProduct(feature.note);
+  return (
+    <section className={w.feature}>
+      {title ? <h4 className={w.featureTitle}>{title}</h4> : null}
+      <p className={title ? w.featureText : w.featureLead}>
+        {product ? <span className={w.product}>{PRODUCT_LABEL[product]}</span> : null}
+        {noteText(feature.note)}
+      </p>
+      <Demo demo={feature.demo} />
+    </section>
+  );
+}
+
 function ChangeRow({ item }: { item: StellaReleaseNote }) {
   const product = noteProduct(item);
   return (
@@ -83,9 +116,13 @@ function ChangeRow({ item }: { item: StellaReleaseNote }) {
   );
 }
 
+/**
+ * One release, read like a short post: its title and time, each change that has a demo as a feature
+ * (its words, then the demo under them), the other highlights, and the rest behind a toggle. Demos no
+ * note names sit together under the title, side by side where there's room.
+ */
 function Release({ entry }: { entry: StellaRelease }) {
-  const highlights = entry.highlights ?? [];
-  const more = entry.more ?? [];
+  const { gallery, features, highlights, more } = releaseLayout(entry);
   return (
     <li id={releaseAnchor(entry)} className={w.entry}>
       <div className={w.entryHead}>
@@ -96,12 +133,23 @@ function Release({ entry }: { entry: StellaRelease }) {
           </span>
         ) : null}
       </div>
-      {(entry.demos ?? []).map((demo) => (
-        <figure key={demo.id} className={w.demo} data-demo={demo.id}>
-          <DemoPosters id={demo.id} />
-          <iframe src={releaseDemoUrl(demo, { origin: "" })} title={demo.label} loading="lazy" tabIndex={-1} />
-        </figure>
-      ))}
+      {gallery.length > 0 ? (
+        <div className={w.gallery} data-count={gallery.length}>
+          {gallery.map((demo) => (
+            <div key={demo.id} className={w.galleryItem}>
+              <Demo demo={demo} />
+              {gallery.length > 1 ? <p className={w.caption}>{demo.label}</p> : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {features.length > 0 ? (
+        <div className={w.features}>
+          {features.map((feature) => (
+            <Feature key={feature.demo.id} feature={feature} />
+          ))}
+        </div>
+      ) : null}
       {highlights.length > 0 ? (
         <ul className={w.highlights}>
           {highlights.map((item, idx) => (
@@ -112,7 +160,7 @@ function Release({ entry }: { entry: StellaRelease }) {
       {more.length > 0 ? (
         <details className={w.more}>
           <summary>
-            <span>{highlights.length > 0 ? "More in this release" : "What changed"}</span>
+            <span>{highlights.length > 0 || features.length > 0 ? "More in this release" : "What changed"}</span>
             <span className={w.count}>{more.length}</span>
             <i className={w.icon} aria-hidden="true" />
           </summary>

@@ -1,6 +1,7 @@
 import {
   noteProduct,
   noteText,
+  noteTitle,
   releaseDayLabel,
   releaseDays,
   stellaReleases,
@@ -254,7 +255,9 @@ function renderWhatsNew(): string {
 
   const formatItem = (item: StellaReleaseNote): string => {
     const product = noteProduct(item);
-    return product ? `- [${product}] ${noteText(item)}` : `- ${noteText(item)}`;
+    const title = noteTitle(item);
+    const text = title ? `${title}: ${noteText(item)}` : noteText(item);
+    return product ? `- [${product}] ${text}` : `- ${text}`;
   };
 
   for (const day of releaseDays(stellaReleases)) {

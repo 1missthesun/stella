@@ -1,6 +1,17 @@
 export type StellaReleaseProduct = "Launcher" | "Mobile" | "Backend";
 
-export type StellaReleaseNote = string | { text: string; product: StellaReleaseProduct };
+/**
+ * One line of a release. A plain string is the usual case; the object form adds what a line can carry:
+ * - `product`: the part of Stella it's about when that isn't the app itself.
+ * - `demo`: the id of the release demo (in its `demos`) that shows this change. The note and its demo
+ *   are laid out together as one feature (the demo right under its words), so a release with several
+ *   demos reads as a short story instead of a stack of videos above a list. A note in `more` that
+ *   names a demo moves up into the release's features.
+ * - `title`: a short name for that feature ("Cloud tasks in two seconds"), its heading.
+ */
+export type StellaReleaseNote =
+  | string
+  | { text: string; product?: StellaReleaseProduct; title?: string; demo?: string };
 
 /**
  * A short animated demo of a release, drawn in code from Stella's real interface. Each one is a small
@@ -103,7 +114,56 @@ export const noteText = (note: StellaReleaseNote): string =>
   typeof note === "string" ? note : note.text;
 
 export const noteProduct = (note: StellaReleaseNote): StellaReleaseProduct | null =>
-  typeof note === "string" ? null : note.product;
+  typeof note === "string" ? null : (note.product ?? null);
+
+/** A feature note's short heading, when it has one. */
+export const noteTitle = (note: StellaReleaseNote): string | null =>
+  typeof note === "string" ? null : (note.title ?? null);
+
+/** One change shown with its demo: the note's words, then the demo playing under them. */
+export type StellaReleaseFeature = { note: StellaReleaseNote; demo: StellaReleaseDemo };
+
+/**
+ * How a release reads on screen: the notes that come with a demo as features (highlights first, then
+ * any from `more`), demos no note names together under the title (`gallery`), then the remaining
+ * highlights and the rest. With `demos: false` (where demos can't play) every note stays where it
+ * was written and nothing is a feature.
+ */
+export type StellaReleaseLayout = {
+  gallery: StellaReleaseDemo[];
+  features: StellaReleaseFeature[];
+  highlights: StellaReleaseNote[];
+  more: StellaReleaseNote[];
+};
+
+export const releaseLayout = (release: StellaRelease, options: { demos?: boolean } = {}): StellaReleaseLayout => {
+  const highlights = release.highlights ?? [];
+  const more = release.more ?? [];
+  // One demo per id (the first), so a repeated id never shows twice.
+  const byId = new Map<string, StellaReleaseDemo>();
+  for (const demo of options.demos === false ? [] : (release.demos ?? [])) if (!byId.has(demo.id)) byId.set(demo.id, demo);
+  const demos = [...byId.values()];
+  if (demos.length === 0) return { gallery: [], features: [], highlights: [...highlights], more: [...more] };
+  const claimed = new Set<string>();
+  const features: StellaReleaseFeature[] = [];
+  const split = (notes: readonly StellaReleaseNote[]) =>
+    notes.filter((note) => {
+      const id = typeof note === "string" ? undefined : note.demo;
+      const demo = id === undefined || claimed.has(id) ? undefined : byId.get(id);
+      if (!demo) return true;
+      claimed.add(demo.id);
+      features.push({ note, demo });
+      return false;
+    });
+  const restHighlights = split(highlights);
+  const restMore = split(more);
+  return {
+    gallery: demos.filter((demo) => !claimed.has(demo.id)),
+    features,
+    highlights: restHighlights,
+    more: restMore,
+  };
+};
 
 const utcDate = (iso: string) => {
   const [year = 1970, month = 1, day = 1] = iso.split("-").map(Number);
@@ -285,8 +345,21 @@ export const stellaReleases: readonly StellaRelease[] = [
       { id: "local-dictation", label: "Dictating in the message box; pressing stop puts the words in the box 121 ms later, transcribed on this computer." },
     ],
     highlights: [
-      "Cloud tasks now start in about 2 seconds with a clean workspace. Each task keeps its own files between turns, and earlier tasks' files stay searchable for 30 days after last use; keep anything permanent in Drive.",
-      "The desktop draws with less work on your graphics card, opens views up to 10 times faster, and handles big files, PDFs and long chats with far less memory.",
+      {
+        title: "Cloud tasks in two seconds",
+        text: "Cloud tasks now start in about 2 seconds with a clean workspace. Each task keeps its own files between turns, and earlier tasks' files stay searchable for 30 days after last use; keep anything permanent in Drive.",
+        demo: "cloud-start",
+      },
+      {
+        title: "Views open up to 10 times faster",
+        text: "The desktop draws with less work on your graphics card, opens views up to 10 times faster, and handles big files, PDFs and long chats with far less memory.",
+        demo: "view-speed",
+      },
+      {
+        title: "Dictation on your computer",
+        text: "Dictation is transcribed on this computer, so your words are in the message box a split second after you press stop.",
+        demo: "local-dictation",
+      },
       "No more pause after Start chatting, and on Hyprland the window keeps its layout while you resize it.",
     ],
     more: [
@@ -462,7 +535,11 @@ export const stellaReleases: readonly StellaRelease[] = [
     tags: ["Files", "Fixes"],
     highlights: [
       "Every file in the viewer has one Download and one Share, Drive files included.",
-      "A Drive folder linked in chat opens with everything in it, however many files it holds.",
+      {
+        title: "Everything in a Drive folder",
+        text: "A Drive folder linked in chat opens with everything in it, however many files it holds.",
+        demo: "drive-folder",
+      },
       "On Linux, read-aloud starts speaking as soon as the first words arrive.",
     ],
     demos: [
@@ -499,7 +576,11 @@ export const stellaReleases: readonly StellaRelease[] = [
       "Tasks in the cloud start working several seconds sooner.",
       "Menus and popovers open as you press, not a click later.",
       "Free chats and every plan's tasks run on DeepSeek V4.1 Flash. Muse Ember is still in the picker.",
-      "Change how Stella looks from one menu.",
+      {
+        title: "How Stella looks, from one menu",
+        text: "Change how Stella looks from one menu, which opens the moment you press it.",
+        demo: "look-menu",
+      },
     ],
     more: [
       "A long reply, or one that arrives after a reconnect, opens at its start.",
@@ -510,7 +591,11 @@ export const stellaReleases: readonly StellaRelease[] = [
       "Repair uses only the accounts you chose in Stella.",
       "On Linux, read-aloud is no longer silent, text copied in another app pastes into Stella, and web pages on NVIDIA graphics no longer flash an older frame.",
       "Dictation that ends without any words costs nothing.",
-      "A voice message you send shows in the chat at its full size while it's transcribed, and its words take its place without a jump.",
+      {
+        title: "Voice messages, steady in the chat",
+        text: "A voice message you send shows in the chat at its full size while it's transcribed, and its words take its place without a jump.",
+        demo: "voice-send",
+      },
       "A file from your other computer's Drive can be shared from the viewer.",
       "Working and finished tasks on the Activity board no longer show a remove button.",
     ],
@@ -591,8 +676,16 @@ export const stellaReleases: readonly StellaRelease[] = [
       { id: "inbox", label: "A dot lands on the Inbox beside the message box, which opens into what needs you." },
     ],
     highlights: [
-      "The top bar shows what's running and what's done; tap it to see each task.",
-      "Files, Apps and Search sit in a floating rail on the left, and your Inbox sits beside the message box.",
+      {
+        title: "What's running, at the top",
+        text: "The top bar shows what's running and what's done; tap it to see each task.",
+        demo: "stella-bubble",
+      },
+      {
+        title: "Your Inbox, beside the message box",
+        text: "Files, Apps and Search sit in a floating rail on the left, and your Inbox sits beside the message box.",
+        demo: "inbox",
+      },
       "Apps Stella builds for you can run a small helper on your computer, checked when they're saved.",
       "A new chat offers three starters, and you can connect Claude, ChatGPT or Gemini at no extra cost.",
       "Dictation starts as soon as your microphone hears you on Windows and Linux.",
@@ -651,7 +744,11 @@ export const stellaReleases: readonly StellaRelease[] = [
     tags: ["New"],
     demos: [{ id: "local-models", label: "Searching the model picker finds models from Ollama on this computer, under Local." }],
     highlights: [
-      "Pick a model you've installed locally and chat with it; if its server isn't running, Stella says so plainly.",
+      {
+        title: "Local models in the picker",
+        text: "Pick a model you've installed locally and chat with it; if its server isn't running, Stella says so plainly.",
+        demo: "local-models",
+      },
       "Cloud chats and tasks start sooner, and a task that's already running keeps going while Stella updates.",
       "Views Stella makes show as a card under its reply, tables read better, and links inside a view open.",
       "Dictation keeps the last word you said before you stop or send.",
@@ -670,7 +767,11 @@ export const stellaReleases: readonly StellaRelease[] = [
     tags: ["New"],
     demos: [{ id: "connect-plan", label: "Stella offers ChatGPT, Claude and Gemini in the chat; one tap signs in and the request carries on." }],
     highlights: [
-      "Tap one, sign in, and the same request carries on with your plan.",
+      {
+        title: "Connect a plan in the chat",
+        text: "When a job needs Claude, ChatGPT or Gemini, Stella puts the connect buttons in the chat: tap one, sign in, and the same request carries on with your plan.",
+        demo: "connect-plan",
+      },
       "Download Stella from a guide on stella.sh, and its first message starts on that job.",
       "Before you sign in, Stella can search the web and keep its board, and a message it couldn't send yet is still in the box after a restart.",
       "Long chats load their history much faster, and the phone reads back past 3,000 messages.",

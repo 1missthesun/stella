@@ -5,17 +5,20 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   noteProduct,
   noteText,
+  noteTitle,
+  releaseDateLabel,
   releaseDayLabel,
   releaseDays,
   releaseHeadline,
   releaseDemoUrl,
   releaseKey,
-  releaseTimeLabel,
+  releaseLayout,
   stellaReleases,
   withPublishTimes,
   type StellaRelease,
   type StellaReleaseDay,
   type StellaReleaseDemo,
+  type StellaReleaseFeature,
   type StellaReleaseNote,
   type StellaReleaseProduct,
 } from "@stella/contracts/stella-releases";
@@ -28,7 +31,7 @@ import { prefersReducedMotion } from "@/shared/lib/device-perf";
 import { demoPoster } from "./demo-posters.gen";
 import { usePublishTimes } from "./publish-times";
 import { useTokens } from "../../theme";
-import { DEMO_RADIUS, DETAIL_WIDTH, DETAIL_PADDING, RAIL_WIDTH, useWhatsNew } from "./whats-new.styles";
+import { DEMO_RADIUS, DETAIL_WIDTH, DETAIL_PADDING, GALLERY_GAP, GALLERY_MIN_TILE, RAIL_WIDTH, useWhatsNew } from "./whats-new.styles";
 
 const PRODUCT_LABEL: Record<StellaReleaseProduct, string> = {
   Mobile: "shell.whatsNew.product.mobile",
@@ -100,22 +103,35 @@ const DEMO_MOUNT_DELAY_MS = 180;
  * only while its release is shown. It plays on screen in the app's look, holds still under Reduce
  * motion, and leaves no gap when it can't load.
  */
-const ReleaseDemo = ({ demo }: { demo: StellaReleaseDemo }) => {
+const ReleaseDemo = ({ demo, columns = 1 }: { demo: StellaReleaseDemo; columns?: number }) => {
   const tokens = useTokens();
   const { reduceMotion } = useInterfacePreferences();
   const theme = tokens.dark ? "dark" : "light";
   const reduced = reduceMotion === "on" || (reduceMotion === "system" && prefersReducedMotion());
   const url = releaseDemoUrl(demo, { ...(DEMO_ORIGIN ? { origin: DEMO_ORIGIN } : {}), theme, motion: reduced ? "reduce" : "full" });
-  return <DemoFrame key={url} demo={demo} url={`${url}&play=on-show`} theme={theme} reduced={reduced} />;
+  return <DemoFrame key={url} demo={demo} url={`${url}&play=on-show`} theme={theme} reduced={reduced} columns={columns} />;
 };
 
-const DemoFrame = ({ demo, url, theme, reduced }: { demo: StellaReleaseDemo; url: string; theme: "dark" | "light"; reduced: boolean }) => {
+const DemoFrame = ({
+  demo,
+  url,
+  theme,
+  reduced,
+  columns,
+}: {
+  demo: StellaReleaseDemo;
+  url: string;
+  theme: "dark" | "light";
+  reduced: boolean;
+  columns: number;
+}) => {
   const s = useWhatsNew();
   // Until the first size notification, use the dialog's 8pt outer margins, rail,
-  // detail padding and hairline so even a narrow opening frame has the right composition.
-  const [poster, setPoster] = useState(() =>
-    demoPoster(demo.id, theme, reduced, Math.min(DETAIL_WIDTH, window.innerWidth - 16 - RAIL_WIDTH - 2 * DETAIL_PADDING) - 2),
-  );
+  // detail padding, gallery columns and hairline so even a narrow opening frame has the right composition.
+  const [poster, setPoster] = useState(() => {
+    const column = Math.min(DETAIL_WIDTH, window.innerWidth - 16 - RAIL_WIDTH - 2 * DETAIL_PADDING);
+    return demoPoster(demo.id, theme, reduced, (column - GALLERY_GAP * (columns - 1)) / columns - 2);
+  });
   const [mountWebview, setMountWebview] = useState(() => !poster);
   useEffect(() => {
     if (mountWebview) return;
@@ -257,7 +273,64 @@ const MoreNotes = memo(function MoreNotes({ notes }: { notes: readonly StellaRel
   );
 });
 
-/** One release in its day's pane: when it went live, its title, its demo and its notes. */
+/**
+ * Demos no note names, together under the release's title: one fills the column; two or more sit side
+ * by side in pairs where the column is wide enough (an odd one out leads at full width), each with its
+ * description under it, since no note says what it shows.
+ */
+const DemoGallery = memo(function DemoGallery({ demos }: { demos: readonly StellaReleaseDemo[] }) {
+  const s = useWhatsNew();
+  const [width, setWidth] = useState(DETAIL_WIDTH);
+  const handleSize = useCallback(({ w }: { w: number }) => setWidth((prev) => (Math.abs(prev - w) < 1 ? prev : w)), []);
+  const paired = demos.length > 1 && (width - GALLERY_GAP) / 2 >= GALLERY_MIN_TILE;
+  const lead = paired && demos.length % 2 === 1 ? demos[0] : undefined;
+  const rest = lead ? demos.slice(1) : demos;
+  const rows: StellaReleaseDemo[][] = [];
+  for (let index = 0; index < rest.length; index += paired ? 2 : 1) rows.push(rest.slice(index, index + (paired ? 2 : 1)));
+  const tile = (demo: StellaReleaseDemo, columns: number) => (
+    <col key={demo.id} grow={1} basis={0} minW={0} {...s.whatsNewGalleryItem}>
+      <ReleaseDemo demo={demo} columns={columns} />
+      {demos.length > 1 ? <text w="full" {...s.whatsNewCaption}>{demo.label}</text> : null}
+    </col>
+  );
+  return (
+    <col w="full" {...s.whatsNewGallery} onSize={handleSize}>
+      {lead ? <row w="full">{tile(lead, 1)}</row> : null}
+      {rows.map((row) => (
+        <row key={row[0]!.id} w="full" align="start" gap={GALLERY_GAP}>
+          {row.map((demo) => tile(demo, paired ? 2 : 1))}
+        </row>
+      ))}
+    </col>
+  );
+});
+
+/** A change with its demo: a short heading, what changed, then the demo playing right under it. */
+const Feature = memo(function Feature({ feature }: { feature: StellaReleaseFeature }) {
+  const s = useWhatsNew();
+  const t = useT();
+  const title = noteTitle(feature.note);
+  const product = noteProduct(feature.note);
+  const text = noteText(feature.note);
+  const style = title ? s.whatsNewFeatureText : s.whatsNewFeatureLead;
+  return (
+    <col w="full" {...s.whatsNewFeature}>
+      {title ? <text w="full" {...s.whatsNewFeatureTitle}>{title}</text> : null}
+      {product ? (
+        <text w="full" {...style} spans={[{ t: `${t(PRODUCT_LABEL[product])} `, w: s.whatsNewProduct.weight as number, c: s.whatsNewProduct.color as string }, { t: text }]} />
+      ) : (
+        <text w="full" {...style}>{text}</text>
+      )}
+      <ReleaseDemo demo={feature.demo} />
+    </col>
+  );
+});
+
+/**
+ * One release in its day's pane, read like a short post: when it went live and its title, then each
+ * change that has a demo as a feature (its words with the demo right under them), the other
+ * highlights as a list, and the rest behind More in this release.
+ */
 const ReleaseEntry = memo(function ReleaseEntry({
   release,
   locale,
@@ -268,19 +341,27 @@ const ReleaseEntry = memo(function ReleaseEntry({
   selfHosted: boolean;
 }) {
   const s = useWhatsNew();
-  const highlights = release.highlights ?? [];
-  const more = release.more ?? [];
-  const demos = selfHosted || !DEMO_FRAMES_SAFE ? [] : (release.demos ?? []);
-  const time = releaseTimeLabel(release, locale);
+  const { gallery, features, highlights, more } = useMemo(
+    () => releaseLayout(release, { demos: !selfHosted && DEMO_FRAMES_SAFE }),
+    [release, selfHosted],
+  );
+  const dateline = useMemo(() => releaseDateLabel(release, locale), [release, locale]);
   return (
     <col id={itemId(releaseKey(release))} w="full" {...s.whatsNewRelease}>
-      {time ? <text {...s.whatsNewReleaseTime}>{time}</text> : null}
-      <text w="full" {...s.whatsNewReleaseTitle}>{releaseHeadline(release)}</text>
-      {demos.map((demo) => (
-        <ReleaseDemo key={`${releaseKey(release)}:${demo.id}`} demo={demo} />
-      ))}
+      <col w="full" {...s.whatsNewReleaseHead}>
+        <text w="full" {...s.whatsNewReleaseTime}>{dateline}</text>
+        <text w="full" {...s.whatsNewReleaseTitle}>{releaseHeadline(release)}</text>
+      </col>
+      {gallery.length > 0 ? <DemoGallery demos={gallery} /> : null}
+      {features.length > 0 ? (
+        <col w="full" {...s.whatsNewFeatures}>
+          {features.map((feature) => (
+            <Feature key={`${releaseKey(release)}:${feature.demo.id}`} feature={feature} />
+          ))}
+        </col>
+      ) : null}
       {highlights.length > 0 ? <Notes notes={highlights} variant="highlights" /> : null}
-      {more.length > 0 ? highlights.length > 0 ? <MoreNotes notes={more} /> : <Notes notes={more} variant="more" /> : null}
+      {more.length > 0 ? highlights.length > 0 || features.length > 0 ? <MoreNotes notes={more} /> : <Notes notes={more} variant="more" /> : null}
     </col>
   );
 });
@@ -417,10 +498,9 @@ export const ReleaseHistory = () => {
           ))}
         </col>
       </col>
-      <col id={PANE_ID} role="tabpanel" {...s.whatsNewPane}>
+      <col id={PANE_ID} role="tabpanel" label={selectedDayTitle} {...s.whatsNewPane}>
         {selected ? (
           <col {...s.whatsNewDetail}>
-            <text w="full" {...s.whatsNewDayTitle}>{selectedDayTitle}</text>
             {selected.releases.map((release, index) => (
               <col key={releaseKey(release)} w="full">
                 {index > 0 ? <box {...s.whatsNewDivider} /> : null}

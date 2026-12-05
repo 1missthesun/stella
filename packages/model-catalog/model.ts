@@ -184,13 +184,14 @@ const MUSE_SPARK_1_3_CONTRIBUTOR_MODEL_CONFIG: ModeConfig = {
 };
 
 /**
- * Output room each effort needs on Muse Spark 1.3, in place of the general table (which assumes
+ * Output room each effort needs on Muse Spark 1.3 and Muse Ember (which reasons less still),
+ * in place of the general table (which assumes
  * thinking may fill 24,576 at high). On Stella's steps Spark reasons a few hundred to ~2,000
  * tokens at high (dev 2026-12-04), so a small capability near the end of an allowance still runs
  * it at high. A reply that does run out of room is retried at low by the client. Contributor
  * offers up to xhigh (no max).
  */
-export const MUSE_SPARK_1_3_CONTRIBUTOR_EFFORT_MIN_OUTPUT_TOKENS = {
+export const MUSE_EFFORT_MIN_OUTPUT_TOKENS = {
   low: 0,
   medium: 2_048,
   high: 6_144,
@@ -397,8 +398,9 @@ export const MANAGED_MODEL_PROVIDER_OPTIONS: Readonly<
 export const MANAGED_MODEL_EFFORT_MIN_OUTPUT_TOKENS: Readonly<
   Record<string, Readonly<Record<"low" | "medium" | "high" | "xhigh" | "max", number>>>
 > = {
-  [MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]: MUSE_SPARK_1_3_CONTRIBUTOR_EFFORT_MIN_OUTPUT_TOKENS,
-  [MUSE_SPARK_1_3_MODEL]: MUSE_SPARK_1_3_CONTRIBUTOR_EFFORT_MIN_OUTPUT_TOKENS,
+  [MUSE_SPARK_1_3_CONTRIBUTOR_MODEL]: MUSE_EFFORT_MIN_OUTPUT_TOKENS,
+  [MUSE_SPARK_1_3_MODEL]: MUSE_EFFORT_MIN_OUTPUT_TOKENS,
+  [MUSE_EMBER_MODEL]: MUSE_EFFORT_MIN_OUTPUT_TOKENS,
 };
 
 export const MANAGED_MODEL_MAX_OUTPUT_TOKENS: Readonly<Record<string, number>> = {

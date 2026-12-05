@@ -61,6 +61,7 @@ void sme_trim(SmeHost *h);
 /// The system is short of memory: a rest, and every decoded image nothing draws goes too.
 void sme_memory_low(SmeHost *h);
 void sme_touch(SmeHost *h, uint64_t id, uint32_t phase, float x, float y, double time);
+void sme_touch_reset(SmeHost *h, double time);
 void sme_field_event(uint32_t node, const uint8_t *json, size_t len);
 /// Whether a tap ending at window point (x, y) lands on a control marked `keepsKeyboard`, so the
 /// focused text field stays focused instead of editing ending.

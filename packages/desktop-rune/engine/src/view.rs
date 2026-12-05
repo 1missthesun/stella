@@ -678,7 +678,7 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
                         rune::Phase::Move => "move",
                         rune::Phase::Up => "end",
                     };
-                    element_event(n, "drag", json!({ "phase": phase, "dx": d.dx, "dy": d.dy, "x": d.x, "y": d.y }), Some(tx))
+                    element_event(n, "drag", json!({ "phase": phase, "dx": d.dx, "dy": d.dy, "x": d.x, "y": d.y, "cancelled": d.cancelled() }), Some(tx))
                 })
             }
             _ => e,

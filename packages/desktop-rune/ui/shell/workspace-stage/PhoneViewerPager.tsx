@@ -194,6 +194,11 @@ function usePhoneViewerPager({
     (d: Drag) => {
       const n = now.current;
       if (!n.pageable) return;
+      // A lost gesture turns no page and closes nothing: the page springs home from where it was.
+      if (d.phase === "end" && d.cancelled) {
+        cancel();
+        return;
+      }
       const at = performance.now();
       if (d.phase === "start") {
         axis.current = "none";
@@ -303,7 +308,7 @@ function usePhoneViewerPager({
       n.onPaged(target.id);
       if (n.shownId) showSibling(n.shownId, target);
     },
-    [springFrom],
+    [springFrom, cancel],
   );
   const pager = useMemo<ViewerPager>(() => ({ drag, cancel }), [drag, cancel]);
   const onFrame = useCallback((s: { w: number; h: number }) => {
@@ -409,8 +414,9 @@ export function PhoneViewerPager({
         const at = entryById.get(id);
         const rel = id === currentId ? 0 : at && index !== -1 ? at.i - index : null;
         const near = rel !== null && Math.abs(rel) <= 1;
-        // Pages further off wait two pages over, out of sight, so they never cross the screen.
-        const x = rel === null ? 0 : near ? rel * page + offset : Math.sign(rel) * page * 2;
+        // Pages further off wait two pages over, out of sight, so they never cross the screen; a body
+        // kept warm for an item not in the list waits there too, never over the page shown.
+        const x = rel === null ? page * 2 : near ? rel * page + offset : Math.sign(rel) * page * 2;
         const current = rel === 0;
         const motion = dismissing ? DISMISS_OUT : live || !settling ? AT_ONCE : PAGE_SPRING;
         // A page beside shows its preview (while paging is on, or a turn still springs); the current
@@ -429,6 +435,7 @@ export function PhoneViewerPager({
             motion={motion}
             enter={NO_PRESENCE}
             exit={NO_PRESENCE}
+            inert={!current}
           >
             {preview ? <PagePreview entry={preview} /> : null}
             {body ? renderBody(body) : null}

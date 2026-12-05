@@ -399,6 +399,16 @@ pub extern "C" fn sme_touch(h: *mut Host, id: u64, phase: u32, x: f32, y: f32, t
     }
 }
 
+/// The platform lost the gesture under way (the app left the screen, or a new first finger came
+/// down while others were still marked down): the touches in flight end cancelled, and a page the
+/// file viewer's pager was dragging springs home without turning. `time` seconds.
+#[unsafe(no_mangle)]
+pub extern "C" fn sme_touch_reset(h: *mut Host, time: f64) {
+    if let Some(h) = host(h) {
+        crate::handoff::reset(h.host.runtime_mut(), time);
+    }
+}
+
 /// Whether a tap ending at window point (`x`, `y`) lands on a control marked `keepsKeyboard`,
 /// so the native side leaves the focused text field focused instead of ending editing.
 #[unsafe(no_mangle)]

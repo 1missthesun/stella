@@ -371,6 +371,11 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeTouch(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeTouchReset(_env: JNIEnv, _class: JClass, h: jlong, time: jdouble) {
+    ffi::sme_touch_reset(host(h), time);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_stella_rune_Engine_nativeFieldEvent(env: JNIEnv, _class: JClass, node: jint, json: JByteArray) {
     let Ok(bytes) = env.convert_byte_array(&json) else { return };
     // SAFETY: `bytes` is a live buffer of its length.

@@ -44,7 +44,8 @@ export type PressCurve = { dur?: number; bounce?: number; ease?: [number, number
 export type ScrollPos = { x: number; y: number; maxX: number; maxY: number; viewport: [number, number]; byHand?: boolean };
 /** `onBackdrop`: perceptual (sRGB) luminance behind a glass element and its standard deviation, 0..1. */
 export type Backdrop = { lum: number; contrast: number };
-export type Drag = { phase: "start" | "move" | "end"; dx: number; dy: number; x: number; y: number };
+/** `cancelled` on an `end`: the gesture was lost (the app left the screen, the platform cancelled it), not let go. */
+export type Drag = { phase: "start" | "move" | "end"; dx: number; dy: number; x: number; y: number; cancelled?: boolean };
 export type EdgeDrag = Drag & { edge: "left" | "right"; cancelled: boolean };
 /** A two-finger pinch (or a trackpad pinch, or Ctrl + wheel when `wheel`): scale by `1 + delta` about `x`, `y`, the fingers' midpoint in the element's own points. */
 export type Magnify = { phase: "start" | "move" | "end"; delta: number; x: number; y: number; wheel: boolean };

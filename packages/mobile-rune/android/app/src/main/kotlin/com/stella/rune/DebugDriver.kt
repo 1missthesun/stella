@@ -92,6 +92,9 @@ object DebugDriver {
           }, (ms * f).toLong())
         }
       }
+      // One raw finger event (phase 0 began, 1 moved, 2 ended, 3 cancelled), for gestures a test
+      // leaves unfinished, as a lift the platform lost.
+      "/touch" -> app.inject(num("id", 9003.0).toLong(), num("phase", 0.0).toInt(), num("x", 0.0).toFloat(), num("y", 0.0).toFloat())
       "/type" -> {
         val et = NativeFields.focused() ?: return true
         val text = u.getQueryParameter("text") ?: ""

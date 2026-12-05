@@ -272,6 +272,8 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     main.removeCallbacks(wakeLater)
     main.removeCallbacks(restTask)
     restPending = false
+    // The fingers down now lift where no one sees: what they were doing ends cancelled.
+    if (host != 0L) Engine.nativeTouchReset(host, SystemClock.uptimeMillis() / 1000.0)
     fingers.clear()
     downAt.clear()
     keyboardMoving = false
@@ -285,6 +287,7 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
   fun enterForeground() {
     if (!backgrounded) return
     backgrounded = false
+    if (host != 0L) Engine.nativeTouchReset(host, SystemClock.uptimeMillis() / 1000.0)
     fingers.clear()
     downAt.clear()
     busyAtMs = SystemClock.uptimeMillis()
@@ -515,6 +518,13 @@ class RuneView(context: Context, private val dark: () -> Boolean) : SurfaceView(
     }
     when (e.actionMasked) {
       MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+        // A first finger while others are still marked down: their lift (or cancel) never came,
+        // so the gesture they were making is over before this one starts.
+        if (e.actionMasked == MotionEvent.ACTION_DOWN && fingers.isNotEmpty()) {
+          Engine.nativeTouchReset(host, e.eventTime / 1000.0)
+          fingers.clear()
+          downAt.clear()
+        }
         val i = e.actionIndex
         val pid = e.getPointerId(i)
         fingers.add(pid.toLong())

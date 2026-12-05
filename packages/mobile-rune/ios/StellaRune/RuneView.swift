@@ -248,6 +248,8 @@ final class RuneView: UIView {
     restTimer = nil
     if let host { sme_rest(host, true) }
     rested = true
+    // The fingers down now lift where no one sees: what they were doing ends cancelled.
+    if let host { sme_touch_reset(host, CACurrentMediaTime()) }
     downAt.removeAll()
     fingers.removeAll()
     dragFrom.removeAll()
@@ -260,6 +262,7 @@ final class RuneView: UIView {
   private func enterForeground() {
     guard backgrounded else { return }
     backgrounded = false
+    if let host { sme_touch_reset(host, CACurrentMediaTime()) }
     downAt.removeAll()
     fingers.removeAll()
     dragFrom.removeAll()
@@ -558,6 +561,14 @@ final class RuneView: UIView {
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+    // Only new fingers on the screen while others are still marked down: their end never came,
+    // so the gesture they were making is over before this one starts.
+    if !fingers.isEmpty, let host, (event?.allTouches ?? touches).allSatisfy({ $0.phase == .began }) {
+      sme_touch_reset(host, CACurrentMediaTime())
+      fingers.removeAll()
+      downAt.removeAll()
+      dragFrom.removeAll()
+    }
     for t in touches { downAt[ObjectIdentifier(t)] = t.location(in: self) }
     send(touches, 0)
   }

@@ -430,6 +430,7 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeVideoFrame(
     env: JNIEnv,
     _class: JClass,
     node: jint,
+    owner: jlong,
     y: JByteBuffer,
     y_row: jint,
     u: JByteBuffer,
@@ -451,6 +452,7 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeVideoFrame(
     let n = |v: jint| v.max(0) as usize;
     let r = crate::video::frame(
         node as u32,
+        owner as u64,
         &plane(yb, y_row, 1),
         &plane(ub, u_row, u_pixel),
         &plane(vb, v_row, v_pixel),
@@ -468,17 +470,23 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeVideoFrame(
 
 /// `<video>` node `node`'s still (its first frame, before a player runs): RGBA rows of `stride` bytes.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_stella_rune_Engine_nativeVideoStill(env: JNIEnv, _class: JClass, node: jint, rgba: JByteBuffer, width: jint, height: jint, stride: jint) {
+pub extern "system" fn Java_com_stella_rune_Engine_nativeVideoStill(env: JNIEnv, _class: JClass, node: jint, owner: jlong, rgba: JByteBuffer, width: jint, height: jint, stride: jint) {
     let Some((ptr, len)) = direct(&env, &rgba) else { return };
     // SAFETY: the direct buffer is live for this call and `len` long.
     let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-    if let Err(e) = crate::video::still(node as u32, bytes, width.max(0) as usize, height.max(0) as usize, stride.max(0) as usize) {
+    if let Err(e) = crate::video::still(node as u32, owner as u64, bytes, width.max(0) as usize, height.max(0) as usize, stride.max(0) as usize) {
         eprintln!("stella-engine: video still: {e}");
     }
 }
 
-/// `<video>` node `node`'s player is gone (or the clip moved to another node): its picture goes.
+/// Player `owner` now plays into `<video>` node `node`: only its pictures show there.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_stella_rune_Engine_nativeVideoClear(_env: JNIEnv, _class: JClass, node: jint) {
-    crate::video::clear(node as u32);
+pub extern "system" fn Java_com_stella_rune_Engine_nativeVideoClaim(_env: JNIEnv, _class: JClass, node: jint, owner: jlong) {
+    crate::video::claim(node as u32, owner as u64);
+}
+
+/// Player `owner` is gone (or its clip moved to another node): its picture on `node` goes.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeVideoClear(_env: JNIEnv, _class: JClass, node: jint, owner: jlong) {
+    crate::video::clear(node as u32, owner as u64);
 }

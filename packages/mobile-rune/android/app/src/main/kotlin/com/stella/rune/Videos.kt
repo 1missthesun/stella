@@ -15,6 +15,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import org.json.JSONArray
@@ -45,6 +46,8 @@ import java.util.concurrent.Executors
  */
 object Videos {
   private class Item(n: Int, val src: String) {
+    /** This player, to the engine: a node shows only the pictures of the player that last claimed it. */
+    val id = ++lastId
     /** The node the picture goes to; read on the frame thread. */
     @Volatile var node = n
     var target: String? = null
@@ -63,7 +66,13 @@ object Videos {
     @Volatile var bt601 = false
     @Volatile var fullRange = false
     var probed = false
+    /** The player has told the track's facts (they win over the probe's). */
+    var known = false
     var error: String? = null
+    /** Its pictures couldn't be read (the reader refused the decoder's output): it doesn't open a decoder again. */
+    var unreadable: String? = null
+    /** Frame thread: the reader failed; nothing more is read from it until it is let go. */
+    @Volatile var broken = false
     var released = false
     var releaseGen = 0
     var resumeOnAdopt = false
@@ -72,7 +81,13 @@ object Videos {
     var decoded = false
     /** Decoded pictures waiting for their time. Frame thread. */
     val pending = ArrayDeque<Image>()
-    val drain = Runnable { drain(this) }
+    val drain = Runnable {
+      try {
+        drain(this)
+      } catch (t: Throwable) {
+        refuse(this, null, t)
+      }
+    }
     val playing get() = player?.let { p ->
       p.playWhenReady && p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
         p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE
@@ -80,6 +95,7 @@ object Videos {
   }
 
   private val items = HashMap<Int, Item>()
+  private var lastId = 0L
   private val main = Handler(Looper.getMainLooper())
   private val frames: Handler by lazy { Handler(HandlerThread("stella-video-frames").apply { start() }.looper) }
   private val probes = Executors.newSingleThreadExecutor { r -> Thread(r, "stella-video-probe") }
@@ -88,6 +104,9 @@ object Videos {
   private const val MAX_PLAYERS = 2
   /** Decoded pictures the reader holds: the decoder hands them over up to ~50 ms early. */
   private const val READER_IMAGES = 6
+  /** A reader's default size when the clip's isn't known yet (the decoder sets the real one). */
+  private const val DEFAULT_W = 1280
+  private const val DEFAULT_H = 720
   /** The longest side of a first-frame still, in pixels. */
   private const val STILL_MAX = 1920
   private val tick = object : Runnable {
@@ -145,11 +164,12 @@ object Videos {
     items.values.firstOrNull { it.released && it.src == src }?.let { kept ->
       items.remove(kept.node)
       val old = kept.node
+      Engine.nativeVideoClaim(n, kept.id)
       kept.node = n
       kept.released = false
       kept.releaseGen++
       items[n] = kept
-      Engine.nativeVideoClear(old)
+      Engine.nativeVideoClear(old, kept.id)
       apply(kept, m)
       // The new node has no picture yet: a paused clip shows its frame again.
       val p = kept.player
@@ -160,6 +180,9 @@ object Videos {
       return
     }
     val item = Item(n, src)
+    // The node's surface stays the element's; from now on it takes this player's pictures only (a
+    // `src` change on the same node: the old player's late frames and clear go nowhere).
+    Engine.nativeVideoClaim(n, item.id)
     items[n] = item
     apply(item, m)
     probe(item)
@@ -189,6 +212,11 @@ object Videos {
   private val attributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
 
   private fun play(item: Item) {
+    item.unreadable?.let {
+      item.error = it
+      report(item)
+      return
+    }
     if (Playback.blocked()) {
       pause(item)
       report(item)
@@ -229,19 +257,34 @@ object Videos {
 
   private fun stop(item: Item) {
     item.released = true
+    // A pending release timer (or an adoption) no longer applies to it.
+    item.releaseGen++
     if (items[item.node] === item) items.remove(item.node)
     park(item)
     val node = item.node
-    frames.post { Engine.nativeVideoClear(node) }
+    val id = item.id
+    frames.post { Engine.nativeVideoClear(node, id) }
   }
 
-  /** The clip's decoder, opened at its place (letting the oldest idle one go if too many are open). */
+  /**
+   * The clip's decoder, opened at its place. Never more than [MAX_PLAYERS]: the oldest idle one is let
+   * go first; with every one playing (muted loops in a View, say), the one started longest ago pauses
+   * and is let go, its last picture staying.
+   */
   private fun player(item: Item): ExoPlayer? {
     item.lastUsed = SystemClock.uptimeMillis()
     item.player?.let { return it }
-    val open = items.values.filter { it.player != null && it !== item }
-    if (open.size >= MAX_PLAYERS) {
-      open.filter { it.player?.playWhenReady != true }.minByOrNull { it.lastUsed }?.let { park(it) }
+    if (item.unreadable != null) return null
+    while (true) {
+      val open = items.values.filter { it.player != null && it !== item }
+      if (open.size < MAX_PLAYERS) break
+      val victim = open.filter { it.player?.playWhenReady != true }.minByOrNull { it.lastUsed } ?: open.minBy { it.lastUsed }
+      if (victim.player?.playWhenReady == true) {
+        pause(victim)
+        event("pause", victim)
+      }
+      park(victim)
+      report(victim)
     }
     val p = ExoPlayer.Builder(App.appContext)
       .setAudioAttributes(attributes, !item.muted)
@@ -278,40 +321,85 @@ object Videos {
         }
         report(item)
       }
+      override fun onTracksChanged(tracks: Tracks) {
+        // The track as the player chose it, before its first picture: its rotation and colour, when
+        // the probe is late or can't read the clip (the decoder's own facts follow with its size).
+        if (p.videoFormat != null) return
+        val group = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } ?: return
+        val f = (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let { group.getTrackFormat(it) } ?: return
+        track(item, f.width, f.height, f.rotationDegrees, f.colorInfo?.colorSpace, f.colorInfo?.colorRange)
+        item.known = true
+      }
       override fun onVideoSizeChanged(videoSize: VideoSize) {
         val f = p.videoFormat ?: return
         track(item, f.width, f.height, f.rotationDegrees, f.colorInfo?.colorSpace, f.colorInfo?.colorRange)
-        // The probe couldn't tell the size: the reader is made now, at the decoder's.
-        if (item.reader == null) attachReader(item, p)
+        item.known = true
       }
       override fun onPlayerError(error: PlaybackException) {
         item.error = "This video can't be played (${error.errorCodeName})."
         report(item)
       }
     })
-    if (item.width > 0 && item.height > 0) attachReader(item, p)
+    // The decoder's output surface exists before it is set up, always: one set up without a surface
+    // (a play before the probe knew the size) and handed one later can write pictures the reader
+    // misreads, and Media3 reports no size until it has a surface to draw to.
+    attachReader(item, p)
     p.setMediaItem(MediaItem.fromUri(uriOf(item.src)), item.positionMs)
     p.prepare()
     return p
   }
 
-  /** The decoder's output: an image reader whose pictures go to the engine when they are due. */
+  /**
+   * The decoder's output: an image reader whose pictures go to the engine when they are due. Its size
+   * is only the default: the decoder sets its pictures' own (so an unprobed clip gets a placeholder).
+   */
   private fun attachReader(item: Item, p: ExoPlayer) {
-    val (w, h) = if (item.width > 0 && item.height > 0) item.width to item.height else return
+    val (w, h) = if (item.width > 0 && item.height > 0) item.width to item.height else DEFAULT_W to DEFAULT_H
     val reader = ImageReader.newInstance(w, h, ImageFormat.YUV_420_888, READER_IMAGES)
     reader.setOnImageAvailableListener({ r ->
-      val image = try { r.acquireNextImage() } catch (_: IllegalStateException) { null } ?: return@setOnImageAvailableListener
-      item.pending.addLast(image)
-      // A full reader stalls the decoder: the oldest waiting picture gives way.
-      while (item.pending.size > READER_IMAGES - 2) item.pending.removeFirst().close()
-      drain(item)
+      if (item.broken) return@setOnImageAvailableListener
+      // Anything thrown here would end the frame thread and the app with it: the reader may refuse
+      // the decoder's output (an UnsupportedOperationException on Android 15 for a crop not at the
+      // origin or a format it can't map), and then the clip stops for good, saying so.
+      try {
+        val image = try { r.acquireNextImage() } catch (_: IllegalStateException) { null } ?: return@setOnImageAvailableListener
+        item.pending.addLast(image)
+        // A full reader stalls the decoder: the oldest waiting picture gives way.
+        while (item.pending.size > READER_IMAGES - 2) item.pending.removeFirst().close()
+        drain(item)
+      } catch (t: Throwable) {
+        refuse(item, r, t)
+      }
     }, frames)
     item.reader = reader
     p.setVideoSurface(reader.surface)
   }
 
+  /**
+   * Frame thread: the clip's pictures can't be read. The reader stops being read at once (not once
+   * per frame) and, on main, the clip pauses, lets its decoder go and reports why; it won't open one again.
+   */
+  private fun refuse(item: Item, reader: ImageReader?, t: Throwable) {
+    if (item.broken) return
+    item.broken = true
+    AppLog.write("warn", "[video] unreadable pictures: ${t.javaClass.simpleName}: ${t.message}")
+    try { reader?.setOnImageAvailableListener(null, null) } catch (_: Throwable) {}
+    frames.removeCallbacks(item.drain)
+    while (item.pending.isNotEmpty()) try { item.pending.removeFirst().close() } catch (_: Throwable) {}
+    main.post {
+      if (item.unreadable != null) return@post
+      item.unreadable = "This video can't be played (its picture format isn't supported on this phone)."
+      item.error = item.unreadable
+      if (item.player?.playWhenReady == true) event("pause", item)
+      pause(item)
+      park(item)
+      report(item)
+    }
+  }
+
   /** Frame thread: shows the newest waiting picture that is due and waits for the next one's time. */
   private fun drain(item: Item) {
+    if (item.broken) return
     frames.removeCallbacks(item.drain)
     val now = System.nanoTime()
     var show: Image? = null
@@ -341,7 +429,7 @@ object Videos {
     val crop = image.cropRect
     item.decoded = true
     Engine.nativeVideoFrame(
-      item.node,
+      item.node, item.id,
       planes[0].buffer, planes[0].rowStride,
       planes[1].buffer, planes[1].rowStride, planes[1].pixelStride,
       planes[2].buffer, planes[2].rowStride, planes[2].pixelStride,
@@ -379,6 +467,7 @@ object Videos {
       while (item.pending.isNotEmpty()) item.pending.removeFirst().close()
       reader.close()
       item.decoded = false
+      item.broken = false
     }
   }
 
@@ -407,8 +496,13 @@ object Videos {
           if (item.releaseGen != gen && item.released) return@post
           item.probedDurationMs = ms
           item.probed = true
-          if (item.player?.videoFormat == null) track(item, w, h, rotation, null, null)
-          item.player?.let { if (item.reader == null && item.width > 0) attachReader(item, it) }
+          // The player's facts (its chosen track's, its decoder's) win over the probe's.
+          if (!item.known) {
+            track(item, w, h, rotation, null, null)
+          } else if (item.width <= 0 && w > 0 && h > 0) {
+            item.width = w
+            item.height = h
+          }
           report(item)
         }
       } catch (e: Exception) {
@@ -425,7 +519,7 @@ object Videos {
         frame.copyPixelsToBuffer(bytes)
         // The still arrives on the frame thread, after any picture the decoder already gave.
         frames.post {
-          if (!item.decoded && !item.released) Engine.nativeVideoStill(item.node, bytes, frame.width, frame.height, frame.rowBytes)
+          if (!item.decoded && !item.released) Engine.nativeVideoStill(item.node, item.id, bytes, frame.width, frame.height, frame.rowBytes)
         }
       }
     }

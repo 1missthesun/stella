@@ -28,19 +28,33 @@ use rune::{Color, El, Live, NativeSurface, SurfaceFit, el};
 /// So each new picture also flips `tick`, a live border colour bound to the element that is
 /// transparent either way: a paint-only change that wakes just this window to draw the frame,
 /// with no rebuild, and the picture's own revision redraws its rect.
+///
+/// The slot lives exactly as long as the mounted node: the element holds its surface, so a node
+/// whose clip changes (a new `src` is a new player) keeps the same surface and only its `owner`,
+/// the player whose pictures it takes, changes. A picture or a clear from any other player (one
+/// that was let go, whose last frames are still in flight) is dropped.
 #[derive(Clone)]
 struct Slot {
     surface: NativeSurface,
     tick: Live<Color>,
     odd: Arc<AtomicBool>,
+    owner: Arc<AtomicU64>,
 }
 
 impl Slot {
+    fn owned(&self, owner: u64) -> bool {
+        self.owner.load(Ordering::Acquire) == owner
+    }
+
     fn push(&self, frame: ByteFrame) -> Result<(), String> {
         self.surface.push_bytes(frame, FRAME_ID.fetch_add(1, Ordering::Relaxed))?;
+        self.wake();
+        Ok(())
+    }
+
+    fn wake(&self) {
         let odd = !self.odd.fetch_xor(true, Ordering::AcqRel);
         self.tick.snap(if odd { TICK_ODD } else { Color::TRANSPARENT });
-        Ok(())
     }
 }
 
@@ -53,12 +67,23 @@ fn slots() -> &'static Mutex<HashMap<u32, Slot>> {
 
 static FRAME_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Node `n`'s picture, made on first use (a frame may come before the node is built).
+/// Node `n`'s picture, made by whichever comes first: the element or its player's claim.
 fn slot(n: u32) -> Slot {
     let mut m = slots().lock().unwrap_or_else(|e| e.into_inner());
     m.entry(n)
-        .or_insert_with(|| Slot { surface: NativeSurface::new(), tick: Live::new(Color::TRANSPARENT), odd: Arc::new(AtomicBool::new(false)) })
+        .or_insert_with(|| Slot {
+            surface: NativeSurface::new(),
+            tick: Live::new(Color::TRANSPARENT),
+            odd: Arc::new(AtomicBool::new(false)),
+            owner: Arc::new(AtomicU64::new(0)),
+        })
         .clone()
+}
+
+/// Node `n`'s slot if `owner` is the player it takes pictures from. Never makes one: a picture
+/// for a node that left the tree (or that another player took over) goes nowhere.
+fn owned(n: u32, owner: u64) -> Option<Slot> {
+    slots().lock().unwrap_or_else(|e| e.into_inner()).get(&n).filter(|s| s.owned(owner)).cloned()
 }
 
 /// The `<video>` element: its newest picture, fitted in its box.
@@ -67,15 +92,25 @@ pub fn element(n: u32, fit: SurfaceFit) -> El {
     el().native_surface(&s.surface, fit).live_border(&s.tick)
 }
 
-/// The node left the tree.
+/// Player `owner` (Videos.kt) now plays into node `n`: from here only its pictures are shown there.
+/// The picture already up stays until its first one (a remount, a `src` that became its link).
+pub fn claim(n: u32, owner: u64) {
+    slot(n).owner.store(owner, Ordering::Release);
+}
+
+/// The node left the tree: the only place its slot goes.
 pub fn forget(n: u32) {
     slots().lock().unwrap_or_else(|e| e.into_inner()).remove(&n);
 }
 
-/// The app let the clip's player go (or the clip moved to another node).
-pub fn clear(n: u32) {
-    forget(n);
-    crate::windows::wake_all();
+/// Player `owner` was let go (or its clip moved to another node): its picture on `n` goes, unless
+/// another player has taken the node since.
+pub fn clear(n: u32, owner: u64) {
+    if let Some(s) = owned(n, owner) {
+        s.owner.store(0, Ordering::Release);
+        s.surface.clear();
+        s.wake();
+    }
 }
 
 /// One plane of a decoded picture as the decoder laid it out.
@@ -103,7 +138,8 @@ pub struct Yuv {
 /// A decoded YUV 4:2:0 picture's visible `w`×`h` at (`left`, `top`), packed into NV12 and turned
 /// upright by `rotation` (degrees clockwise), into node `n`'s surface.
 #[allow(clippy::too_many_arguments)]
-pub fn frame(n: u32, y: &Plane, u: &Plane, v: &Plane, left: usize, top: usize, w: usize, h: usize, rotation: i32, color: Yuv) -> Result<(), String> {
+pub fn frame(n: u32, owner: u64, y: &Plane, u: &Plane, v: &Plane, left: usize, top: usize, w: usize, h: usize, rotation: i32, color: Yuv) -> Result<(), String> {
+    let Some(slot) = owned(n, owner) else { return Ok(()) };
     // NV12 needs even sides: an odd last row or column is left out.
     let (left, top) = (left & !1, top & !1);
     let (w, h) = (w & !1, h & !1);
@@ -147,7 +183,7 @@ pub fn frame(n: u32, y: &Plane, u: &Plane, v: &Plane, left: usize, top: usize, w
         transfer: Transfer::Bt709,
         gamut: ColorGamut::Srgb,
     };
-    slot(n).push(ByteFrame { width: w as u32, height: h as u32, format, color, planes: [luma, chroma] })
+    slot.push(ByteFrame { width: w as u32, height: h as u32, format, color, planes: [luma, chroma] })
 }
 
 /// NV12 planes turned `rotation` degrees clockwise.
@@ -190,7 +226,8 @@ fn rotate<T: Copy>(src: &[u8], out: &mut [u8], w: usize, h: usize, quarter: i32,
 }
 
 /// A still of the clip (its first frame) as RGBA rows of `stride` bytes, into node `n`'s surface.
-pub fn still(n: u32, rgba: &[u8], w: usize, h: usize, stride: usize) -> Result<(), String> {
+pub fn still(n: u32, owner: u64, rgba: &[u8], w: usize, h: usize, stride: usize) -> Result<(), String> {
+    let Some(slot) = owned(n, owner) else { return Ok(()) };
     if w == 0 || h == 0 || stride < w * 4 || rgba.len() < stride * (h - 1) + w * 4 {
         return Err("no picture".into());
     }
@@ -202,5 +239,5 @@ pub fn still(n: u32, rgba: &[u8], w: usize, h: usize, stride: usize) -> Result<(
             o.copy_from_slice(&[s[2], s[1], s[0], 255]);
         }
     }
-    slot(n).push(ByteFrame { width: w as u32, height: h as u32, format: Format::Bgra, color: ColorInfo::default(), planes: [bgra, Vec::new()] })
+    slot.push(ByteFrame { width: w as u32, height: h as u32, format: Format::Bgra, color: ColorInfo::default(), planes: [bgra, Vec::new()] })
 }

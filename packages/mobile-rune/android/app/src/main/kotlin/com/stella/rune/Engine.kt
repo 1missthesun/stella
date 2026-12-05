@@ -83,6 +83,7 @@ object Engine {
    */
   @JvmStatic external fun nativeVideoFrame(
     node: Int,
+    owner: Long,
     y: java.nio.ByteBuffer, yRow: Int,
     u: java.nio.ByteBuffer, uRow: Int, uPixel: Int,
     v: java.nio.ByteBuffer, vRow: Int, vPixel: Int,
@@ -90,9 +91,11 @@ object Engine {
     rotation: Int, bt601: Boolean, fullRange: Boolean,
   )
   /** `<video>` node [node]'s still (its first frame, before a decoder runs): RGBA rows of [stride] bytes in a direct buffer. */
-  @JvmStatic external fun nativeVideoStill(node: Int, rgba: java.nio.ByteBuffer, width: Int, height: Int, stride: Int)
-  /** `<video>` node [node]'s player went (or its clip moved to another node): its picture goes. */
-  @JvmStatic external fun nativeVideoClear(node: Int)
+  @JvmStatic external fun nativeVideoStill(node: Int, owner: Long, rgba: java.nio.ByteBuffer, width: Int, height: Int, stride: Int)
+  /** Player [owner] now plays into `<video>` node [node]: only its pictures show there (frames and clears from any other are dropped). */
+  @JvmStatic external fun nativeVideoClaim(node: Int, owner: Long)
+  /** Player [owner] went (or its clip moved to another node): its picture on [node] goes, unless another player has the node now. */
+  @JvmStatic external fun nativeVideoClear(node: Int, owner: Long)
   @JvmStatic external fun nativeTraceStart()
   @JvmStatic external fun nativeTraceStop(): ByteArray
   @JvmStatic external fun nativeAccount(host: Long): ByteArray

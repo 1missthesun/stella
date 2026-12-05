@@ -693,8 +693,22 @@ export const useConversation = (
               renderedAcceptanceOutcome(Object.freeze(receipt));
             } catch {}
           }
-          if (!mutationOutcome.accepted) throw mutationOutcome.error;
-          result = mutationOutcome.result;
+          if (!mutationOutcome.accepted) {
+            // Stella already holds a dispatch under this key with other bytes (its files uploaded again
+            // after an answer was lost): that dispatch is this send, so it follows that one's outcome,
+            // and only one that ended without running is sent again (under a fresh key, on Retry).
+            if (!(mutationOutcome.error instanceof PlacementClientError && mutationOutcome.error.code === "conflict")) {
+              throw mutationOutcome.error;
+            }
+            result = await withdrawDispatchKey({
+              httpOrigin: placementOrigin,
+              idempotencyKey: sendKey,
+              conversationId: requestedConversationId,
+              getToken: (options) => getAuthToken(options ?? {}),
+            });
+          } else {
+            result = mutationOutcome.result;
+          }
         }
         if (!isCurrentAuthority()) return;
         pendingPrompts.transition(
@@ -731,6 +745,12 @@ export const useConversation = (
           isCurrentAccount: isCurrentAuthority,
         });
         if (settled.status === "stale") return;
+        // Turned away (failed, or blocked: the computer it has to run on is away or starting up) is not
+        // sent, and says why. It goes straight there: settling first would drop its saved copy.
+        const turnedAway =
+          settled.status === "terminal" &&
+          (settled.dispatch.state === "blocked" ||
+            (settled.dispatch.state === "failed" && !isSafeguardBlockText(settled.dispatch.errorMessage)));
         if (settled.status === "computer") {
           pendingPrompts.transition(sendAuthority, clientMsgId, { type: "settled" });
           return;
@@ -740,7 +760,7 @@ export const useConversation = (
             settled.dispatch.cloudTurnId,
             result.dispatchId,
           );
-          if (settled.dispatch.conversationId === requestedConversationId) {
+          if (settled.dispatch.conversationId === requestedConversationId && !turnedAway) {
             pendingPrompts.transition(
               sendAuthority,
               clientMsgId,
@@ -757,16 +777,14 @@ export const useConversation = (
           throw new SendFailure("network", "Stella couldn't confirm the stop yet.");
         }
         if (settled.status === "terminal") {
-          pendingPrompts.transition(sendAuthority, clientMsgId, { type: "settled" });
+          if (!turnedAway) pendingPrompts.transition(sendAuthority, clientMsgId, { type: "settled" });
           if (
             settled.dispatch.state === "canceled" ||
             (settled.dispatch.state === "failed" &&
               isSafeguardBlockText(settled.dispatch.errorMessage))
           ) {
             pendingPrompts.drop(sendAuthority, clientMsgId);
-          } else if (settled.dispatch.state === "failed" || settled.dispatch.state === "blocked") {
-            // Turned away (blocked: the computer it has to run on is away or starting up) is not sent
-            // too, and says why: settled with no turn, it would look sent and never arrive.
+          } else if (turnedAway) {
             // Stella's own plan refusal is known by its code alone, never by its words.
             const failure = stellaRefusalText(
               settled.dispatch.errorCode,
@@ -1193,11 +1211,6 @@ const classifySendFailure = (
   }
   if (error instanceof AttachmentUploadFailedError) {
     return { reason: "attachment", message };
-  }
-  // Stella already holds a dispatch under this send's id with other contents: that id is spent, as
-  // one whose dispatch ended is, and a Retry goes under a fresh one.
-  if (error instanceof PlacementClientError && error.code === "conflict") {
-    return { reason: "turn_failed", message };
   }
   return { reason: "rejected", message };
 };

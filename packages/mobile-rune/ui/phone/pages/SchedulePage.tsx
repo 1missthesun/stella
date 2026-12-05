@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { ScheduleRow } from "@stella/contracts/backend/schedules";
 import type { LocalCronSchedule } from "@stella/contracts/scheduling";
-import { describeScheduleTiming } from "@stella/contracts/schedule-format";
+import { describeScheduleTiming, summarizeRunError } from "@stella/contracts/schedule-format";
 import { scheduleTimingText } from "@stella/contracts/schedule-notice";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useBackendView } from "@/platform/backend/use-backend-view";
@@ -18,7 +18,8 @@ import { timeOfDay, upcomingSection } from "./list-sections";
 
 // packages/mobile's SchedulePage: the upcoming schedules by day (Today, Tomorrow, a weekday, a
 // date), then the paused ones, each an airy row with its kind's glyph, its title, and when it
-// next runs; a tap offers Pause or Resume, Edit (a chat that asks Stella to change it) and Delete.
+// next runs, and a failed last run's cause in one red line; a tap offers the whole error (when a run
+// failed), Pause or Resume, Edit (a chat that asks Stella to change it) and Delete.
 
 type PhoneSchedule = {
   key: string;
@@ -30,6 +31,8 @@ type PhoneSchedule = {
   schedule: LocalCronSchedule | null;
   zone?: string;
   lastError?: string;
+  /** The failed last run's cause as one line (`summarizeRunError`). */
+  failure?: string;
   waitingSinceMs?: number;
 };
 
@@ -51,18 +54,29 @@ const ofRow = (row: ScheduleRow): PhoneSchedule => ({
   nextRunAtMs: row.nextRunAt,
   schedule: parse(row.schedule),
   ...(row.zone ? { zone: row.zone } : {}),
-  ...(row.lastError ? { lastError: row.lastError } : {}),
+  ...(row.lastError ? { lastError: row.lastError, failure: summarizeRunError(row.lastError) || row.lastError.trim().split(/\r?\n/)[0] } : {}),
   ...(row.waitingSince !== undefined ? { waitingSinceMs: row.waitingSince } : {}),
 });
 
 const iconOf = (s: PhoneSchedule): GlyphName => (s.kind === "watch" ? "eye" : s.kind === "task" ? "checklist" : s.kind === "reminder" ? "bell" : "clock");
 
+// The whole failed run for its alert: the raw error (exit status, stderr, a stack), bounded so a long
+// log stays readable, led by the one-line cause when the raw text doesn't already open with it.
+const FAILURE_TEXT_MAX = 2_000;
+const failureText = (s: PhoneSchedule): string => {
+  const raw = (s.lastError ?? "").trim();
+  const bounded = raw.length > FAILURE_TEXT_MAX ? `${raw.slice(0, FAILURE_TEXT_MAX - 1).trimEnd()}…` : raw;
+  const cause = s.failure?.replace(/…$/, "") ?? "";
+  return cause && !raw.replace(/\s+/g, " ").startsWith(cause) ? `${s.failure}\n\n${bounded}` : bounded;
+};
+
 const requestId = (action: string, id: string) => `phone-${action}-${id}-${Date.now().toString(36)}`.slice(0, 128);
 
 type Item = { kind: "section"; key: string; label: string; first: boolean } | { kind: "schedule"; key: string; schedule: PhoneSchedule; when: string };
 
-const ScheduleListRow = memo(function ScheduleListRow({ schedule, when, failed, busy, highlighted, onPress }: { schedule: PhoneSchedule; when: string; failed: string | null; busy: boolean; highlighted: boolean; onPress: (s: PhoneSchedule) => void }) {
+const ScheduleListRow = memo(function ScheduleListRow({ schedule, when, busy, highlighted, onPress }: { schedule: PhoneSchedule; when: string; busy: boolean; highlighted: boolean; onPress: (s: PhoneSchedule) => void }) {
   const c = useRn();
+  const failed = schedule.failure ?? null;
   return (
     <row
       id={`phone-schedule-${schedule.id}`}
@@ -85,19 +99,15 @@ const ScheduleListRow = memo(function ScheduleListRow({ schedule, when, failed, 
         <text {...TEXT.listTitle} color={schedule.enabled ? c.text : c.textMuted} maxLines={2}>
           {schedule.title}
         </text>
-        {when || failed ? (
-          <row minW={0}>
-            {when ? (
-              <text {...TEXT.listDetail} color={c.textMuted} maxLines={1} shrink>
-                {when}
-              </text>
-            ) : null}
-            {failed ? (
-              <text {...TEXT.listDetail} color={c.danger} maxLines={1} shrink={false}>
-                {when ? ` · ${failed}` : failed}
-              </text>
-            ) : null}
-          </row>
+        {when ? (
+          <text {...TEXT.listDetail} color={c.textMuted} maxLines={1}>
+            {when}
+          </text>
+        ) : null}
+        {failed ? (
+          <text id={`phone-schedule-${schedule.id}-failure`} {...TEXT.listDetail} color={c.danger} maxLines={1}>
+            {failed}
+          </text>
         ) : null}
       </col>
     </row>
@@ -163,17 +173,20 @@ export function SchedulePage({ active, bottom }: { active: boolean; bottom: numb
   const openActions = useCallback(
     async (s: PhoneSchedule) => {
       if (busyKey) return;
-      // A native menu growing out of the tapped row; Delete is red inside it and asks again.
+      // A native menu growing out of the tapped row; a failed last run leads it with the whole error,
+      // and Delete is red inside it and asks again.
       const picked = await phoneMenu(
         `phone-schedule-${s.id}`,
         [
-          { id: "toggle", label: s.enabled ? t("mobile.activityHub.schedule.pauseSchedule") : t("mobile.activityHub.schedule.resumeSchedule") },
+          ...(s.lastError ? [{ id: "failure", label: t("schedule.lastFailed") }] : []),
+          { id: "toggle", label: s.enabled ? t("mobile.activityHub.schedule.pauseSchedule") : t("mobile.activityHub.schedule.resumeSchedule"), separatorBefore: Boolean(s.lastError) },
           { id: "edit", label: t("schedule.edit.title") },
           { id: "delete", label: t("mobile.activityHub.schedule.deleteSchedule"), destructive: true },
         ],
         t("mobile.common.cancel"),
       );
-      if (picked === "toggle") void run(s, s.enabled ? "pause" : "resume");
+      if (picked === "failure") void phoneAlert(t("schedule.lastFailed"), failureText(s), t("common.gotIt"));
+      else if (picked === "toggle") void run(s, s.enabled ? "pause" : "resume");
       else if (picked === "edit") startChatWith(t("mobile.activityHub.schedule.editPrompt", { title: s.title }));
       else if (picked === "delete") void remove(s);
     },
@@ -224,7 +237,6 @@ export function SchedulePage({ active, bottom }: { active: boolean; bottom: numb
         bottom={bottom}
       />
     );
-  const failedLabel = t("mobile.activityHub.task.failed");
   return (
     <col id="phone-schedule-list" role="list" grow={1} minH={0} scrollY px={GUTTER} pb={bottom + 24}>
       {items.map((item) =>
@@ -237,7 +249,6 @@ export function SchedulePage({ active, bottom }: { active: boolean; bottom: numb
             key={item.key}
             schedule={item.schedule}
             when={item.when}
-            failed={item.schedule.lastError ? failedLabel : null}
             busy={busyKey === item.key}
             highlighted={highlight === item.key}
             onPress={openActions}

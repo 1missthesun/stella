@@ -135,23 +135,34 @@ final class ShareInbox {
 
   /// Deletes a share the user gave up on (one that couldn't be taken whole), and its staged copies.
   private static func discard(_ id: String) -> Bool {
-    guard let inbox = ShareHandoff.inbox, Self.validId(id) else { return false }
+    guard Self.validId(id) else { return false }
+    guard Self.remove(id) else { return false }
     try? FileManager.default.removeItem(at: Self.staged(id))
-    let share = inbox.appendingPathComponent(id, isDirectory: true)
-    guard FileManager.default.fileExists(atPath: share.path) else { return true }
-    return (try? FileManager.default.removeItem(at: share)) != nil
+    return true
   }
 
   private static func validId(_ id: String) -> Bool { !id.isEmpty && !id.hasPrefix(".") && !id.contains("/") }
 
   /// Deletes a share the composer has taken; its staged copies stay for the draft.
   private static func acknowledge(_ id: String) -> Bool {
-    guard let inbox = ShareHandoff.inbox, Self.validId(id) else { return false }
-    let share = inbox.appendingPathComponent(id, isDirectory: true)
-    guard FileManager.default.fileExists(atPath: share.path) else { return true }
-    return (try? FileManager.default.removeItem(at: share)) != nil
+    guard Self.validId(id) else { return false }
+    return Self.remove(id)
   }
 
+  /// Takes a share out of the inbox whole: renamed aside first (a hidden `.part-` folder, which
+  /// `take` never answers and the extension prunes), so a delete that fails part-way never leaves
+  /// a share with some of its files, or without its manifest. False when it's still waiting.
+  private static func remove(_ id: String) -> Bool {
+    guard let inbox = ShareHandoff.inbox else { return false }
+    let fm = FileManager.default
+    let share = inbox.appendingPathComponent(id, isDirectory: true)
+    guard fm.fileExists(atPath: share.path) else { return true }
+    let aside = inbox.appendingPathComponent("\(ShareHandoff.partPrefix)gone-\(id)", isDirectory: true)
+    try? fm.removeItem(at: aside)
+    guard (try? fm.moveItem(at: share, to: aside)) != nil else { return false }
+    try? fm.removeItem(at: aside)
+    return true
+  }
   /// The extension writes `<n>-<name>.<ext>` (its order, then the name it was shared with).
   private static func displayName(_ file: String) -> String {
     let stem = (file as NSString).deletingPathExtension

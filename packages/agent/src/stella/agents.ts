@@ -3988,12 +3988,18 @@ export function stellaAgents(host: StellaAgentsHost) {
       reportFrom?: string;
       note?: true;
       wake?: true;
+      /**
+       * The conversation of a thread the host runs here as one of this conversation's agents while it is recorded as
+       * running elsewhere (an agent thread this conversation started on an engine that hosts it here): the message
+       * goes into that conversation instead of back to the engine.
+       */
+      hostedConversationId?: number;
     },
     context: Context,
   ): Promise<void> => {
     const root = await harness.root(context);
     const known = (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[args.threadId];
-    if (known?.remote) {
+    if (known?.remote && args.hostedConversationId === undefined) {
       const remote = remoteHostOf(known);
       if (!remote) throw new Error(`${args.threadId} runs where this conversation cannot reach it now.`);
       await remote.message(
@@ -4030,7 +4036,7 @@ export function stellaAgents(host: StellaAgentsHost) {
         Reporter,
         {
           threadId: args.threadId,
-          conversationId: agent.conversationId,
+          conversationId: args.hostedConversationId ?? agent.conversationId,
           message: args.message,
           ...(args.fromOrchestrator ? {} : { fromUser: true as const }),
           ...(args.report ? { report: true as const } : {}),

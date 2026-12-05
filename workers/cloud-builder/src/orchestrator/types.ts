@@ -7,7 +7,7 @@ import type {
   CloudTurnSource,
 } from "@stella/contracts/turn-plane/turn-start";
 import type { MintedTurnCapability } from "../capability-signer.js";
-import type { CloudAgentControlReceipt } from "../cloud-agent-dispatch.js";
+import type { CloudAgentControlReceipt, PiAgentExecution } from "../cloud-agent-dispatch.js";
 import type { TurnPhase } from "../conversation-types.js";
 import type { LocalTerminalPhase } from "../local-turn-protocol.js";
 
@@ -191,6 +191,8 @@ export type PiThreadRecord = {
   ownerGeneration: string;
   threadId: string;
   description: string;
+  /** The pi engine it runs on here (absent on records from before they named it). */
+  execution?: PiAgentExecution;
   originDeviceId?: string;
   attempts: PiThreadAttemptRecord[];
   settledThrough: number;

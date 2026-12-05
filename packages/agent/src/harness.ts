@@ -133,6 +133,8 @@ export type OpenStellaHarness = {
       reportFrom?: string;
       note?: true;
       wake?: true;
+      /** The conversation here of an agent thread this conversation's record shows running elsewhere. */
+      hostedConversationId?: number;
     },
     context: Context,
   ): Promise<void>;

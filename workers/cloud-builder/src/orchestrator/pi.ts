@@ -1,6 +1,6 @@
 import { doneResultJson, finishedAgainResultJson } from "@stella/contracts/agent-messaging";
 import { Effect } from "effect";
-import { AGENT_STOP_WIRE_REASON, AGENT_STOPPED_REASON } from "@stella/contracts/agent-status";
+import { AGENT_STOPPED_REASON } from "@stella/contracts/agent-status";
 import { UNLISTED_SCHEDULES_WAKER, waitingResultJson } from "@stella/contracts/agent-waiting";
 import {
   agentAttemptOutcomeOf,
@@ -68,6 +68,7 @@ import {
   agentLifecycleReport,
   dispatchCloudAgentTurn,
   isCloudAgentControlActive,
+  runsAsPiAgent,
   toolScopedId,
   type CloudAgentAttemptProbe,
   type CloudAgentAttemptState,
@@ -744,6 +745,17 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         }),
       );
     };
+    // A thread runs here only when it is a pi thread that this conversation really hosts: its record names a pi engine
+    // (a record from before records named one counts once an attempt of it ran here). A record alone is not enough: a
+    // dispatch that never ran (as a Claude Code task wrongly continued as a pi thread did) leaves one too.
+    const hostedPiThread = async (threadId: string, authority: Authority): Promise<PiThreadRecord | null> => {
+      const record = await this.ctx.storage.get<PiThreadRecord>(piThreadKey(threadId));
+      if (!record || record.ownerId !== authority.ownerId || record.ownerGeneration !== authority.ownerGeneration) {
+        return null;
+      }
+      if (record.execution) return runsAsPiAgent(record.execution) ? record : null;
+      return record.settledThrough > 0 || record.attempts.some((entry) => entry.handedOff) ? record : null;
+    };
     return {
       check: (model, authority) => {
         executionOf(model, authority);
@@ -782,12 +794,8 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       message: async (args, authority, parentTurnId) => {
         const prior = await this.requireCloudAgentControlReceipt(args.threadId, "any");
         const messageId = await scopedId(authority, parentTurnId, "message", args.key);
-        const hosted = await this.ctx.storage.get<PiThreadRecord>(piThreadKey(prior.threadId));
-        if (
-          !hosted ||
-          hosted.ownerId !== authority.ownerId ||
-          hosted.ownerGeneration !== authority.ownerGeneration
-        ) {
+        const hosted = await hostedPiThread(prior.threadId, authority);
+        if (!hosted) {
           // An agent in its own container. The owner store runs its attempts (its helpers' reports wake it there too,
           // so this conversation's receipt can be attempts behind) and its command outbox delivers the message: into
           // the running attempt, or as the next attempt on the thread's own model, kept owed while the container is
@@ -820,7 +828,8 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           }
         }
         // A thread hosted here continues on its own model; Stella's model is never a stand-in for it.
-        if (!prior.execution) {
+        const execution = prior.execution ?? hosted.execution;
+        if (!execution) {
           throw new Error(`${prior.threadId} can't be continued yet: its model isn't known here. Try again shortly.`);
         }
         const turnId = await scopedId(authority, parentTurnId, "turn", args.key);
@@ -831,38 +840,30 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
           clientMsgId: turnId,
           description: prior.description ?? hosted.description,
           prompt: args.message,
-          execution: prior.execution,
+          execution,
         });
-      },      stop: async (args, authority, parentTurnId) => {
+      },
+      stop: async (args, authority, parentTurnId) => {
         const control = await this.requireCloudAgentControlReceipt(args.threadId, "any");
-        if (!isCloudAgentControlActive(control.status) || !control.turnId) return;
-        const stopped = await this.stopPiThread({
-          ownerId: authority.ownerId,
-          ownerGeneration: authority.ownerGeneration,
-          threadId: control.threadId,
-          turnId: control.turnId,
-          attemptGeneration: control.attemptGeneration,
-        });
-        if (stopped !== "unknown") return;
-        const teardown = await this.env.BUILD_SESSIONS.getByName(control.threadId).fetch(
-          "https://build-session/cancel",
-          {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              ownerId: authority.ownerId,
-              ownerGeneration: authority.ownerGeneration,
-              turnId: control.turnId,
-              attemptGeneration: control.attemptGeneration,
-              cancelRequestId: await scopedId(authority, parentTurnId, "message", args.key),
-              reason: AGENT_STOP_WIRE_REASON,
-            }),
-          },
-        );
-        await teardown.body?.cancel().catch(() => undefined);
-        if (!teardown.ok && teardown.status !== 409) {
-          throw new Error(`Could not stop ${control.threadId}. Try again.`);
+        const controlRequestId = `pi-stop:${(await scopedId(authority, parentTurnId, "message", args.key)).replaceAll("-", "")}`;
+        if (await hostedPiThread(control.threadId, authority)) {
+          if (!isCloudAgentControlActive(control.status) || !control.turnId) return;
+          const stopped = await this.stopPiThread({
+            ownerId: authority.ownerId,
+            ownerGeneration: authority.ownerGeneration,
+            threadId: control.threadId,
+            turnId: control.turnId,
+            attemptGeneration: control.attemptGeneration,
+          });
+          if (stopped !== "unknown") return;
         }
+        // An agent in its own container: the owner store runs its attempts (one a message just started included, which
+        // this conversation's receipt may not show yet), so its thread control stops it, with every agent it started.
+        return await stopAgentThread(this.piOwnerCaller(authority), {
+          conversationId: authority.conversationId,
+          threadId: control.threadId,
+          controlRequestId,
+        });
       },
     };
   }
@@ -1055,6 +1056,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         ownerGeneration: input.ownerGeneration,
         threadId: attempt.threadId,
         description: attempt.description,
+        execution: input.execution,
         ...(attempt.originDeviceId
           ? { originDeviceId: attempt.originDeviceId }
           : {}),
@@ -1117,6 +1119,7 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
       attempt.threadId,
       (current) => ({
         ...current,
+        execution: input.execution,
         attempts: current.attempts.map((entry) =>
           entry.attemptGeneration === attempt.attemptGeneration
             ? { ...entry, handedOff: true }

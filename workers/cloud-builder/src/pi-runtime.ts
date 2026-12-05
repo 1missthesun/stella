@@ -592,7 +592,8 @@ const answerLinkedPaths = (answer: string): string[] => [
 const threadCallKey = (threadId: string, attemptGeneration: number) => `thread:${threadId}:${attemptGeneration}`;
 const THREAD_AGENT_PREFIX = "piThreadAgent:";
 
-type ThreadAgent = { authority: PiAuthority; model?: StellaModelSpec };
+/** An agent thread this conversation hosts: who it runs for, its model, and (once started) its own conversation here. */
+type ThreadAgent = { authority: PiAuthority; model?: StellaModelSpec; conversationId?: number };
 
 const planModels = (executions: Iterable<PiExecution | undefined>): Model<"openai-responses">[] => {
   const plans = new Map<string, Model<"openai-responses">>();
@@ -2508,11 +2509,7 @@ export class PiConversationRuntime {
     const state = await harness.snapshot(StellaAgentsDoc, root.id, context);
     if (state?.calls[`host:${key}`] || state?.calls[`user:${key}`]) return;
     const known = state?.agents[attempt.threadId];
-    if (known?.remote) {
-      // Messaging it would come straight back here as another attempt of the same thread.
-      throw new Error(`${attempt.threadId} runs in its own container, not as an agent thread here.`);
-    }
-    if (known) {
+    if (known && !known.remote) {
       await agents.markCatchUp(attempt.threadId, context);
       await agents.messageAgent(
         { key, threadId: attempt.threadId, message: prompt, fromOrchestrator: true },
@@ -2520,7 +2517,20 @@ export class PiConversationRuntime {
       );
       return;
     }
-    await agents.startAgent(
+    if (known) {
+      // Recorded as running elsewhere: a thread this conversation started on the agent-thread engine, which hosts it
+      // here, continues in its own conversation here. Messaging it through that record would come straight back here
+      // as another attempt of the same thread, so a thread with no conversation here is refused.
+      const hostedConversationId = this.#threadAgents.get(attempt.threadId)?.conversationId;
+      if (hostedConversationId === undefined) {
+        throw new Error(`${attempt.threadId} runs in its own container, not as an agent thread here.`);
+      }
+      await agents.messageAgent(
+        { key, threadId: attempt.threadId, message: prompt, fromOrchestrator: true, hostedConversationId },
+        context,
+      );
+      return;
+    }    await agents.startAgent(
       {
         key,
         description: attempt.description,
@@ -2534,6 +2544,15 @@ export class PiConversationRuntime {
       },
       context,
     );
+    // Its conversation here, kept apart from this conversation's record of it, which the spawn that started it may
+    // rewrite as running elsewhere.
+    const started = (await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[attempt.threadId];
+    const hosted = this.#threadAgents.get(attempt.threadId);
+    if (started && !started.remote && started.conversationId >= 0 && hosted && hosted.conversationId !== started.conversationId) {
+      const next: ThreadAgent = { ...hosted, conversationId: started.conversationId };
+      await this.#options.storage.put(`${THREAD_AGENT_PREFIX}${attempt.threadId}`, next);
+      this.#threadAgents.set(attempt.threadId, next);
+    }
   }
 
   #threadModel(execution: PiExecution, model: StellaModelSpec | undefined) {

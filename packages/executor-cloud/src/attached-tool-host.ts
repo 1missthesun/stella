@@ -3,6 +3,7 @@ import { createServer as createHttpServer, type Server as HttpServer } from "nod
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { lstat, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import * as Deferred from "effect/Deferred";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -311,8 +312,10 @@ const interruptedCall = (toolName: string, why: "stopped" | "replaced"): string 
 const readFrame = (socket: Socket, maxBytes: number): Promise<unknown> =>
   new Promise((resolve, reject) => {
     let buffered = "";
+    // A character can be split between chunks: decode across them, never each on its own.
+    const decoder = new StringDecoder("utf8");
     const onData = (chunk: Buffer): void => {
-      buffered += chunk.toString("utf8");
+      buffered += decoder.write(chunk);
       if (Buffer.byteLength(buffered, "utf8") > maxBytes) {
         cleanup();
         reject(new AttachedToolProtocolError("frame"));

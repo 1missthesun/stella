@@ -284,7 +284,7 @@ export function OnboardingChat({ isAuthenticated, onComplete }: OnboardingChatPr
 
   const renderEntry = (entry: OnboardingChatEntry, index: number) => {
     const enter = entry.fresh ? { opacity: 0, y: 14, scale: 0.84, dur: 0.36, bounce: 0.25 } : undefined;
-    const isFirst = index === 0;
+    const isLast = index === entries.length - 1;
     return (
       <col id={entryElementId(entry.id)} {...s.obcRow} {...rowGap(index)} key={entry.id} onLayout={noteRow(entry.id)}>
         <col {...s.obcItemAssistant} enter={enter}>
@@ -292,7 +292,7 @@ export function OnboardingChat({ isAuthenticated, onComplete }: OnboardingChatPr
             <Markdown text={proseFor(entry.step)} cacheKey={`onboarding:${entry.step}`} hideHorizontalRules />
           </col>
           {cardFor(entry.step)}
-          {isFirst ? <LegalLine onOpen={setActiveLegalDoc} /> : null}
+          {isLast ? <LegalLine onOpen={setActiveLegalDoc} /> : null}
         </col>
       </col>
     );

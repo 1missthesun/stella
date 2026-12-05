@@ -94,6 +94,8 @@ declare module "@stella/view" {
       /** Fill while hovered / pressed. */
       hoverBackground?: Color;
       pressBackground?: Color;
+      /** What assistive tech calls it (its text otherwise); give one when it shows only an icon. */
+      label?: string;
     }
   >;
 

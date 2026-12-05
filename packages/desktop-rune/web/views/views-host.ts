@@ -20,6 +20,8 @@ import { ViewHistory, previewStorage, restoreCardArgs, restoredVersion, viewPrev
 import { createWasmVm, preloadViews } from "./wasm-vm";
 import { ViewLiveDataSync, newestViewData, type TimedViewData, type ViewDataBackend } from "@stella/views/live-data";
 import { isInlineViewPath } from "@stella/contracts/inline-views";
+import { VIEW_SEND_TRIGGER } from "@stella/contracts/backend/views";
+import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "@/shared/lib/stella-send-message";
 
 const KEEP_ALIVE_MS = 60_000;
 /** How long an open view waits for its source to arrive with the conversation before it says so. */
@@ -114,6 +116,31 @@ export function createWebViewsHost(options: WebViewsHostOptions = {}) {
     },
     { ...(options.relayFetch ? { relayFetch: options.relayFetch } : {}), ...(options.drive ? { drive: options.drive } : {}) },
   );
+  // A view's `stella.send` names the file it came from (`viewPath`), so the surface showing that view can
+  // react (the Meet Stella guide steps aside). Stamped here, around whichever platform's send runs, while it
+  // dispatches the chat's send event, so platforms that bring their own capabilities need nothing new. A
+  // stack, so a send one view makes while another's is dispatching names its own file.
+  const platformSend = browserCaps.send;
+  if (platformSend) {
+    const sending: string[] = [];
+    const stamp = (event: Event) => {
+      const detail = (event as CustomEvent<StellaSendMessageDetail>).detail;
+      const viewPath = sending[sending.length - 1];
+      if (viewPath && detail?.triggerKind === VIEW_SEND_TRIGGER && detail.viewPath === undefined) detail.viewPath = viewPath;
+    };
+    browserCaps.send = (args, context) => {
+      const viewPath = [...entries.values()].find((e) => e.session.id === context.viewId)?.filePath;
+      if (!viewPath) return platformSend(args, context);
+      if (sending.length === 0) window.addEventListener(STELLA_SEND_MESSAGE_EVENT, stamp);
+      sending.push(viewPath);
+      try {
+        return platformSend(args, context);
+      } finally {
+        sending.pop();
+        if (sending.length === 0) window.removeEventListener(STELLA_SEND_MESSAGE_EVENT, stamp);
+      }
+    };
+  }
   const caps = options.capabilities ? options.capabilities(browserCaps) : browserCaps;
   const now = () => performance.now();
   const requestFrame = (fn: (time: number) => void) => {

@@ -7,7 +7,7 @@ import type { ViewChild, ViewNode } from "@stella/views/protocol";
 import { VIEW_CENTRE_PROP, centreViewContent, viewGrow } from "@stella/views/layout";
 import { viewHrefUrl } from "@stella/views/links";
 import { isContainedSource, markdownContained } from "@stella/views/call-policy";
-import { Button, Checkbox, DISABLED_OPACITY, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, Icon, Icons, ImageLightbox, Markdown, Segmented, Select, Switch, Tabs, TextField, type IconData } from "../kit";
+import { Button, Checkbox, DISABLED_OPACITY, Dialog, DialogBody, DialogCloseButton, DialogHeader, DialogTitle, Icon, Icons, focusRingFor, ImageLightbox, Markdown, Segmented, Select, Switch, Tabs, TextField, type IconData } from "../kit";
 import { font, fontSize, hex, layer, look, mix, radius as radii, useTokens, type TextLook, type Tokens, fixed } from "../theme";
 import type { Cursor } from "../rune";
 import { ViewCanvas, type SubscribeCanvas } from "./ViewCanvas";
@@ -433,9 +433,13 @@ export const ViewNodeView = memo(function ViewNodeView({ node, path }: { node: V
       const drag = fire("onDrag");
       const hoverBg = paint(p.hoverBackground);
       const pressBg = paint(p.pressBackground);
+      // One that takes presses is a button to the keyboard and assistive tech too: Tab reaches it, Enter
+      // and Space press it, and it says its `label` (its text otherwise).
+      const label = typeof p.label === "string" && p.label ? p.label : undefined;
       return (
         <col
           {...boxProps(p, t, paint)}
+          {...(press ? { role: "button", focusable: !p.disabled, focusRing: focusRingFor(t), ...(p.disabled ? { disabled: true } : {}), ...(label ? { label } : {}) } : {})}
           {...(press && !p.disabled ? { onPress: () => press(), cursor: ((p.cursor as Cursor | undefined) ?? "pointer") } : p.cursor ? { cursor: p.cursor as Cursor } : {})}
           {...(doublePress ? { onDoublePress: () => doublePress() } : {})}
           {...(longPress ? { onContextMenu: () => longPress() } : {})}

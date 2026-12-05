@@ -447,7 +447,7 @@ type LocalApps = {
 
 const localAppOnly = (method: string) => `${method} works only in a desktop App with a local helper (the view tool's helper), on the computer it was made on`;
 
-function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice["kind"]) => void, drive: () => ViewDriveClient | null, apps: LocalApps, files: ViewFileStore, more: ViewCapabilities): ViewCapabilities {
+function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice["kind"]) => void, drive: () => ViewDriveClient | null, apps: LocalApps, files: ViewFileStore, more: ViewCapabilities, pathOf: (viewId: string) => string | null): ViewCapabilities {
   const string = (v: unknown) => (typeof v === "string" ? v : String(v ?? ""));
   const allowed = rateLimiter();
   let located: { at: number; value: { latitude: number; longitude: number; accuracy: number } } | null = null;
@@ -574,7 +574,7 @@ function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice[
     haptic: async () => undefined,
     send: async ([text], context) => {
       const message = string(text).trim();
-      if (message) await sendToChat(message, context.title);
+      if (message) await sendToChat(message, context.title, pathOf(context.viewId));
     },
     ...viewFileCapabilities(engine, drive, files),
     // Folders the user picks for a view, the microphone and speech to text (view-folders.ts, view-media.ts).
@@ -896,7 +896,7 @@ export function createViewsHost(engine: Engine, on: On) {
       const entry = entriesBySessionId.get(viewId);
       if (entry) holdHelper(entry);
     },
-  }, files, { ...folders, ...media.capabilities });
+  }, files, { ...folders, ...media.capabilities }, (viewId) => entriesBySessionId.get(viewId)?.filePath ?? null);
   const now = () => performance.now();
   const requestFrame = displayFrameClock(engine, on, now);
 
@@ -1516,7 +1516,7 @@ export type ViewsHost = ReturnType<typeof createViewsHost>;
 
 /** A View's `stella.send`: a turn on the chat the user has open, through the UI's own send bridge
  *  (desktop-ui's `useStellaSendMessageBridge`), as the Electron app's views send. */
-function sendToChat(text: string, title: string): Promise<void> {
+function sendToChat(text: string, title: string, viewPath: string | null): Promise<void> {
   const target = (globalThis as { window?: EventTarget }).window;
   if (!target) return Promise.reject(new Error("send needs Stella's chat, which isn't running here"));
   return new Promise((resolve, reject) => {
@@ -1524,6 +1524,7 @@ function sendToChat(text: string, title: string): Promise<void> {
       text,
       triggerKind: VIEW_SEND_TRIGGER,
       triggerSource: title,
+      ...(viewPath ? { viewPath } : {}),
       onResult: (accepted) => (accepted ? resolve() : reject(new Error("Stella's chat didn't take the message"))),
     };
     target.dispatchEvent(new CustomEvent(STELLA_SEND_MESSAGE_EVENT, { detail }));

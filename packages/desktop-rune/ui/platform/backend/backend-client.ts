@@ -103,34 +103,64 @@ const syncLocalOwnerImport = (): void => {
   localOwnerImport?.stop();
   localOwnerImport = null;
   if (!subject) return;
-  const epoch = accountEpoch;
-  const current = () => accountEpoch === epoch && accountSubject === subject && accountKey !== null && !localOwnerMode;
-  const changed = () => new Error("The account changed.");
-  // Every request is sent only with a token that is this account's own, checked after it resolves
-  // (a lookup begun before another account signed in can return that account's token) and again on
-  // every retry; requests still out when the account changes are cancelled.
-  const ownToken = async (options?: { force?: boolean }) => {
-    if (!current()) throw changed();
-    const token = await getToken(options);
-    if (!current() || backendTokenSubject(token) !== subject) throw changed();
-    return token;
-  };
+  const bound = accountBoundClient(subject);
+  if (!bound) return;
   localOwnerImport = {
-    epoch,
+    epoch: accountEpoch,
     stop: startLocalOwnerImport({
       owner: localOwnerHost,
       subject,
-      current,
-      // Its own client, which never reaches this computer's store.
-      client: () =>
-        new BackendClient({
-          baseUrl,
-          getToken: ownToken,
-          fetch: (input: string, init: RequestInit) => (current() ? fetch(input, init) : Promise.reject(changed())),
-        }),
+      current: bound.current,
+      client: bound.newClient,
     }),
   };
 };
+
+export class AccountChangedError extends BackendRequestError {
+  constructor() {
+    super({ code: "UNAVAILABLE", message: "The account changed.", retryable: false, reason: "account_changed" });
+    this.name = "AccountChangedError";
+  }
+}
+
+/**
+ * Clients that act only for `subject`, the account signed in here now (null if it isn't). Every
+ * request is sent only with a token that is this account's own, checked after it resolves (a lookup
+ * begun before another account signed in can return that account's token) and again on every
+ * retry; requests still out when the account changes fail with `AccountChangedError`. They never
+ * reach this computer's own store.
+ */
+export const accountBoundClient = (
+  subject: string,
+): { current: () => boolean; newClient: () => BackendClient } | null => {
+  const epoch = accountEpoch;
+  const current = () => accountEpoch === epoch && accountSubject === subject && accountKey !== null && !localOwnerMode;
+  if (!current()) return null;
+  const ownToken = async (options?: { force?: boolean }) => {
+    if (!current()) throw new AccountChangedError();
+    let token = await getToken(options);
+    // A token cached from before this account came back is asked for afresh once.
+    if (current() && backendTokenSubject(token) !== subject && !options?.force) token = await getToken({ force: true });
+    if (!current() || backendTokenSubject(token) !== subject) throw new AccountChangedError();
+    return token;
+  };
+  return {
+    current,
+    newClient: () =>
+      new BackendClient({
+        baseUrl,
+        getToken: ownToken,
+        fetch: (input: string, init: RequestInit) =>
+          current() ? fetch(input, init) : Promise.reject(new AccountChangedError()),
+      }),
+  };
+};
+
+/** Whose data the backend client reaches now: the signed-in account's subject, `"local"` for this computer's own store, or null while neither is settled. */
+export const readBackendAccountOwner = (): string | null =>
+  localOwnerMode ? LOCAL_OWNER : accountKey !== null ? accountSubject : null;
+
+export const LOCAL_OWNER = "local";
 
 export const subscribeBackendAccount = (listener: () => void): (() => void) => {
   epochListeners.add(listener);

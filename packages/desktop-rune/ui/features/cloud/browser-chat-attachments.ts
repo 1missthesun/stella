@@ -9,7 +9,16 @@ import {
   CHAT_IMAGE_MAX_EDGE,
   CHAT_IMAGE_PASSTHROUGH_TYPES,
 } from "@stella/contracts/chat-image-limits";
-import { backendClient } from "@/platform/backend/backend-client";
+import {
+  AccountChangedError,
+  accountBoundClient,
+  backendClient,
+  LOCAL_OWNER,
+  readBackendAccountEpoch,
+  readBackendAccountOwner,
+  subscribeBackendAccount,
+} from "@/platform/backend/backend-client";
+import { getAuthSessionSnapshot } from "@/global/auth/services/auth-session";
 import { numberedDrivePath, uploadDriveFile } from "@stella/contracts/backend/drive-upload";
 import type { CloudAttachment } from "./cloud-composer-store";
 import { sentPreviewHolds } from "./drive-attachment-previews";
@@ -24,6 +33,8 @@ const BROWSER_IMAGE_SOURCE_MAX_BYTES = 100 * 1024 * 1024;
 
 export type BrowserAttachmentUpload = {
   id: string;
+  /** The account it was picked under (`readBackendAccountOwner`): only that account's Drive gets it. */
+  owner: string | null;
   file: File;
   name: string;
   sizeBytes: number;
@@ -38,9 +49,17 @@ export type BrowserAttachmentUpload = {
 };
 
 let uploads: readonly BrowserAttachmentUpload[] = [];
+/** What the composer works with: the uploads of the account signed in now; another's wait for it. */
+let here: readonly BrowserAttachmentUpload[] = [];
 const listeners = new Set<() => void>();
 const activeRequests = new Map<string, XMLHttpRequest>();
-const notify = () => listeners.forEach((listener) => listener());
+const running = new Set<string>();
+const isHere = (entry: BrowserAttachmentUpload): boolean =>
+  entry.owner === null || entry.owner === readBackendAccountOwner();
+const notify = () => {
+  here = uploads.filter(isHere);
+  listeners.forEach((listener) => listener());
+};
 const replace = (id: string, patch: Partial<BrowserAttachmentUpload>) => {
   uploads = uploads.map((entry) =>
     entry.id === id ? { ...entry, ...patch } : entry,
@@ -201,10 +220,15 @@ const putWithProgress = (
   upload: BrowserAttachmentUpload,
   url: string,
   contentType: string,
+  mine: () => void,
 ): Promise<void> =>
-  retryIdempotent(() => putOnceWithProgress(upload, url, contentType), {
-    attempts: 3,
-  });
+  retryIdempotent(
+    async () => {
+      mine();
+      await putOnceWithProgress(upload, url, contentType);
+    },
+    { attempts: 3 },
+  );
 
 const canvasBlob = (
   canvas: HTMLCanvasElement,
@@ -283,12 +307,79 @@ export const fitBrowserChatImage = async (file: File): Promise<File> => {
   }
 };
 
-const uploadOne = async (
+/**
+ * The Drive an upload may talk to: its own account's, only while that account is the one signed in
+ * here, through a client whose every call carries that account's own token. Null while it isn't.
+ */
+const driveFor = (owner: string | null) => {
+  if (owner === null || owner !== readBackendAccountOwner()) return null;
+  if (owner === LOCAL_OWNER) {
+    return { current: () => readBackendAccountOwner() === LOCAL_OWNER, client: backendClient };
+  }
+  const bound = accountBoundClient(owner);
+  return bound ? { current: bound.current, client: bound.newClient() } : null;
+};
+
+/** Puts an upload back to waiting for its own account, as if it hadn't started. */
+const park = (id: string): void => {
+  if (!uploads.some((entry) => entry.id === id)) return;
+  replace(id, { status: "pending", progress: 0, error: null, path: null });
+};
+
+const uploadOne = async (upload: BrowserAttachmentUpload): Promise<void> => {
+  if (running.has(upload.id)) return;
+  running.add(upload.id);
+  const epoch = readBackendAccountEpoch();
+  try {
+    await uploadAttempt(upload);
+  } finally {
+    running.delete(upload.id);
+  }
+  // The account came back while this one was still stopping: it goes again now.
+  if (epoch !== readBackendAccountEpoch()) resumeWaiting();
+};
+
+const resumeWaiting = (): void => {
+  const live = readBackendAccountOwner();
+  if (live === null) return;
+  for (const entry of uploads) {
+    if (entry.status === "pending" && !running.has(entry.id) && (entry.owner ?? live) === live) {
+      void uploadOne(entry);
+    }
+  }
+};
+
+/**
+ * Who a file picked now belongs to: the backend's account, else (while that account is still being
+ * confirmed) the signed-in session's, so it never goes to whichever account settles next.
+ */
+const pickOwner = (): string | null => {
+  const owner = readBackendAccountOwner();
+  if (owner !== null) return owner;
+  const user = (getAuthSessionSnapshot().data as { user?: { id?: string | null } | null } | null | undefined)?.user;
+  return user?.id?.trim() || null;
+};
+
+const uploadAttempt = async (
   upload: BrowserAttachmentUpload,
   attempt = 0,
 ): Promise<void> => {
+  const picked = uploads.find((entry) => entry.id === upload.id);
+  if (!picked) return;
+  // Picked while no one was signed in: it belongs to the first account it uploads under.
+  const owner = picked.owner ?? readBackendAccountOwner();
+  if (picked.owner === null && owner !== null) replace(upload.id, { owner });
+  const drive = driveFor(owner);
+  if (!drive) {
+    park(upload.id);
+    return;
+  }
+  const mine = () => {
+    if (!drive.current()) throw new AccountChangedError();
+  };
   try {
     const file = await fitBrowserChatImage(upload.file);
+    mine();
     const path = browserAttachmentDrivePath(file, upload.id);
     const contentType = attachmentContentType({
       declared: file.type,
@@ -306,13 +397,14 @@ const uploadOne = async (
     });
     // The attachment is a new file: a path taken meanwhile means the next name, never that file.
     const finalized = await uploadDriveFile(
-      backendClient,
+      drive.client,
       { path, sizeBytes: file.size, contentType, finalizeContentType: contentType, sendWithoutSavingIfFull: true, source: "web-chat" },
       async (prepared) => {
         await putWithProgress(
           preparedUpload,
           prepared.uploadUrl,
           prepared.contentType,
+          mine,
         );
         replace(upload.id, { status: "finalizing", progress: 0.99 });
       },
@@ -326,6 +418,10 @@ const uploadOne = async (
     });
   } catch (error) {
     if (!uploads.some((entry) => entry.id === upload.id)) return;
+    if (error instanceof AccountChangedError || !drive.current()) {
+      park(upload.id);
+      return;
+    }
     const retryable = isRetryableUploadError(error);
     if (retryable && attempt + 1 < AUTOMATIC_UPLOAD_ATTEMPTS) {
       await untilOnline();
@@ -333,7 +429,7 @@ const uploadOne = async (
         setTimeout(resolve, 1_000 * 2 ** attempt),
       );
       if (!uploads.some((entry) => entry.id === upload.id)) return;
-      return uploadOne(upload, attempt + 1);
+      return uploadAttempt(upload, attempt + 1);
     }
     replace(upload.id, {
       status: "error",
@@ -360,6 +456,17 @@ export const untilOnline = (): Promise<void> =>
         window.addEventListener("online", () => resolve(), { once: true }),
       );
 
+// Another account's uploads stop and wait (what's on its way to that Drive is cancelled); this
+// account's waiting ones start.
+subscribeBackendAccount(() => {
+  for (const [id, request] of activeRequests) {
+    const entry = uploads.find((upload) => upload.id === id);
+    if (entry && !isHere(entry)) request.abort();
+  }
+  notify();
+  resumeWaiting();
+});
+
 if (typeof window !== "undefined") {
   window.addEventListener("online", () => {
     for (const entry of uploads) {
@@ -375,18 +482,19 @@ export const browserAttachmentUploads = {
     listeners.add(listener);
     return () => listeners.delete(listener);
   },
-  getSnapshot: () => uploads,
+  getSnapshot: () => here,
   add(files: readonly File[]) {
     const room = Math.max(
       0,
       BROWSER_ATTACHMENT_MAX_FILES -
-        uploads.filter((entry) => entry.sentWith === null).length,
+        here.filter((entry) => entry.sentWith === null).length,
     );
     for (const file of files.slice(0, room)) {
       const id = `upload-${crypto.randomUUID()}`;
       const error = rejectReason(file);
       const entry: BrowserAttachmentUpload = {
         id,
+        owner: pickOwner(),
         file,
         name: file.name,
         sizeBytes: file.size,
@@ -429,8 +537,9 @@ export const browserAttachmentUploads = {
     void uploadOne(entry);
   },
   takeForMessage(clientMsgId: string): string[] {
-    const taken = uploads.filter((entry) => entry.sentWith === null);
+    const taken = here.filter((entry) => entry.sentWith === null);
     if (taken.length === 0) return [];
+    const takenIds = new Set(taken.map((entry) => entry.id));
     for (const entry of taken) {
       if (entry.status === "error" && !rejectReason(entry.file)) {
         replace(entry.id, { status: "pending", error: null });
@@ -438,7 +547,7 @@ export const browserAttachmentUploads = {
       }
     }
     uploads = uploads.map((entry) =>
-      entry.sentWith === null ? { ...entry, sentWith: clientMsgId } : entry,
+      takenIds.has(entry.id) ? { ...entry, sentWith: clientMsgId } : entry,
     );
     notify();
     return taken.map((entry) => entry.id);
@@ -464,7 +573,7 @@ export const browserAttachmentUploads = {
 const PREVIEW_RELEASE_DELAY_MS = 60_000;
 
 export const hasUnsentBrowserAttachments = (): boolean =>
-  uploads.some((entry) => entry.sentWith === null);
+  here.some((entry) => entry.sentWith === null);
 
 export const useHasUnsentBrowserAttachments = (): boolean =>
   useSyncExternalStore(

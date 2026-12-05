@@ -7,7 +7,6 @@ import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload
 import { useT } from "@/shared/i18n";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { EmptyState, Icons, type IconData } from "../../kit";
-import { BODY_TEXT, TextScope } from "../../kit/compat";
 import { minimizedTray } from "../../shell/dock/minimized-tray-store";
 import { ACTIVITY_SCALE, ActivityScaleScope, type ActivityScale } from "../../shell/workspace/activity-rows";
 import { WorkspaceSections } from "../../shell/workspace/WorkspaceSections";
@@ -53,11 +52,11 @@ export const TasksList = memo(function TasksList({ any }: { any: boolean }) {
   if (!any) return <QuietLine id="studio-tasks-empty">{words.nothingRunning}</QuietLine>;
   return (
     <col id="studio-tasks" w="full" minW={0}>
-      <TextScope base={BODY_TEXT}>
+      <>
         <ActivityScaleScope scale={RAIL_SCALE}>
           <WorkspaceSections variant="overview" searchMode="quick" focus="progress" />
         </ActivityScaleScope>
-      </TextScope>
+      </>
     </col>
   );
 });

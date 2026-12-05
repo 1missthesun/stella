@@ -17,7 +17,7 @@ import {
 } from "react";
 import { InlineWorkingIndicator } from "@/chat/InlineWorkingIndicator";
 import { Markdown } from "@/chat/Markdown";
-import type { StellaCharacterState } from "@/ui/stella-character/StellaCharacter";
+import type { StellaCharacterState } from "@/ui/stella-character/rig-model";
 import { StellaCharacter, type StellaMarkHandle } from "../../../kit/StellaCharacter";
 import { LOCALE_NATIVE_LABELS, useI18n, useT } from "@/shared/i18n";
 import { useWindowFocus } from "@/shared/hooks/use-window-focus";

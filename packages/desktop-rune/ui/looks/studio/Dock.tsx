@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type R
 import { useI18n, useT } from "@/shared/i18n";
 import { useReducedMotion } from "@/shared/lib/interface-preferences";
 import { Icon, Icons, type IconData } from "../../kit";
-import { BODY_TEXT, TextScope } from "../../kit/compat";
 import { useMenuTriggerPress } from "../../kit/menu-switch";
 import { useViewport } from "../../kit/viewport";
 import type { Drag } from "../../rune";
@@ -332,11 +331,11 @@ export const Dock = memo(function Dock() {
       </Panel>
       <Panel {...stripPanel("tasks")} w={tasksW} maxH={tasksMaxH} label={words.tasks}>
         <col w="full" maxH={tasksMaxH} shrink minH={0} clip={0}>
-          <TextScope base={BODY_TEXT}>
+          <>
             <ActivityScaleScope scale={ACTIVITY_SCALE.desktop}>
               <ActivityOverview onNavigate={closeMenu} focus="progress" />
             </ActivityScaleScope>
-          </TextScope>
+          </>
         </col>
       </Panel>
       <Panel {...stripPanel("apps")} w={300} label={appsLabel}>

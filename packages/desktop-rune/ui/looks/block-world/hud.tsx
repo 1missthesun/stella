@@ -2,7 +2,6 @@ import { memo, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { getPlatform } from "@/platform/desktop/platform";
 import { useLocale, useT } from "@/shared/i18n";
 import { Icon } from "../../kit";
-import { BODY_TEXT, TextScope } from "../../kit/compat";
 import { useViewport } from "../../kit/viewport";
 import { ACTIVITY_SCALE, ActivityScaleScope, type ActivityScale } from "../../shell/workspace/activity-rows";
 import { WorkspaceSections } from "../../shell/workspace/WorkspaceSections";
@@ -151,11 +150,11 @@ const Quests = memo(function Quests({ m }: { m: Mats }) {
         ) : null}
       </row>
       <col w="full" minW={0} minH={0} scrollY>
-        <TextScope base={BODY_TEXT}>
+        <>
           <ActivityScaleScope scale={QUEST_SCALE}>
             <WorkspaceSections variant="overview" searchMode="quick" focus="progress" />
           </ActivityScaleScope>
-        </TextScope>
+        </>
       </col>
     </col>
   );

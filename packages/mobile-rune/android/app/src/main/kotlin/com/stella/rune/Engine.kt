@@ -72,6 +72,10 @@ object Engine {
   /** Whether a tap ending at ([x], [y]) dp lands on a control marked `keepsKeyboard`. */
   @JvmStatic external fun nativeKeepsKeyboard(host: Long, x: Float, y: Float): Boolean
   @JvmStatic external fun nativeFieldEvent(node: Int, json: ByteArray)
+  /** Web view `node`'s page event (NativeWebViews), as ffi.rs `sme_web_event`. */
+  @JvmStatic external fun nativeWebEvent(node: Int, json: ByteArray)
+  /** Whether a touch at window point (x, y) is for web view `node`'s page, not what Rune draws over it. */
+  @JvmStatic external fun nativeWebHit(host: Long, node: Int, x: Float, y: Float): Boolean
   @JvmStatic external fun nativeTraceStart()
   @JvmStatic external fun nativeTraceStop(): ByteArray
   @JvmStatic external fun nativeAccount(host: Long): ByteArray

@@ -378,6 +378,25 @@ pub extern "system" fn Java_com_stella_rune_Engine_nativeFieldEvent(env: JNIEnv,
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeWebEvent(env: JNIEnv, _class: JClass, node: jint, json: JByteArray) {
+    let Ok(bytes) = env.convert_byte_array(&json) else { return };
+    // SAFETY: `bytes` is a live buffer of its length.
+    unsafe { ffi::sme_web_event(node as u32, bytes.as_ptr(), bytes.len()) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_stella_rune_Engine_nativeWebHit(
+    _env: JNIEnv,
+    _class: JClass,
+    h: jlong,
+    node: jint,
+    x: jfloat,
+    y: jfloat,
+) -> jni::sys::jboolean {
+    ffi::sme_web_hit(host(h), node as u32, x, y) as jni::sys::jboolean
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_stella_rune_Engine_nativeTraceStart(_env: JNIEnv, _class: JClass) {
     ffi::sme_trace_start();
 }

@@ -143,10 +143,13 @@ export function createUiLoader(options: UiLoaderOptions) {
 
   let cacheTimer: ReturnType<typeof setTimeout> | null = null;
   let cacheChild: Child | null = null;
+  /** Boot file builders a build stopped on purpose: their exit is no failure. */
+  const cancelled = new WeakSet<Child>();
   const cancelCache = () => {
     if (cacheTimer) { clearTimeout(cacheTimer); cacheTimer = null; }
     const c = cacheChild;
     cacheChild = null;
+    if (c) cancelled.add(c);
     c?.proc.kill();
   };
   const scheduleCache = (inputs: string[]) => {
@@ -158,6 +161,8 @@ export function createUiLoader(options: UiLoaderOptions) {
       try {
         await c.ready;
       } catch (error) {
+        // A build stopped it on purpose (cancelCache): the boot file waits for the next quiet spell.
+        if (cancelled.has(c)) return;
         console.error("[ui] boot file builder failed:", error instanceof Error ? error.message : error);
         if (cacheChild === c) cancelCache();
         return;

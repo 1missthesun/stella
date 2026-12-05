@@ -41,6 +41,8 @@ const options = (spec: UiBuildSpec) => ({
 }) as const;
 
 const hashOf = (text: string) => Bun.hash(text).toString(36);
+/** A source's key across the path forms Bun and the metafile give it (separators, and case on Windows). */
+const sourceKey = (file: string) => (process.platform === "win32" ? path.resolve(file).toLowerCase() : path.resolve(file));
 
 type Graph = {
   id: number;
@@ -108,7 +110,8 @@ const dirStampSync = (dir: string): DirStamp | null => {
   }
 };
 
-const textOf = (file: string) => (JS.test(file) ? Bun.file(file).text().catch(() => "") : Promise.resolve(`asset:${fileStampSync(file)}:${file}`));
+// A source that can't be read fails the build (the next save tries again): its text is what the module compiles from.
+const textOf = (file: string) => (JS.test(file) ? Bun.file(file).text() : Promise.resolve(`asset:${fileStampSync(file)}:${file}`));
 
 function loaderFor(file: string): "tsx" | "jsx" | "ts" | "js" {
   const ext = path.extname(file).slice(1);
@@ -565,6 +568,19 @@ async function wholeGraph(spec: UiBuildSpec): Promise<GraphPass> {
 
   const cwd = process.cwd();
   const abs = (p: string) => path.resolve(cwd, p);
+  for (let attempt = 1; ; attempt++) {
+    const pass = await readWholeGraph(spec, key, abs);
+    // A source saved while the pass ran may have given Bun its old imports and the cache its new
+    // text: those never agree again (the next pass compares imports with this text). Read it all again.
+    if (pass.savedDuring && attempt < 3) continue;
+    // Still moving after three passes: this build uses it, the next one reads the graph afresh.
+    lastGraph = pass.savedDuring ? null : pass.graph;
+    return { graph: pass.graph, changed: pass.graph.sources, edgesChanged: true, removed: [], fullRebuild: true };
+  }
+}
+
+async function readWholeGraph(spec: UiBuildSpec, key: string, abs: (p: string) => string): Promise<{ graph: Graph; savedDuring: boolean }> {
+  const startedAt = Date.now();
   const whole = await Bun.build({ ...options(spec), entrypoints: [spec.entry], external: spec.external, plugins: [viteCompat], metafile: true } as Parameters<typeof Bun.build>[0]);
   if (!whole.success) throw new AggregateError(whole.logs, whole.logs.map(String).join("\n"));
   const meta = (whole as unknown as { metafile: Meta }).metafile;
@@ -622,8 +638,9 @@ async function wholeGraph(spec: UiBuildSpec): Promise<GraphPass> {
     const ds = dirStampSync(folder);
     if (ds) graph.dirStamps.set(folder, ds);
   }
-  lastGraph = graph;
-  return { graph, changed: sources, edgesChanged: true, removed: [], fullRebuild: true };
+  // Stamped again after the texts: a save anywhere from Bun's read to the text's shows here.
+  const savedDuring = sources.some((file) => Number.parseFloat(fileStampSync(file)) >= startedAt);
+  return { graph, savedDuring };
 }
 
 /** Builds what the host lacks; throws the build's errors. */
@@ -664,9 +681,23 @@ export async function buildModules(spec: UiBuildSpec, request: ModulesRequest): 
       },
     };
     const root = commonRoot(needed);
-    const cachedVite = viteCompatPlugin({ getSource: (f) => g.text.get(f) });
+    // Each module compiles from the text its hash was made of, never a second read of the file: a
+    // save between the two would leave the host running one version while the next build, hashing
+    // the file again, believes it has another (a revert to the hashed text then changes nothing).
+    const texts = new Map(needed.map((file) => [sourceKey(file), g.text.get(file)]));
+    const served = new Set<string>();
+    const cachedVite = viteCompatPlugin({
+      getSource: (f) => {
+        const key = sourceKey(f);
+        const text = texts.get(key);
+        if (text !== undefined) served.add(key);
+        return text;
+      },
+    });
     const built = await Bun.build({ ...options(spec), entrypoints: needed, plugins: [externals, cachedVite], root } as Parameters<typeof Bun.build>[0]);
     if (!built.success) throw new AggregateError(built.logs, built.logs.map(String).join("\n"));
+    const unserved = needed.filter((file) => JS.test(file) && !served.has(sourceKey(file)));
+    if (unserved.length > 0) console.error(`[ui] ${unserved.length} module${unserved.length === 1 ? "" : "s"} built from disk, not the hashed text (${path.basename(unserved[0]!)}…): a save during this build may not swap in`);
     const entryOutputs = built.outputs.filter((o) => o.kind === "entry-point");
     const outputTexts = await Promise.all(entryOutputs.map((o) => o.text()));
     const outputs = new Map<string, string>();

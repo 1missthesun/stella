@@ -223,6 +223,8 @@ function rewriteGlobs(src: string, file: string, appPaths: boolean): string {
 const READY = slashed(resolve(import.meta.dir, "services/ui-ready.ts"));
 /** `import("./x")` / `import("@/x")` of a UI source module (not JSON, an asset or a query). */
 const DYNAMIC_IMPORT = /(?<![\w$.])import\(\s*(["'])((?:\.{1,2}|@)\/[^"'\n?]+?)\1\s*\)/g;
+/** Bun's loader for a source extension: `.mts` and `.mjs` load as `ts` and `js`. */
+const loaderOf = (ext: string) => ext.replace(/^m/, "") as "ts" | "tsx" | "js" | "jsx";
 const NOT_SOURCE = /\.(json|css)$|\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|mp3|wav|ogg|m4a|mp4|webm|mov|wasm|pdf|txt|md|html)$/i;
 
 /**
@@ -306,11 +308,12 @@ export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: b
       build.onLoad({ filter: SOURCE }, (args) => {
         const isNodeModule = /[\\/]node_modules[\\/]/.test(args.path);
         if (isNodeModule && !appPaths) return undefined;
-        const src = getSource?.(args.path) ?? readFileSync(args.path, "utf8");
+        const given = getSource?.(args.path);
+        const src = given ?? readFileSync(args.path, "utf8");
         if (isNodeModule) {
           if (!MODULE_PATHS.test(src)) return undefined;
           const ext = args.path.match(SOURCE)![1];
-          return { contents: relocateModulePaths(src, args.path, REPO_ROOT, AT_APP), loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
+          return { contents: relocateModulePaths(src, args.path, REPO_ROOT, AT_APP), loader: loaderOf(ext) };
         }
         const lazyProse = appPaths ? LAZY_PROSE_CONTRACTS[fromRoot(REPO_ROOT, args.path)] : undefined;
         const stub = lazyProse ? lazyProseStub(args.path, src, lazyProse.eager ?? []) : null;
@@ -319,13 +322,15 @@ export function viteCompatPlugin(options: { readyImports?: boolean; appPaths?: b
         const glob = src.includes("import.meta.glob");
         const env = src.includes("import.meta.env");
         const ready = !!options.readyImports && src.includes("import(");
-        if (!glob && !env && !ownPaths && !ready) return undefined;
+        // Text the build was handed is what it compiles: Bun reading the file again could see a later
+        // save than the one the caller hashed (ui-modules-build.ts), and the two would never agree again.
+        if (!glob && !env && !ownPaths && !ready && given === undefined) return undefined;
         let contents = glob ? rewriteGlobs(src, args.path, appPaths) : src;
         if (ready) contents = readyImports(contents);
         if (env) contents = contents.replace(/\bimport\.meta\.env\b/g, currentEnvExpr());
         if (ownPaths) contents = relocateModulePaths(contents, args.path, REPO_ROOT, AT_APP);
         const ext = args.path.match(SOURCE)![1];
-        return { contents, loader: (ext === "mjs" ? "js" : ext) as "ts" | "tsx" | "js" | "jsx" };
+        return { contents, loader: loaderOf(ext) };
       });
     },
   };

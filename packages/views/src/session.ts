@@ -415,6 +415,8 @@ export class ViewSession {
   private storageEdits = 0;
   private storageEditOf = new Map<string, number>();
   private storageClearedAt = 0;
+  /** Keys a refusal put back, which the view may have changed again before it heard: a later kept change shows again. */
+  private storageRolledBack = new Set<string>();
   /**
    * Replies (and progress) for calls the starting run made before `vm.start` handed it over: its first render
    * and effects run inside the start, and a call answered at once (a refusal) would otherwise find no run.
@@ -439,6 +441,8 @@ export class ViewSession {
     this.data = options.data ?? null;
     this.unsubscribeStorage =
       options.storage.subscribe?.((key, value) => {
+        // A change from elsewhere is newer than a refused one of the view's own still going back.
+        this.storageEditOf.set(key, ++this.storageEdits);
         if (this.storageCache) {
           if (value === undefined || value === null) delete this.storageCache[key];
           else this.storageCache[key] = value;
@@ -833,9 +837,9 @@ export class ViewSession {
       }
     }
     try {
-      if (method === "storage.set") return await storage.set(key!, args[1]);
-      if (method === "storage.remove") return await storage.remove(key!);
-      return await storage.clear();
+      if (method === "storage.set") await storage.set(key!, args[1]);
+      else if (method === "storage.remove") await storage.remove(key!);
+      else await storage.clear();
     } catch (caught) {
       const message = caught instanceof Error && caught.message ? caught.message : String(caught);
       const kept = await storage.load().catch(() => null);
@@ -852,16 +856,30 @@ export class ViewSession {
             else this.storageCache[k] = v;
           }
           back.push({ t: "storage", key: k, value: v });
+          this.storageRolledBack.add(k);
         }
-        if (back.length > 0) {
-          if (this.run) this.run.deliver(back);
-          else for (const m of back) if (m.t === "storage") this.storageWhileStarting.set(m.key, m.value);
-        }
+        this.toRun(back);
       }
       this.log("error", `storage: ${message}`);
       this.publish({ problem: { phase: "storage", message: `A change to this view's saved data wasn't kept (${message}); it's back to what was saved.` } });
       throw caught;
     }
+    if (this.storageRolledBack.size === 0) return;
+    const shown = key === null ? [...this.storageRolledBack] : this.storageRolledBack.has(key) ? [key] : [];
+    const again: ViewMessage[] = [];
+    for (const k of shown) {
+      if ((this.storageEditOf.get(k) ?? this.storageClearedAt) !== edit) continue;
+      this.storageRolledBack.delete(k);
+      again.push({ t: "storage", key: k, value: key === null || method === "storage.remove" ? null : args[1] });
+    }
+    this.toRun(again);
+  }
+
+  /** Storage messages for the run, or for the one starting once it's there. */
+  private toRun(messages: ViewMessage[]) {
+    if (messages.length === 0) return;
+    if (this.run) this.run.deliver(messages);
+    else for (const m of messages) if (m.t === "storage") this.storageWhileStarting.set(m.key, m.value);
   }
 
   private deliver(message: ViewMessage) {

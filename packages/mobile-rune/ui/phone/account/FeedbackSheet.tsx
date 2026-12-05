@@ -4,7 +4,7 @@ import { FEEDBACK_CONTACT_MAX_CHARS, FEEDBACK_MAX_CHARS } from "@stella/contract
 import { useCurrentUser } from "@/global/auth/hooks/use-current-user";
 import { backendClient } from "@/platform/backend/backend-client";
 import { useT } from "@/shared/i18n";
-import { rt, useRn } from "../kit";
+import { rt, useRn, CloseButton, PrimaryButton } from "../kit";
 import type { PhoneInsets } from "../insets";
 
 // packages/mobile's FeedbackSheet: a page sheet over the drawer with the message, a contact
@@ -91,15 +91,11 @@ function FeedbackForm({ insets, onClose }: { insets: PhoneInsets; onClose: () =>
 
   return (
     <col grow={1} minH={0} pb={insets.bottom} keyboard={{ pad: [insets.bottom, 0] }}>
-      <row align="center" justify="between" px={20} py={14} borderSides={[0, 0, 1, 0]} border={c.border} shrink={false}>
+      <row align="center" justify="between" pl={20} pr={12} py={10} shrink={false}>
         <text role="heading" {...F.title} color={c.text}>
           {t("shell.sidebar.feedback.title")}
         </text>
-        <box id="phone-feedback-close" role="button" focusable px={8} py={4} pressScale={0.97} onPress={onClose}>
-          <text {...F.close} color={c.accent}>
-            {status.kind === "sent" ? t("mobile.common.done") : t("common.cancel")}
-          </text>
-        </box>
+        <CloseButton id="phone-feedback-close" label={status.kind === "sent" ? t("mobile.common.done") : t("common.cancel")} onPress={onClose} />
       </row>
       {status.kind === "sent" ? (
         <col id="phone-feedback-sent" pad={20} pb={40} gap={12}>
@@ -115,18 +111,26 @@ function FeedbackForm({ insets, onClose }: { insets: PhoneInsets; onClose: () =>
           <text {...F.description} color={c.textMuted}>
             {accountEmail ? t("shell.sidebar.feedback.description") : t("shell.sidebar.feedback.descriptionSignedOut")}
           </text>
-          <input
-            id="phone-feedback-input"
-            label={t("shell.sidebar.feedback.fieldLabel")}
-            placeholder={t("shell.sidebar.feedback.placeholder")}
+          {/* The placeholder is drawn here, wrapped over as many lines as it needs: the native text
+              view's own placeholder is one line tall and clipped a longer one to "…what you'…". */}
+          <box w="full">
+            <input
+              id="phone-feedback-input"
+              label={t("shell.sidebar.feedback.fieldLabel")}
             value={text}
             onInput={(v) => setText(v.slice(0, FEEDBACK_MAX_CHARS))}
             readOnly={sending}
             multiline
             autoFocus
             minH={160}
-            {...field}
-          />
+              {...field}
+            />
+            {text ? null : (
+              <text absolute={{ left: field.px, top: field.py, right: field.px }} {...F.input} color={c.textMuted} inert>
+                {t("shell.sidebar.feedback.placeholder")}
+              </text>
+            )}
+          </box>
           <text {...F.count} color={c.textMuted} selfAlign="end">
             {`${text.length.toLocaleString()} / ${FEEDBACK_MAX_CHARS.toLocaleString()}`}
           </text>
@@ -150,26 +154,9 @@ function FeedbackForm({ insets, onClose }: { insets: PhoneInsets; onClose: () =>
               {`${t("shell.sidebar.feedback.toasts.failedTitle")}: ${status.message}`}
             </text>
           ) : null}
-          <row
-            id="phone-feedback-send"
-            role="button"
-            label={sending ? t("shell.sidebar.feedback.sending") : t("shell.sidebar.feedback.send")}
-            focusable={!off}
-            disabled={off}
-            mt={4}
-            minH={44}
-            px={24}
-            py={12}
-            radius={22}
-            fill={c.accent}
-            center
-            opacity={off ? 0.65 : 1}
-            onPress={off ? undefined : () => void submit()}
-          >
-            <text {...F.send} color={c.accentForeground}>
-              {sending ? t("shell.sidebar.feedback.sending") : t("shell.sidebar.feedback.send")}
-            </text>
-          </row>
+          <col mt={4}>
+            <PrimaryButton id="phone-feedback-send" label={sending ? t("shell.sidebar.feedback.sending") : t("shell.sidebar.feedback.send")} disabled={off && !sending} busy={sending} onPress={() => void submit()} />
+          </col>
         </col>
       )}
     </col>

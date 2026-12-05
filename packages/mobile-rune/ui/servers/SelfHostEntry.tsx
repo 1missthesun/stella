@@ -4,7 +4,7 @@ import { Icon } from "../../../desktop-rune/ui/kit";
 import { useTokens } from "../../../desktop-rune/ui/theme";
 import { usePhoneInsets } from "../phone/insets";
 import { glyph } from "../phone/icons";
-import { rt, useRn } from "../phone/kit";
+import { CloseButton, rt, useRn } from "../phone/kit";
 import { connectComputer } from "../computer/ConnectComputer";
 import { connectServer } from "./ConnectServer";
 
@@ -71,19 +71,17 @@ function SelfHostSheet({ onClose }: { onClose: () => void }) {
         onDismiss={onClose}
         enter={{ y: 420, dur: 0.38, bounce: 0 }}
       >
-        <text role="heading" {...F.title} color={c.text}>
-          {t("mobile.selfHost.entry")}
-        </text>
+        <row w="full" align="center" justify="between" mt={-12}>
+          <text role="heading" {...F.title} color={c.text}>
+            {t("mobile.selfHost.entry")}
+          </text>
+          <CloseButton id="phone-self-host-cancel" label={t("mobile.common.cancel")} onPress={onClose} />
+        </row>
         <col w="full" mt={12}>
           <Option id="phone-self-host-pair" title={t("mobile.selfHost.pairTitle")} detail={t("mobile.selfHost.pairBody")} onPress={() => go(() => connectComputer.open())} />
           <box w="full" h={0.5} fill={c.border} />
           <Option id="phone-self-host-server" title={t("mobile.selfHost.serverTitle")} detail={t("mobile.selfHost.serverBody")} onPress={() => go(() => connectServer.open())} />
         </col>
-        <box id="phone-self-host-cancel" role="button" label={t("mobile.common.cancel")} w="full" h={46} mt={12} center onPress={onClose}>
-          <text {...F.cancel} color={c.textMuted}>
-            {t("mobile.common.cancel")}
-          </text>
-        </box>
       </col>
     </>
   );

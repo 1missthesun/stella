@@ -113,6 +113,13 @@ export const TNUM = "'tnum' 1";
 /** packages/mobile's pressed rows: dimmed and a touch smaller. */
 export const PRESS = { pressScale: 0.985 } as const;
 
+/** Apple's logo for "Continue with Apple" (inherits the label's colour). */
+export const APPLE_LOGO: IconData = {
+  name: "auth/apple-logo",
+  view: 24,
+  body: '<path fill="currentColor" d="M16.37 12.6c-.03-2.6 2.12-3.85 2.22-3.91-1.21-1.77-3.09-2.01-3.76-2.04-1.6-.16-3.12.94-3.93.94-.81 0-2.06-.92-3.39-.89-1.74.03-3.35 1.01-4.25 2.57-1.81 3.14-.46 7.8 1.3 10.35.86 1.25 1.89 2.65 3.24 2.6 1.3-.05 1.79-.84 3.36-.84 1.57 0 2.01.84 3.38.81 1.4-.02 2.29-1.27 3.14-2.53.99-1.45 1.4-2.86 1.42-2.93-.03-.01-2.72-1.04-2.73-4.13ZM13.79 4.97c.72-.87 1.2-2.07 1.07-3.27-1.03.04-2.28.69-3.02 1.55-.66.77-1.24 2-1.09 3.18 1.15.09 2.32-.58 3.04-1.46Z"/>',
+};
+
 /** Every disabled control: the same look at 45 %. */
 export const DISABLED = 0.45;
 
@@ -178,7 +185,8 @@ export function Dot({ size = 8 }: { size?: number }) {
 
 // ── Buttons ─────────────────────────────────────────────────────────────────────────────────────
 
-export type ButtonVariant = "primary" | "secondary" | "ghost";
+/** `apple`: Sign in with Apple's own button, black (white in dark), Apple's rule and the only one. */
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "apple";
 export type ButtonSize = "sm" | "md" | "lg";
 
 const BUTTON_SIZES = {
@@ -193,6 +201,7 @@ const BUTTON_SIZES = {
 function buttonColors(t: Tokens, variant: ButtonVariant) {
   const c = rnColors(t);
   if (variant === "primary") return { fill: c.accent, press: mix(c.accent, 86, t.dark ? "#ffffff" : "#000000"), text: c.accentForeground };
+  if (variant === "apple") return t.dark ? { fill: "#ffffff", press: "#e6e6e6", text: "#000000" } : { fill: "#000000", press: "#222222", text: "#ffffff" };
   if (variant === "secondary") return { fill: c.pill, press: alpha(c.text, t.dark ? 0.18 : 0.12), text: c.text };
   return { fill: undefined, press: c.pill, text: c.text };
 }
@@ -215,6 +224,7 @@ export function Button({
   w,
   color,
   accessibilityLabel,
+  selfAlign,
 }: {
   id?: string;
   label: string;
@@ -229,6 +239,8 @@ export function Button({
   /** The label's colour when it isn't the variant's own (a red Delete in a confirmation). */
   color?: string;
   accessibilityLabel?: string;
+  /** "start" for a lone button in a column (columns stretch their children). */
+  selfAlign?: "start" | "center" | "end";
 }) {
   const t = useTokens();
   const s = BUTTON_SIZES[size];
@@ -243,6 +255,7 @@ export function Button({
       focusable={!off}
       disabled={off}
       w={w}
+      selfAlign={selfAlign}
       grow={grow ? 1 : undefined}
       minW={0}
       h={s.h}
@@ -405,7 +418,7 @@ export function Segmented<T extends string>({
             disabled={disabled}
             grow={stretch ? 1 : undefined}
             basis={stretch ? 0 : undefined}
-            px={14}
+            px={stretch ? 4 : 14}
             h="full"
             center
             onPress={disabled || on ? undefined : () => onChange(o.value)}

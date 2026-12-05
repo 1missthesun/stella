@@ -5,7 +5,7 @@ import { openExternalUrl } from "@/platform/desktop/open-external";
 import { engine } from "../../../../desktop-rune/ui/kit/engine";
 import { phoneAlert } from "../ask";
 import { glyph } from "../icons";
-import { rt, TextAction, useRn } from "../kit";
+import { Button, rt, useRn } from "../kit";
 import { errorText, LineField, Note, notifyError, notifySuccess, PrimaryButton, tapLight } from "../kit";
 
 // packages/mobile's chat-settings/ProviderConnect: a provider's sign-in (a device code to enter,
@@ -87,11 +87,11 @@ function ApiKeyForm({ provider, method, secondary, onConnected }: { provider: Ac
         label={`${provider.label} API key`}
         secure
         onSubmit={() => void save()}
-        trailing={key ? null : <TextAction label="Paste" onPress={() => void paste()} />}
+        trailing={key ? null : <Button size="sm" selfAlign="start" label="Paste" onPress={() => void paste()} />}
       />
       {error ? <Note tone="danger">{error}</Note> : null}
       <PrimaryButton id={`phone-provider-save-${provider.id}`} label="Save key" busy={saving} disabled={!key.trim()} onPress={() => void save()} />
-      {method.keyUrl ? <TextAction label="Get a key" icon={glyph("arrow-up-right")} tone="muted" onPress={() => openExternalUrl(method.keyUrl as string)} /> : null}
+      {method.keyUrl ? <Button size="sm" selfAlign="start" label="Get a key" icon={glyph("arrow-up-right")} onPress={() => openExternalUrl(method.keyUrl as string)} /> : null}
     </col>
   );
 }
@@ -228,7 +228,7 @@ function SignIn({
         </box>
         <PrimaryButton label="Copy code and open" onPress={() => void copyAndOpen()} />
         <Note>Stella finishes on its own once you approve.</Note>
-        <TextAction label="Cancel" tone="muted" onPress={cancel} />
+        <Button size="sm" selfAlign="start" label="Cancel" onPress={cancel} />
       </col>
     );
   }
@@ -245,7 +245,7 @@ function SignIn({
           onSubmit={() => void finish()}
           trailing={
             pasted ? null : (
-              <TextAction
+              <Button size="sm" selfAlign="start"
                 label="Paste"
                 onPress={() =>
                   void readClipboard().then((clip) => {
@@ -258,8 +258,8 @@ function SignIn({
         />
         <PrimaryButton label="Finish signing in" busy={finishing} disabled={!pasted.trim()} onPress={() => void finish()} />
         <row w="full" wrap gap={20}>
-          <TextAction label="Open the page again" onPress={() => openExternalUrl(step.url)} />
-          <TextAction label="Cancel" tone="muted" onPress={cancel} />
+          <Button size="sm" selfAlign="start" label="Open the page again" onPress={() => openExternalUrl(step.url)} />
+          <Button size="sm" selfAlign="start" label="Cancel" onPress={cancel} />
         </row>
       </col>
     );
@@ -269,7 +269,7 @@ function SignIn({
     return (
       <col w="full" gap={14}>
         <Note>{step.message ?? "Finishing sign-in…"}</Note>
-        <TextAction label="Cancel" tone="muted" onPress={cancel} />
+        <Button size="sm" selfAlign="start" label="Cancel" onPress={cancel} />
       </col>
     );
   }

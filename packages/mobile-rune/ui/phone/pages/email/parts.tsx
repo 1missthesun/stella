@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Run } from "../../../../../desktop-rune/host/rune-jsx/props";
 import { Icon } from "../../../../../desktop-rune/ui/kit";
-import { alpha, derive, useTokens, type TextLook } from "../../../../../desktop-rune/ui/theme";
+import { alpha, derive, radius, useTokens, type TextLook } from "../../../../../desktop-rune/ui/theme";
 import { glyph, type GlyphName } from "../../icons";
 import { rt, Spinner, tapLight } from "../../kit";
 
@@ -127,13 +127,13 @@ export function Btn({
   const c = useEmailColors();
   const box =
     variant === "primary"
-      ? { minH: compact ? 30 : 34, px: compact ? 13 : 14, radius: 9, gap: 6, fill: c.accent }
+      ? { minH: compact ? 30 : 34, px: compact ? 13 : 14, radius: radius.full, gap: 6, fill: c.accent }
       : variant === "tonal"
-        ? { minH: 34, px: 14, radius: 9, gap: 6, fill: c.tonalFill, border: c.border, borderWidth: HAIR }
+        ? { minH: 34, px: 14, radius: radius.full, gap: 6, fill: c.tonalFill, border: c.border, borderWidth: HAIR }
         : variant === "secondary"
-          ? { minH: 32, px: 12, radius: 8, gap: 6, border: c.border, borderWidth: HAIR }
+          ? { minH: 32, px: 12, radius: radius.full, gap: 6, border: c.border, borderWidth: HAIR }
           : variant === "header"
-            ? { h: 32, px: 10, radius: 8, gap: 5, fill: c.subtleFill }
+            ? { h: 32, px: 10, radius: radius.full, gap: 5, fill: c.subtleFill }
             : { minH: 32, px: 8, radius: 8 };
   const look = variant === "primary" || variant === "tonal" ? T.primaryBtnText : variant === "header" ? T.headerBtnText : T.secondaryBtnText;
   const color = textColor ?? (variant === "primary" ? c.accentForeground : variant === "tonal" || variant === "secondary" ? c.textStrong : variant === "header" ? c.textBase : c.textMuted);

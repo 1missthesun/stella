@@ -8,9 +8,11 @@ import { useT } from "@/shared/i18n";
 import type { LegalDocument } from "@/global/legal/legal-text";
 import { useViewport } from "../../../../../../desktop-rune/ui/kit/viewport";
 import { T } from "../../../../../../desktop-rune/ui/kit/compat";
-import { MagicLinkAuthFlow } from "../../../../../../desktop-rune/ui/global/auth/MagicLinkAuthFlow";
+import { useMagicLinkAuth } from "@/global/auth/useMagicLinkAuth";
+import { detectEmailProvider, openEmailProvider } from "@/global/auth/lib/email-providers";
 import { nativeSignIn, type NativeSignInResult } from "../../../../../../desktop-rune/ui/global/auth/native-sign-in";
-import { alpha, font, look, sheet, useTokens } from "../../../../../../desktop-rune/ui/theme";
+import { alpha, font, look, radius, sheet, useTokens } from "../../../../../../desktop-rune/ui/theme";
+import { CapsLabel, PrimaryButton } from "../../../../../ui/phone/kit";
 import { usePhoneInsets } from "../../../../../ui/phone/insets";
 import { SignedOutOfServer } from "../../../../../ui/servers/ConnectServer";
 import { SelfHostEntry } from "../../../../../ui/servers/SelfHostEntry";
@@ -23,7 +25,8 @@ const SIDE = 28;
 /** How far the screen's text follows a larger system text size. */
 const TEXT_SCALE = 1.6;
 const CONTROL_H = 54;
-const CONTROL_RADIUS = 14;
+/** Every control here is a pill, as the phone kit's buttons. */
+const CONTROL_RADIUS = radius.full;
 
 const GOOGLE_G =
   '<path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.91c1.7-1.57 2.69-3.89 2.69-6.62Z"/><path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.95-2.18l-2.91-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.71H.96v2.33A9 9 0 0 0 9 18Z"/><path fill="#FBBC05" d="M3.97 10.71A5.41 5.41 0 0 1 3.69 9c0-.59.1-1.16.28-1.71V4.96H.96A9 9 0 0 0 0 9c0 1.45.35 2.82.96 4.04l3.01-2.33Z"/><path fill="#EA4335" d="M9 3.58c1.32 0 2.51.45 3.44 1.35l2.58-2.58C13.46.89 11.42 0 9 0A9 9 0 0 0 .96 4.96l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58Z"/>';
@@ -35,16 +38,7 @@ const useSignInLook = sheet((c, t) => ({
   apple: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, fill: t.dark ? "#ffffff" : "#000000", align: "center", justify: "center", gap: 10, color: t.dark ? "#000000" : "#ffffff" },
   divider: { w: "full", align: "center", gap: 10, py: 2 },
   dividerLine: { grow: 1, h: 1, fill: c.border },
-  form: { gap: 12, w: "full" },
-  input: { size: 17, h: CONTROL_H, radius: CONTROL_RADIUS, px: 18 },
-  inputWrapper: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS },
-  button: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, justify: "center", size: 17, weight: 600 },
-  extras: { opacity: 0, motion: { dur: 0.28 } },
-  extrasOpen: { mt: 4, opacity: 1 },
-  extrasInner: { clip: 0, minH: 0, gap: 12 },
   sent: { family: "sans", textAlign: "center", size: 15, lh: 1.4, color: c.mutedForeground },
-  openInbox: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, justify: "center" },
-  error: { family: "sans", textAlign: "center", size: 15, lh: 1.4, color: c.destructive },
 }));
 
 type Pending = "apple" | "google" | null;
@@ -128,24 +122,11 @@ function HostedSignIn() {
             {(apple || google) && !editingCompact ? (
               <row {...s.divider}>
                 <box {...s.dividerLine} />
-                <text {...look(11, 400, { em: 0 })} mono textCase="upper" color={muted}>
-                  {t("mobile.login.orUseEmail")}
-                </text>
+                <CapsLabel color={muted}>{t("mobile.login.orUseEmail")}</CapsLabel>
                 <box {...s.dividerLine} />
               </row>
             ) : null}
-            <MagicLinkAuthFlow
-              hideEmailLabel
-              inputVariant="normal"
-              emailPlaceholder={t("mobile.login.emailPlaceholder")}
-              buttonVariant="primary"
-              buttonSize="large"
-              submitLabel={t("common.continue")}
-              sendingLabel={t("mobile.login.sending")}
-              resendLabel={t("mobile.login.resend")}
-              sentMessage={t("mobile.login.checkInbox")}
-              styles={{ form: s.form, input: s.input, inputWrapper: s.inputWrapper, button: s.button, extras: s.extras, extrasOpen: s.extrasOpen, extrasInner: s.extrasInner, sent: s.sent, openInbox: s.openInbox, error: s.error }}
-            />
+            <EmailSignIn />
             <T w="full" size={12} lh={17 / 12} textAlign="center" color={muted} mt={4}>
               {t("mobile.login.legalPrefix")}
               <T underline color={tokens.c.foreground} onPress={() => setLegal("terms")}>{t("mobile.login.legalTerms")}</T>
@@ -161,6 +142,88 @@ function HostedSignIn() {
         <Suspense fallback={null}>
           <LegalDialog document={legal} onOpenChange={(open) => { if (!open) setLegal(null); }} />
         </Suspense>
+      ) : null}
+    </col>
+  );
+}
+
+/**
+ * The email way in (the desktop's MagicLinkAuthFlow in the phone's own parts): a pill field and the
+ * blue Continue under it, then "check your inbox" and Open inbox once the link is out. The field's
+ * focus is its own border, inside the column, and its text sits where the placeholder does.
+ */
+function EmailSignIn() {
+  const t = useT();
+  const tokens = useTokens();
+  const c = tokens.c;
+  const [focused, setFocused] = useState(false);
+  const { email, setEmail, status, sentToEmail, error, handleMagicLinkSubmit, resend, resendCooldownSeconds, isResending } = useMagicLinkAuth();
+  const normalized = email.trim().toLowerCase();
+  const matchesSent = sentToEmail !== null && normalized === sentToEmail;
+  const showExtras = matchesSent && (status === "sent" || status === "verifying");
+  const provider = showExtras ? detectEmailProvider(normalized) : null;
+  const inFlight = status === "sending" || isResending;
+  const resendDisabled = matchesSent && (resendCooldownSeconds > 0 || isResending);
+  const submitDisabled = !normalized || inFlight || status === "verifying" || resendDisabled;
+  const sending = t("mobile.login.sending");
+  const submitText =
+    status === "sending" || isResending
+      ? sending
+      : status === "verifying"
+        ? t("global.auth.signingIn")
+        : matchesSent
+          ? resendCooldownSeconds > 0
+            ? t("global.auth.resendIn", { seconds: resendCooldownSeconds })
+            : t("mobile.login.resend")
+          : t("common.continue");
+  const submit = () => {
+    if (submitDisabled) return;
+    if (matchesSent) void resend();
+    else void handleMagicLinkSubmit({ preventDefault() {} } as unknown as Parameters<typeof handleMagicLinkSubmit>[0]);
+  };
+  return (
+    <col w="full" gap={12}>
+      <row
+        id="phone-sign-in-email-field"
+        w="full"
+        h={CONTROL_H}
+        px={22}
+        radius={CONTROL_RADIUS}
+        align="center"
+        fill={tokens.dark ? alpha(c.foreground, 0.06) : c.background}
+        border={focused ? c.primary : c.border}
+        borderWidth={focused ? 1.5 : 1}
+      >
+        <input
+          id="phone-sign-in-email"
+          grow={1}
+          minW={0}
+          value={email}
+          placeholder={t("mobile.login.emailPlaceholder")}
+          placeholderColor={c.mutedForeground}
+          label={t("global.auth.emailLabel")}
+          spellcheck={false}
+          {...look(17, 400, { em: -0.2 / 17 })}
+          color={c.foreground}
+          caretColor={c.primary}
+          onFocus={setFocused}
+          onInput={setEmail}
+          onSubmit={submit}
+        />
+      </row>
+      <PrimaryButton id="phone-sign-in-continue" label={submitText} disabled={submitDisabled} onPress={submit} />
+      {showExtras ? (
+        <col w="full" gap={12} mt={4} enter={{ opacity: 0, dur: 0.28 }}>
+          <text w="full" textAlign="center" {...look(15, 400, { lh: 21 / 15 })} color={c.mutedForeground}>
+            {t("mobile.login.checkInbox")}
+          </text>
+          {provider ? <PrimaryButton id="phone-sign-in-open-inbox" variant="secondary" label={t("global.auth.openInbox", { provider: provider.name })} onPress={() => openEmailProvider(provider)} /> : null}
+        </col>
+      ) : null}
+      {error ? (
+        <text w="full" textAlign="center" {...look(15, 400, { lh: 21 / 15 })} color={c.destructive}>
+          {error}
+        </text>
       ) : null}
     </col>
   );

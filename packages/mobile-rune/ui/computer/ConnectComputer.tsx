@@ -9,10 +9,11 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 import type { P2pComputer } from "@stella/contracts/p2p";
 import { useT } from "@/shared/i18n";
 import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
-import { Button, Form, TextField } from "../../../desktop-rune/ui/kit/compat";
+import { Form, TextField } from "../../../desktop-rune/ui/kit/compat";
 import { Icon, Icons } from "../../../desktop-rune/ui/kit";
 import { useDevices } from "../../../desktop-rune/ui/global/devices/use-devices";
-import { alpha, font, look, sheet, ThemeProvider, useTokens } from "../../../desktop-rune/ui/theme";
+import { alpha, font, look, radius, sheet, ThemeProvider, useTokens } from "../../../desktop-rune/ui/theme";
+import { BackButton, DISABLED, PrimaryButton } from "../phone/kit";
 import { onEngineEvent } from "../../../desktop-rune/host/bridge";
 import { PhoneRequestError } from "../native/app";
 import { scanQrCode } from "../native/scanner";
@@ -23,7 +24,10 @@ import { pairAgainAfterUpdate } from "../../js/legacy-import";
 
 const SIDE = 28;
 const CONTROL_H = 54;
-const CONTROL_RADIUS = 14;
+/** Every control here is a pill (the phone kit's buttons and fields). */
+const CONTROL_RADIUS = radius.full;
+/** Cards and notices keep a soft corner. */
+const CARD_RADIUS = radius["2xl"];
 const BUTTON = 44;
 
 const SCAN_ICON =
@@ -62,7 +66,7 @@ export function listenForPairingLinks() {
 }
 
 const useLook = sheet((c, t) => ({
-  scan: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, fill: t.dark ? "#ffffff" : "#000000", align: "center", justify: "center", gap: 10 },
+  scan: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, fill: c.primary, align: "center", justify: "center", gap: 10 },
   divider: { w: "full", align: "center", gap: 10, py: 2 },
   dividerLine: { grow: 1, h: 1, fill: c.border },
   form: { gap: 12, w: "full" },
@@ -94,7 +98,7 @@ function ComputerRow({ computer, onOpen }: { computer: P2pComputer; onOpen: (c: 
       role="button"
       label={t("devices.computerChat", { name: computer.name })}
       {...s.row}
-      opacity={gone ? 0.5 : 1}
+      opacity={gone ? DISABLED : 1}
       pressFill={alpha(tokens.c.foreground, 0.06)}
       onPress={gone ? undefined : () => onOpen(computer)}
     >
@@ -165,15 +169,15 @@ function ConnectComputerSheet({ initialCode }: { initialCode: string | null }) {
     }
   };
 
-  const ink = tokens.dark ? "#000000" : "#ffffff";
+  const ink = tokens.c.primaryForeground;
   // Above the keyboard, moving with it frame by frame (the engine applies `keyboard`).
   const bottom = insets.bottom + 16;
   return (
     <col id="phone-p2p-connect" role="dialog" fixed inset={0} raise={200} fill={tokens.c.background} pt={insets.top} pb={bottom} keyboard={{ pad: [insets.bottom, 16] }} px={SIDE}>
       <row w="full" h={52} align="center" ml={-10}>
-        <box id="phone-p2p-back" role="button" label={t("mobile.selfHost.back")} w={BUTTON} h={BUTTON} radius={BUTTON / 2} center pressFill={alpha(tokens.c.foreground, 0.08)} onPress={busy ? undefined : connectComputer.close}>
-          <Icon icon={Icons.stella.ChevronLeft} size={22} color={tokens.c.foreground} />
-        </box>
+        <BackButton id="phone-p2p-back" label={t("mobile.selfHost.back")} onPress={() => {
+          if (!busy) connectComputer.close();
+        }} />
       </row>
       {linked ? (
         <>
@@ -186,12 +190,8 @@ function ConnectComputerSheet({ initialCode }: { initialCode: string | null }) {
             </text>
           </col>
           <col w="full" gap={12}>
-            <Button id="phone-p2p-confirm" {...s.button} variant="primary" size="large" disabled={busy} onClick={() => void pairLinked()}>
-              {busy ? t("devices.enter.connecting") : t("mobile.p2p.confirmPair")}
-            </Button>
-            <Button id="phone-p2p-confirm-cancel" {...s.button} variant="ghost" size="large" disabled={busy} onClick={connectComputer.close}>
-              {t("common.cancel")}
-            </Button>
+            <PrimaryButton id="phone-p2p-confirm" label={busy ? t("devices.enter.connecting") : t("mobile.p2p.confirmPair")} disabled={busy} onPress={() => void pairLinked()} />
+            <PrimaryButton id="phone-p2p-confirm-cancel" variant="ghost" label={t("common.cancel")} disabled={busy} onPress={connectComputer.close} />
           </col>
         </>
       ) : (
@@ -220,7 +220,7 @@ function ConnectComputerSheet({ initialCode }: { initialCode: string | null }) {
             </box>
             <row {...s.divider}>
               <box {...s.dividerLine} />
-              <text {...look(11, 400, { em: 0 })} mono textCase="upper" color={tokens.c.mutedForeground}>
+              <text {...look(11, 600, { em: 0.6 / 11 })} textCase="upper" color={tokens.c.mutedForeground}>
                 {t("mobile.p2p.orType")}
               </text>
               <box {...s.dividerLine} />
@@ -246,9 +246,7 @@ function ConnectComputerSheet({ initialCode }: { initialCode: string | null }) {
                 wrapperStyle={s.inputWrapper}
                 inputStyle={s.input}
               />
-              <Button {...s.button} type="submit" variant="primary" size="large" disabled={busy || !text.trim()}>
-                {busy ? t("devices.enter.connecting") : t("devices.enter.connect")}
-              </Button>
+              <PrimaryButton id="phone-p2p-connect-button" label={busy ? t("devices.enter.connecting") : t("devices.enter.connect")} disabled={busy || !text.trim()} onPress={() => void pair(text)} />
             </Form>
             {error ? (
               <text id="phone-p2p-error" role="alert" w="full" textAlign="center" {...look(15, 400, { lh: 21 / 15 })} color={tokens.c.destructive}>

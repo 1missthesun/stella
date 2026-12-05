@@ -4,7 +4,7 @@ import { useT } from "@/shared/i18n";
 import { isHiddenOverlay, resolveThemeColors } from "../../../../../theme";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
 import { glyph } from "../../icons";
-import { rt, Button } from "../../kit";
+import { rt, Button, Segmented } from "../../kit";
 import { tapLight } from "../../kit";
 import { Actions, Card, CardLabel, SettledCard, useOnboardingColors } from "../card";
 
@@ -30,48 +30,6 @@ function ThemeSwatch({ theme, isDark, size }: { theme: ThemeEntry; isDark: boole
   );
 }
 
-/** packages/mobile's SegmentedControl: the chosen segment's raised pill slides under the labels. */
-function Segmented<V extends string>({ label, options, value, disabled, onChange }: { label: string; options: { value: V; label: string }[]; value: V; disabled: boolean; onChange: (next: V) => void }) {
-  const c = useOnboardingColors();
-  return (
-    <row role="radiogroup" label={label} w="full" h={36} pad={2} radius={10} fill={c.muted} opacity={disabled ? 0.5 : 1}>
-      {options.map((option) => {
-        const on = option.value === value;
-        return (
-          <box
-            key={option.value}
-            id={`phone-onboarding-appearance-${option.value}`}
-            role="radio"
-            label={option.label}
-            selected={on}
-            focusable={!disabled}
-            grow={1}
-            basis={0}
-            h="full"
-            center
-            onPress={disabled || on ? undefined : () => onChange(option.value)}
-          >
-            {on ? (
-              <box
-                absolute={{ left: 0, top: 0, right: 0, bottom: 0 }}
-                radius={8}
-                fill={c.dark ? alpha(c.text, 0.16) : c.background}
-                shadows={[{ x: 0, y: 1, blur: 4, color: alpha("#000000", 0.1) }]}
-                matched="phone-onboarding-appearance-pill"
-                matchedInPlace
-                motion={{ dur: 0.32, bounce: 0.12 }}
-                inert
-              />
-            ) : null}
-            <text {...SEGMENT_TEXT} color={on ? c.text : c.textMuted} maxLines={1}>
-              {option.label}
-            </text>
-          </box>
-        );
-      })}
-    </row>
-  );
-}
 
 export function ThemeCard({ active, answered, onAnswer }: { active: boolean; answered: "done" | "skipped" | undefined; onAnswer: (answer: "done" | "skipped") => void }) {
   const t = useT();
@@ -95,6 +53,7 @@ export function ThemeCard({ active, answered, onAnswer }: { active: boolean; ans
       <col w="full" gap={10}>
         <CardLabel>{t("mobile.onboarding.theme.appearance")}</CardLabel>
         <Segmented
+          id="phone-onboarding-appearance"
           label={t("mobile.onboarding.theme.appearance")}
           value={theme.colorMode as ColorMode}
           disabled={!active}

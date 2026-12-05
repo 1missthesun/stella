@@ -7,7 +7,7 @@ import { nativeSignIn, type NativeSignInResult } from "../../../../../desktop-ru
 import { rune } from "../../../../../desktop-rune/ui/chat/engine";
 import { Icon, Icons, type IconData } from "../../../../../desktop-rune/ui/kit";
 import { alpha } from "../../../../../desktop-rune/ui/theme";
-import { errorText, notifySuccess, Spinner, tapLight, Button } from "../../kit";
+import { APPLE_LOGO, errorText, notifySuccess, Spinner, tapLight, Button } from "../../kit";
 import { glyph } from "../../icons";
 import { rt } from "../../kit";
 import { onboardingGlyph } from "../glyphs";
@@ -252,10 +252,10 @@ function SignInBlock({ active }: { active: boolean }) {
         {t("mobile.onboarding.account.signInBody")}
       </text>
       {apple ? (
-        <Button variant="primary" id="phone-onboarding-sign-in-apple" label={t("mobile.login.continueWithApple")} busy={pending === "apple"} disabled={!active || pending !== null}  onPress={() => void run("apple", apple)} />
+        <Button variant="apple" icon={APPLE_LOGO} w="full" id="phone-onboarding-sign-in-apple" label={t("mobile.login.continueWithApple")} busy={pending === "apple"} disabled={!active || pending !== null}  onPress={() => void run("apple", apple)} />
       ) : null}
       {google ? (
-        <Button variant="secondary" id="phone-onboarding-sign-in-google" label={pending === "google" ? t("mobile.login.openingGoogle") : t("mobile.login.continueWithGoogle")} disabled={!active || pending !== null} onPress={() => void run("google", () => google(null))} />
+        <Button variant="secondary" w="full" id="phone-onboarding-sign-in-google" label={pending === "google" ? t("mobile.login.openingGoogle") : t("mobile.login.continueWithGoogle")} disabled={!active || pending !== null} onPress={() => void run("google", () => google(null))} />
       ) : null}
       {error ? (
         <text role="alert" {...CARD_TEXT.rowDesc} color={c.danger}>

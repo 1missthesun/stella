@@ -4,7 +4,7 @@ import { backendClient } from "@/platform/backend/backend-client";
 import { Icon } from "../../../../desktop-rune/ui/kit";
 import { phoneAlert, phoneSheet } from "../ask";
 import { glyph } from "../icons";
-import { ChoiceRow, Hairline, SectionLabel, TextAction, useRn } from "../kit";
+import { Button, ChoiceRow, Hairline, SectionLabel, useRn } from "../kit";
 import { brainReady } from "./BrainSection";
 import { EngineAccountSection } from "./EngineAccounts";
 import { Dimmed, errorText, LineField, Note, Spinner, tapLight } from "../kit";
@@ -189,13 +189,13 @@ function AccountProviderPage({ settings, provider, brainId }: { settings: ModelS
       {!connected || replacing ? (
         <col w="full" gap={12}>
           <ProviderConnect provider={provider} onConnected={onConnected} />
-          {replacing ? <TextAction label="Keep the current one" tone="muted" onPress={() => setReplacing(false)} /> : null}
+          {replacing ? <Button size="sm" selfAlign="start" label="Keep the current one" onPress={() => setReplacing(false)} /> : null}
         </col>
       ) : (
         <row gap={24}>
-          <TextAction label={connection?.method === "oauth" ? "Sign in again" : "Replace key"} onPress={() => setReplacing(true)} />
+          <Button size="sm" selfAlign="start" label={connection?.method === "oauth" ? "Sign in again" : "Replace key"} onPress={() => setReplacing(true)} />
           <Dimmed off={removing}>
-            <TextAction label={removing ? "Removing…" : "Remove"} tone="danger" onPress={() => void remove()} />
+            <Button size="sm" selfAlign="start" label={removing ? "Removing…" : "Remove"} onPress={() => void remove()} />
           </Dimmed>
         </row>
       )}
@@ -206,7 +206,7 @@ function AccountProviderPage({ settings, provider, brainId }: { settings: ModelS
           {state?.status === "error" ? (
             <col w="full" gap={12}>
               <Note>Couldn't load {provider.label}'s models.</Note>
-              <TextAction label="Try again" onPress={() => void loadProviderModels(provider.id, true)} />
+              <Button size="sm" selfAlign="start" label="Try again" onPress={() => void loadProviderModels(provider.id, true)} />
             </col>
           ) : state?.status !== "ready" ? (
             <Spinner color={c.textMuted} />

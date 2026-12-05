@@ -14,9 +14,9 @@ import { Icon } from "../../../../desktop-rune/ui/kit";
 import { openIndexedView } from "../../../../desktop-rune/ui/apps/open-indexed-view";
 import { setViewKind, useIndexedViews, viewKindOf } from "../../../../desktop-rune/ui/apps/view-kind";
 import { contextMenu } from "../../../../desktop-rune/ui/chat/context-menu";
-import { alpha, useTokens } from "../../../../desktop-rune/ui/theme";
+import { alpha, useTokens, radius } from "../../../../desktop-rune/ui/theme";
 import { useViewIcon } from "../../../../desktop-rune/ui/views/ViewRenderer";
-import { phoneSheet, type SheetAction } from "../ask";
+import { phoneMenu, type SheetAction } from "../ask";
 import { glyph } from "../icons";
 import { topBarOverride } from "../topbar-override";
 import { useWindowSize } from "../stage";
@@ -436,13 +436,12 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
       if (row.view) actions.push({ id: "add-to-apps", label: t("app.apps.addToApps") });
       if (deletable) actions.push({ id: "delete", label: t("mobile.common.delete") });
       else if (row.local) actions.push({ id: "remove-from-list", label: t("contextMenu.removeFromList") });
-      void phoneSheet({
-        title: row.title,
-        ...(row.inFolder ? { message: row.inFolder } : {}),
-        actions,
-        ...(deletable ? { destructive: "delete" } : {}),
-        cancel: t("mobile.common.cancel"),
-      }).then((picked) => {
+      // Anchored to the row's ⋯ (a native menu growing out of it); delete is red inside it.
+      void phoneMenu(
+        `phone-files-more-${safeId(row.key)}`,
+        actions.map((a) => ({ ...a, destructive: a.id === "delete" })),
+        t("mobile.common.cancel"),
+      ).then((picked) => {
         if (readBackendAccountEpoch() !== expectedEpoch || readBackendAccountSubject() !== expectedSubject) return;
         if (picked === "open") open(row);
         else if (picked === "add-to-apps" && row.view) void setViewKind(row.view, "app");
@@ -460,13 +459,11 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
       const deletable = driveWritable && entry.canDelete;
       const actions: SheetAction[] = [{ id: "open", label: t("contextMenu.open") }];
       if (deletable) actions.push({ id: "delete", label: t("mobile.common.delete") });
-      void phoneSheet({
-        title: entry.name,
-        message: tPlural("shell.appSource.files", entry.count),
-        actions,
-        ...(deletable ? { destructive: "delete" } : {}),
-        cancel: t("mobile.common.cancel"),
-      }).then((picked) => {
+      void phoneMenu(
+        `phone-files-folder-more-${entry.path}`,
+        actions.map((a) => ({ ...a, destructive: a.id === "delete" })),
+        t("mobile.common.cancel"),
+      ).then((picked) => {
         if (readBackendAccountEpoch() !== expectedEpoch || readBackendAccountSubject() !== expectedSubject) return;
         if (picked === "open") setFolder(entry.path);
         else if (picked === "delete") deleteFolderEntry(entry, expectedEpoch, expectedSubject);
@@ -635,25 +632,25 @@ export function FilesPage({ active, bottom }: { active: boolean; bottom: number 
         {folder === "" && !filtering && trashCount > 0 ? <RecentlyDeletedRow count={trashCount} onPress={() => setTrashOpen(true)} /> : null}
         {canDeleteCurrentFolder ? (
           <row id="phone-files-folder-bar" w="full" justify="end" pt={4} pb={8} shrink={false}>
-            <row
-              id="phone-files-delete-folder"
+            <box
+              id="phone-files-folder-actions"
               role="button"
-              label={t("mobile.activityHub.files.deleteFolderLabel", { name: folder.split("/").pop() ?? folder })}
+              label={t("mobile.activityHub.files.moreActionsLabel", { name: folder.split("/").pop() ?? folder })}
               focusable
+              w={34}
               h={34}
-              px={12}
-              gap={6}
-              radius={17}
-              fill={alpha(tk.c.destructive, c.dark ? 0.16 : 0.1)}
-              align="center"
+              radius={radius.full}
+              fill={c.pill}
+              center
               {...PRESS}
-              onPress={() => deleteFolderByPath(folder)}
+              onPress={() =>
+                void phoneMenu("phone-files-folder-actions", [{ id: "delete", label: t("mobile.activityHub.files.deleteFolder"), destructive: true }], t("mobile.common.cancel")).then((picked) => {
+                  if (picked === "delete") deleteFolderByPath(folder);
+                })
+              }
             >
-              <Icon icon={glyph("trash")} size={14} color={tk.c.destructive} />
-              <text {...FOLDER_DELETE_LABEL} color={tk.c.destructive} maxLines={1}>
-                {t("mobile.activityHub.files.deleteFolder")}
-              </text>
-            </row>
+              <Icon icon={glyph("ellipsis")} size={17} color={c.text} />
+            </box>
           </row>
         ) : null}
         {loadFailed ? (

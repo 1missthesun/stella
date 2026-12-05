@@ -11,7 +11,8 @@ import { I18nProviderBase } from "@/shared/i18n/I18nProvider";
 import { openExternalUrl } from "@/platform/desktop/open-external";
 import { Form, TextField } from "../../../desktop-rune/ui/kit/compat";
 import { Icon, Icons } from "../../../desktop-rune/ui/kit";
-import { alpha, font, look, sheet, ThemeProvider, useTokens } from "../../../desktop-rune/ui/theme";
+import { alpha, font, look, radius, sheet, ThemeProvider, useTokens } from "../../../desktop-rune/ui/theme";
+import { BackButton, Button, DISABLED, PrimaryButton } from "../phone/kit";
 import { onEngineEvent } from "../../../desktop-rune/host/bridge";
 import { PhoneRequestError } from "../native/app";
 import { scanQrCode } from "../native/scanner";
@@ -22,7 +23,10 @@ import { claimPairingAndSwitch, compatibilityOf, DiscoveryError, fetchServerDisc
 
 const SIDE = 28;
 const CONTROL_H = 54;
-const CONTROL_RADIUS = 14;
+/** Every control here is a pill (the phone kit's buttons and fields). */
+const CONTROL_RADIUS = radius.full;
+/** Cards and notices keep a soft corner. */
+const CARD_RADIUS = radius["2xl"];
 const BUTTON = 44;
 
 const SCAN_ICON =
@@ -78,10 +82,10 @@ const hostOf = (origin: string): string => {
 const useLook = sheet((c, t) => ({
   primary: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, fill: c.primary, align: "center", justify: "center", gap: 10 },
   secondary: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS, fill: c.overlaySurface, border: c.border, align: "center", justify: "center", gap: 10 },
-  input: { size: 15, h: CONTROL_H, radius: CONTROL_RADIUS, px: 16, family: font.mono },
+  input: { size: 15, h: CONTROL_H, radius: CONTROL_RADIUS, px: 16 },
   inputWrapper: { w: "full", h: CONTROL_H, radius: CONTROL_RADIUS },
-  notice: { w: "full", gap: 10, align: "start", fill: alpha(t.c.textWeak, 0.08), radius: CONTROL_RADIUS, pad: 14 },
-  card: { w: "full", gap: 12, radius: CONTROL_RADIUS, border: c.border, pad: 16 },
+  notice: { w: "full", gap: 10, align: "start", fill: alpha(t.c.textWeak, 0.08), radius: CARD_RADIUS, pad: 14 },
+  card: { w: "full", gap: 12, radius: CARD_RADIUS, border: c.border, pad: 16 },
 }));
 
 /** `signedOutHost`: the self-hosted server the app runs on, which has no session (or lost it). */
@@ -180,9 +184,9 @@ function ConnectServerScreen({ initialLink, signedOutHost = null }: { initialLin
   return (
     <col id="phone-connect-server" role="dialog" fixed inset={0} raise={200} fill={tokens.c.background} pt={insets.top} pb={insets.bottom + 16} keyboard={{ pad: [insets.bottom, 16] }} px={SIDE}>
       <row w="full" h={52} align="center" ml={-10}>
-        {signedOutHost ? null : <box id="phone-connect-server-back" role="button" label={t("mobile.selfHost.back")} w={BUTTON} h={BUTTON} radius={BUTTON / 2} center pressFill={alpha(tokens.c.foreground, 0.08)} onPress={connecting ? undefined : connectServer.close}>
-          <Icon icon={Icons.stella.ChevronLeft} size={22} color={tokens.c.foreground} />
-        </box>}
+        {signedOutHost ? null : <BackButton id="phone-connect-server-back" label={t("mobile.selfHost.back")} onPress={() => {
+          if (!connecting) connectServer.close();
+        }} />}
       </row>
       {step.kind === "confirm" || step.kind === "connecting" ? (
         <col w="full" grow={1} shrink minH={0} gap={16} pt={8}>
@@ -219,18 +223,14 @@ function ConnectServerScreen({ initialLink, signedOutHost = null }: { initialLin
             {(() => {
               const blocked = connecting || (step.kind === "confirm" && step.compatibility !== "ok");
               return (
-                <box id="phone-connect-server-confirm" role="button" label={t("mobile.selfHost.connectButton")} {...s.primary} disabled={blocked} opacity={blocked ? 0.5 : 1} pressScale={0.98} onPress={blocked ? undefined : () => void connect()}>
+                <box id="phone-connect-server-confirm" role="button" label={t("mobile.selfHost.connectButton")} {...s.primary} disabled={blocked} opacity={blocked ? DISABLED : 1} pressScale={0.98} onPress={blocked ? undefined : () => void connect()}>
                   <text {...look(17, 600, { em: -0.3 / 17 })} color={ink}>
                     {connecting ? t("mobile.selfHost.connecting") : t("mobile.selfHost.connectButton")}
                   </text>
                 </box>
               );
             })()}
-            <box role="button" label={t("mobile.common.cancel")} w="full" h={44} center opacity={connecting ? 0.5 : 1} onPress={connecting ? undefined : () => setStep({ kind: "input", error: null })}>
-              <text {...look(16, 600)} color={tokens.c.textWeak}>
-                {t("mobile.common.cancel")}
-              </text>
-            </box>
+            <PrimaryButton id="phone-connect-server-cancel" variant="ghost" label={t("mobile.common.cancel")} disabled={connecting} onPress={() => setStep({ kind: "input", error: null })} />
           </col>
         </col>
       ) : (
@@ -250,13 +250,13 @@ function ConnectServerScreen({ initialLink, signedOutHost = null }: { initialLin
             {t("mobile.selfHost.connectBody")}
           </text>
           <col w="full" gap={12} mt={10}>
-            <box id="phone-connect-server-scan" role="button" label={t("mobile.selfHost.scanQr")} {...s.primary} disabled={checking} opacity={checking ? 0.5 : 1} pressScale={0.98} onPress={checking ? undefined : () => void scan()}>
+            <box id="phone-connect-server-scan" role="button" label={t("mobile.selfHost.scanQr")} {...s.primary} disabled={checking} opacity={checking ? DISABLED : 1} pressScale={0.98} onPress={checking ? undefined : () => void scan()}>
               <icon svg={SCAN_ICON} name="p2p/scan" view={24} size={20} color={ink} inert />
               <text {...look(17, 600, { em: -0.3 / 17 })} color={ink}>
                 {t("mobile.selfHost.scanQr")}
               </text>
             </box>
-            <text {...look(11, 400, { em: 0 })} mono textCase="upper" color={tokens.c.mutedForeground} mt={8}>
+            <text {...look(11, 600, { em: 0.6 / 11 })} textCase="upper" color={tokens.c.mutedForeground} mt={8}>
               {t("mobile.selfHost.pasteLabel")}
             </text>
             <Form
@@ -295,7 +295,7 @@ function ConnectServerScreen({ initialLink, signedOutHost = null }: { initialLin
               {(() => {
                 const off = !pasted.trim() || checking;
                 return (
-                  <box id="phone-connect-server-continue" role="button" label={t("mobile.common.continue")} {...s.secondary} disabled={off} opacity={off ? 0.5 : 1} pressScale={0.98} onPress={off ? undefined : () => void startWithLink(pasted)}>
+                  <box id="phone-connect-server-continue" role="button" label={t("mobile.common.continue")} {...s.secondary} disabled={off} opacity={off ? DISABLED : 1} pressScale={0.98} onPress={off ? undefined : () => void startWithLink(pasted)}>
                     <text {...look(17, 600, { em: -0.3 / 17 })} color={tokens.c.textStrong}>
                       {checking ? t("mobile.selfHost.checking") : t("mobile.common.continue")}
                     </text>
@@ -315,11 +315,7 @@ function ConnectServerScreen({ initialLink, signedOutHost = null }: { initialLin
                 </text>
               </box>
             ) : null}
-            <box role="link" label={t("mobile.selfHost.howToSelfHost")} selfAlign="start" minH={40} justify="center" pressScale={0.97} onPress={() => openExternalUrl("https://stella.sh/self-host.md")}>
-              <text {...look(15, 600)} color={tokens.c.textInteractive}>
-                {t("mobile.selfHost.howToSelfHost")}
-              </text>
-            </box>
+            <Button id="phone-connect-server-how-to" size="sm" selfAlign="start" icon={glyph("arrow-up-right")} label={t("mobile.selfHost.howToSelfHost")} onPress={() => openExternalUrl("https://stella.sh/self-host.md")} />
           </col>
         </col>
       )}

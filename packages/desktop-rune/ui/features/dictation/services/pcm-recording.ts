@@ -6,8 +6,15 @@ const SPEECH_MIN_LEVEL = 200;
 const SPEECH_OVER_FLOOR = 3;
 const SPEECH_MIN_WINDOWS = 5;
 
-const transferBuffer = (buffer: ArrayBuffer, length: number): ArrayBuffer =>
-  (buffer as ArrayBuffer & { transfer(length: number): ArrayBuffer }).transfer(length);
+// `ArrayBuffer.prototype.transfer` is missing from older engines (JavaScriptCore before iOS 17.4,
+// which the phone app still supports): there the used bytes are copied into a new buffer instead.
+const transferBuffer = (buffer: ArrayBuffer, length: number): ArrayBuffer => {
+  const native = (buffer as ArrayBuffer & { transfer?: (length: number) => ArrayBuffer }).transfer;
+  if (typeof native === "function") return native.call(buffer, length);
+  const next = new ArrayBuffer(length);
+  new Uint8Array(next).set(new Uint8Array(buffer, 0, Math.min(length, buffer.byteLength)));
+  return next;
+};
 
 export const DICTATION_MAX_SAMPLES = 15 * 60 * SAMPLE_RATE;
 

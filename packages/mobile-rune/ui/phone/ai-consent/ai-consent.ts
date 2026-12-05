@@ -2,7 +2,10 @@
 // an AI service until the person has read who receives what and agreed. Asked at the first chat
 // send, dictation, live Voice or View AI request; declining sends nothing. Kept per account (or
 // per device while signed out) in the server's own storage, so another account or server asks
-// again, and asked again whenever the disclosure's text changes.
+// again, and asked again whenever the disclosure's text changes. Kept per destination too: the
+// computer sheet promises "not Stella's cloud", so agreeing to it never covers anything that goes
+// through the cloud (Voice, dictation, read-aloud, View AI). The cloud sheet names both routes, so
+// it covers a paired computer's chat as well.
 
 import { useSyncExternalStore } from "react";
 import { AI_DATA_SHARING } from "@stella/contracts/legal-text";
@@ -27,12 +30,17 @@ const accountKey = (): string => {
   return user?.id && user.isAnonymous !== true ? `account.${user.id}` : "device";
 };
 
-const storageKey = () => `stella-ai-consent.${disclosureVersion}.${accountKey()}`;
+/** Where the waiting content goes, for the sheet's wording: through Stella's cloud, or straight to a paired computer. */
+export type AiConsentRoute = "cloud" | "computer";
+
+const storageKey = (route: AiConsentRoute, account = accountKey()) => `stella-ai-consent.${disclosureVersion}.${route}.${account}`;
+// Grants from before they were kept per destination may have been given on the computer sheet: they
+// still cover a paired computer's chat, never the cloud.
+const legacyKey = (account = accountKey()) => `stella-ai-consent.${disclosureVersion}.${account}`;
 
 const agreedThisRun = new Set<string>();
 
-const stored = (): boolean => {
-  const key = storageKey();
+const has = (key: string): boolean => {
   if (agreedThisRun.has(key)) return true;
   try {
     return localStorage.getItem(key) === "1";
@@ -41,27 +49,33 @@ const stored = (): boolean => {
   }
 };
 
+const stored = (route: AiConsentRoute): boolean => {
+  const account = accountKey();
+  if (has(storageKey("cloud", account))) return true;
+  return route === "computer" && (has(storageKey("computer", account)) || has(legacyKey(account)));
+};
+
 // The prompt belongs to the account (or signed-out device) that asked: agreeing records consent for
 // that one, and a sign-out or account switch while it's open declines it, so a request started under
 // one account is never sent under another's agreement.
-/** Where the waiting content goes, for the sheet's wording: through Stella's cloud, or straight to a paired computer. */
-export type AiConsentRoute = "cloud" | "computer";
-type Asking = { key: string; route: AiConsentRoute; resolve: (agreed: boolean) => void; promise: Promise<boolean> };
+type Asking = { account: string; route: AiConsentRoute; resolve: (agreed: boolean) => void; promise: Promise<boolean> };
 let asking: Asking | null = null;
 const listeners = new Set<() => void>();
 const emit = () => {
   for (const listener of listeners) listener();
 };
 
-export const hasAiConsent = (): boolean => stored();
+/** Whether content may go to AI services by `route` (default: through Stella's cloud) without asking. */
+export const hasAiConsent = (route: AiConsentRoute = "cloud"): boolean => stored(route);
 
 const settle = (agreed: boolean) => {
   const current = asking;
   if (!current) return;
   if (agreed) {
-    agreedThisRun.add(current.key);
+    const key = storageKey(current.route, current.account);
+    agreedThisRun.add(key);
     try {
-      localStorage.setItem(current.key, "1");
+      localStorage.setItem(key, "1");
     } catch {}
   }
   asking = null;
@@ -70,16 +84,17 @@ const settle = (agreed: boolean) => {
 };
 
 subscribeAuthSession(() => {
-  if (asking && !getAuthSessionSnapshot().isPending && asking.key !== storageKey()) settle(false);
+  if (asking && !getAuthSessionSnapshot().isPending && asking.account !== accountKey()) settle(false);
   emit();
 });
 
 export const requestAiConsent = (options: { route?: AiConsentRoute } = {}): Promise<boolean> => {
-  if (stored()) return Promise.resolve(true);
-  const key = storageKey();
   const route = options.route ?? "cloud";
-  if (asking?.key === key) {
-    if (asking.route !== route) {
+  if (stored(route)) return Promise.resolve(true);
+  const account = accountKey();
+  if (asking?.account === account) {
+    // One sheet answers both: a cloud request widens a computer one (its agreement covers both).
+    if (route === "cloud" && asking.route !== "cloud") {
       asking = { ...asking, route };
       emit();
     }
@@ -90,7 +105,7 @@ export const requestAiConsent = (options: { route?: AiConsentRoute } = {}): Prom
   const promise = new Promise<boolean>((done) => {
     resolve = done;
   });
-  asking = { key, route, resolve, promise };
+  asking = { account, route, resolve, promise };
   emit();
   return promise;
 };

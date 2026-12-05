@@ -60,14 +60,37 @@ thread_local! {
     static OVER: std::cell::RefCell<Above> = const { std::cell::RefCell::new(Above::Nothing) };
     /// Building inside a `style::lands_whole` element: what sets no `enter`/`exit` lands whole too.
     static WHOLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Containers built as Rune rows (`rune::rows`, see `children`): their row lists, kept across frames.
+    static ROWS: std::cell::RefCell<std::collections::HashMap<u32, rune::rows::Rows>> = std::cell::RefCell::new(std::collections::HashMap::new());
     /// The size each `size` listener last reported, so a rect that only moved (content scrolling
     /// under a viewport, a window move) sends nothing to the host.
     static SIZES: std::cell::RefCell<std::collections::HashMap<u32, [f32; 2]>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-/** A destroyed node's `size` memory. */
+/** A destroyed node's `size` memory and row list. */
 pub fn forget_size(n: u32) {
     SIZES.with_borrow_mut(|m| m.remove(&n));
+    ROWS.with_borrow_mut(|m| m.remove(&n));
+}
+
+/// Children enough that a plain container is built as a list of rows (`rune::rows`): a 2,000-row View
+/// whose one row changed rebuilds that row's element only, and Rune commits only it.
+const ROWS_MIN: usize = 32;
+
+/// The version a container's child `c` is kept under as a row: what `build` memoizes it on, so a row
+/// that `build` would rebuild is built again. A live child (an input, media) builds every time; a child
+/// `build` doesn't memoize (a bare text leaf takes its look from its parent) goes with its parent.
+fn row_version(eng: &Engine, parent: &Node, c: u32) -> u64 {
+    thread_local! { static LIVE: std::cell::Cell<u64> = const { std::cell::Cell::new(1 << 62) }; }
+    let Some(x) = eng.tree.get(c) else { return 0 };
+    if eng.tree.live_above.contains(&c) || matches!(x.kind, Kind::Input | Kind::Video | Kind::Audio | Kind::Webview) {
+        return LIVE.with(|l| {
+            l.set(l.get() + 1);
+            l.get()
+        });
+    }
+    let ver = if memoized(x) { x.ver } else { x.ver.rotate_left(29) ^ parent.ver };
+    (if WHOLE.get() { ver ^ (1 << 63) } else { ver }) ^ crate::motion::memo_bits()
 }
 
 /// Whether `r`'s size differs from what node `n` last reported; records it.
@@ -137,6 +160,27 @@ pub fn children(s: &Win, eng: &Engine, id: u32, n: &Node, mut e: El) -> El {
             w
         }
     });
+    // A plain list (nothing riding, morphing, lit or drawn over a webview; no lifted children): its
+    // children are a row list, which rebuilds only the rows whose version changed.
+    let plain = n.children.len() >= ROWS_MIN
+        && inner.is_none()
+        && morph.is_none()
+        && !absorbed
+        && !releasing
+        && toward_web.is_empty()
+        && !OVER.with_borrow(|o| o.any())
+        && n.props.fx.is_none()
+        && n.props.lit.is_none()
+        && n.props.light.is_none()
+        && (eng.tree.lifted.is_empty() || !n.children.iter().any(|c| eng.tree.lifted.contains(c)));
+    if plain {
+        let mut rows = ROWS.with_borrow_mut(|m| m.remove(&id)).unwrap_or_default();
+        rows.sync(n.children.iter().map(|c| (u64::from(*c), row_version(eng, n, *c))), |_, key| build(s, eng, key as u32));
+        let e = e.rows(&rows);
+        ROWS.with_borrow_mut(|m| m.insert(id, rows));
+        return e;
+    }
+    ROWS.with_borrow_mut(|m| m.remove(&id));
     for (i, c) in n.children.iter().enumerate() {
         let Some(child) = eng.tree.get(*c) else {
             let ce = build(s, eng, *c);

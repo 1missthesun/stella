@@ -20,6 +20,7 @@ import {
   WORLD_FILE_LIMIT_BYTES,
   type WorldIndex,
   type WorldIndexEntry,
+  type WorldLocalIdentity,
   type WorldListingEntry,
   type WorldTreeFrameType,
   WorldTreeFrames,
@@ -313,6 +314,12 @@ const worldTreeJson = async (
     return await worldTreeResult(helper);
   });
 
+/** The inode and change time a listed file was hashed at (world-tree.ts WorldLocalIdentity), when both are there. */
+const localIdentity = (row: Record<string, unknown>): WorldLocalIdentity =>
+  Number.isSafeInteger(row.ino) && typeof row.ctimeMs === "number" && Number.isFinite(row.ctimeMs)
+    ? { ino: Number(row.ino), ctimeMs: row.ctimeMs }
+    : {};
+
 const parseIndexEntry = (raw: unknown): WorldIndexEntry => {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("World index is invalid.");
@@ -339,6 +346,7 @@ const parseIndexEntry = (raw: unknown): WorldIndexEntry => {
     mtime: Number(row.mtime),
     ...(typeof row.sha256 === "string" ? { sha256: row.sha256 } : {}),
     ...(typeof row.target === "string" ? { target: row.target } : {}),
+    ...localIdentity(row),
   };
 };
 
@@ -595,7 +603,7 @@ export const listWorldProjection = async (
     }
     const { path: entryPath, ...indexed } = entry;
     entries.push(entry);
-    index[entryPath] = indexed;
+    index[entryPath] = { ...indexed, ...localIdentity(row as Record<string, unknown>) };
   }
   return { entries, index, oversized };
 };

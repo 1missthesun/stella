@@ -32,7 +32,15 @@ export type WorldListingEntry = {
   target?: string;
 };
 
-export type WorldIndexEntry = Omit<WorldListingEntry, "path">;
+/**
+ * A file's entry also keeps the inode and change time it was hashed at (never sent): its sum is reused only while
+ * both are unchanged, so a rewrite that keeps its size and modification time (`cp -p`, an archive) is hashed again.
+ * Entries without them (an earlier index, a restore's seed for files still arriving) are trusted on size and time
+ * once, and the next listing records them.
+ */
+export type WorldLocalIdentity = { ino?: number; ctimeMs?: number };
+
+export type WorldIndexEntry = Omit<WorldListingEntry, "path"> & WorldLocalIdentity;
 
 export type WorldIndex = Record<string, WorldIndexEntry>;
 
@@ -202,7 +210,8 @@ export const listWorldTree = async (
             prior?.kind === "file" &&
             prior.sha256 &&
             prior.size === stat.size &&
-            prior.mtime === Math.trunc(stat.mtimeMs)
+            prior.mtime === Math.trunc(stat.mtimeMs) &&
+            (prior.ctimeMs === undefined || (prior.ctimeMs === stat.ctimeMs && prior.ino === stat.ino))
           ) {
             sha256 = prior.sha256;
             break;
@@ -233,8 +242,11 @@ export const listWorldTree = async (
         index[child] = { ...common, kind };
         await walk(child, durableNodeModulesEntry);
       } else if (sha256 !== undefined) {
-        entries.push({ path: child, ...common, kind, sha256 });
-        index[child] = { ...common, kind, sha256 };
+        const identity = { ino: stat.ino, ctimeMs: stat.ctimeMs };
+        // The identity rides to the executor's index only (world-sync.ts listWorldProjection), not to the world.
+        const listed: WorldListingEntry = { path: child, ...common, kind, sha256 };
+        entries.push(Object.assign(listed, identity));
+        index[child] = { ...common, kind, sha256, ...identity };
       }
       if (entries.length > WORLD_ENTRY_LIMIT) {
         throw new Error("World projection exceeds 200000 entries.");

@@ -1,4 +1,3 @@
-import { savedWaitMs, steadyNow } from "@stella/contracts/server-clock";
 import crypto from "node:crypto";
 import { promises as fs } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
@@ -40,6 +39,7 @@ import type {
 } from "../integrations/claude-code-session-sync-sink.js";
 import type { SqliteDatabase, SqliteStatement } from "@stella/node-shared/storage/shared.js";
 import { forkDelayedCall, raceWithTimeoutError } from "./cloud-effect-runtime.js";
+import { createOutboxDrain, firstDue } from "./cloud-outbox.js";
 import { resolveJwtOwnerScope } from "@stella/node-shared/shared/jwt-owner-scope.js";
 
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -581,26 +581,17 @@ export const createClaudeSessionSync = (options: {
 }): ClaudeSessionSync => {
   const logger = createRuntimeLogger("claude-session-sync");
   const repo = new ClaudeSessionSyncRepo(options.db);
-  let stopped = false;
-  let cancelScheduled: (() => void) | null = null;
-  let scheduledAt = Number.POSITIVE_INFINITY;
-  let activeDrain: Promise<void> | null = null;
 
   const ownerScope = (): string | null =>
     resolveJwtOwnerScope(options.getAuthToken());
 
-  const scheduleDrain = (delayMs: number): void => {
-    if (stopped) return;
-    const at = steadyNow() + Math.max(0, delayMs);
-    if (cancelScheduled && scheduledAt <= at) return;
-    cancelScheduled?.();
-    scheduledAt = at;
-    cancelScheduled = forkDelayedCall(Math.max(0, delayMs), () => {
-      cancelScheduled = null;
-      scheduledAt = Number.POSITIVE_INFINITY;
-      void drain();
-    });
-  };
+  const outbox = createOutboxDrain<string>({
+    account: () => (options.getBackend() ? ownerScope() : null),
+    signedOutWaitMs: NO_AUTH_RETRY_MS,
+    pending: () => pendingCount() > 0,
+    pass: (scope) => pass(scope),
+    onError: (error) => logger.error("claude-session-sync.drain-failed", { error: errorMessage(error) }),
+  });
 
   const tagOf = async (row: SessionRow): Promise<ClaudeSessionSyncTag> => ({
     threadId: row.threadId,
@@ -679,7 +670,7 @@ export const createClaudeSessionSync = (options: {
           };
           save();
         }
-        while (!stopped && state.ackedLength < size) {
+        while (!outbox.stopped && state.ackedLength < size) {
           const end =
             state.pendingEnd !== null &&
             state.pendingEnd > state.ackedLength &&
@@ -715,7 +706,7 @@ export const createClaudeSessionSync = (options: {
         };
         save();
       }
-      while (!stopped && state.ackedLength < content.length) {
+      while (!outbox.stopped && state.ackedLength < content.length) {
         const end = Math.min(content.length, state.ackedLength + CLAUDE_SESSION_CHUNK_MAX_BYTES);
         const chain = await uploadChunk({
           ...args,
@@ -743,10 +734,10 @@ export const createClaudeSessionSync = (options: {
     if (!files.includes(`${row.sessionId}.jsonl`)) return;
     const tag = await tagOf({ ...row, cwd: workingFolder });
     for (const path of files) {
-      if (stopped) return;
+      if (outbox.stopped) return;
       await syncFile({ backend, row, tag, projectDir, path });
     }
-    if (row.tagDirty > 0 && !stopped) {
+    if (row.tagDirty > 0 && !outbox.stopped) {
       await withTimeout(backend.tag(tag));
       const supersedes = repo.olderSessions(row.threadId, row.sessionId, CLAUDE_SESSION_SUPERSEDES_MAX).filter(isClaudeSessionId);
       if (supersedes.length > 0 && backend.supersede) {
@@ -757,24 +748,16 @@ export const createClaudeSessionSync = (options: {
     }
   };
 
-  const runDrain = async (): Promise<void> => {
+  /** Syncs the signed-in account's (`scope`) dirty sessions that are due, one at a time. */
+  const pass = async (scope: string): Promise<number | null> => {
     writeCheckpoints();
-    while (!stopped) {
-      const scope = ownerScope();
+    while (!outbox.stopped) {
       const backend = options.getBackend();
-      if (!scope || !backend) {
-        if (repo.countPending() > 0) scheduleDrain(NO_AUTH_RETRY_MS);
-        return;
-      }
-      const rows = repo.listPending(scope, 64);
-      if (rows.length === 0) return;
-      const now = Date.now();
-      const waitOf = (candidate: SessionRow) => savedWaitMs(candidate.nextAttemptAt, MAX_RETRY_MS, now);
-      const row = rows.find((candidate) => waitOf(candidate) === 0);
-      if (!row) {
-        scheduleDrain(Math.min(...rows.map(waitOf)));
-        return;
-      }
+      // Signed out, or in to another account, since the pass began: the next pass syncs as whoever it is now.
+      if (!backend || ownerScope() !== scope) return 0;
+      const due = firstDue(repo.listPending(scope, 64), MAX_RETRY_MS);
+      if (!due || "waitMs" in due) return due?.waitMs ?? null;
+      const { row } = due;
       if (
         row.leaseEpoch !== null &&
         options.leaseSuperseded?.(row.conversationId, row.leaseEpoch) === true
@@ -790,10 +773,10 @@ export const createClaudeSessionSync = (options: {
       }
       try {
         await syncSession(row, backend);
-        if (stopped) return;
+        if (outbox.stopped) return null;
         repo.markSynced(row, Date.now());
       } catch (error) {
-        if (stopped) return;
+        if (outbox.stopped) return null;
         const message = errorMessage(error);
         if (isStaleLease(error)) {
           repo.markLeaseLost(row, message, Date.now());
@@ -835,20 +818,7 @@ export const createClaudeSessionSync = (options: {
         });
       }
     }
-  };
-
-  const drain = (): Promise<void> => {
-    if (stopped) return Promise.resolve();
-    if (activeDrain) return activeDrain;
-    const running = runDrain()
-      .catch((error: unknown) => {
-        logger.error("claude-session-sync.drain-failed", { error: errorMessage(error) });
-      })
-      .finally(() => {
-        if (activeDrain === running) activeDrain = null;
-      });
-    activeDrain = running;
-    return running;
+    return null;
   };
 
   // A Claude Code task checkpoints on every line it streams. Written one by one, that was a
@@ -870,13 +840,13 @@ export const createClaudeSessionSync = (options: {
   };
 
   const noteCheckpoint = (checkpoint: ClaudeSessionCheckpoint, recheck = false): void => {
-    if (stopped || !isClaudeSessionId(checkpoint.sessionId)) return;
+    if (outbox.stopped || !isClaudeSessionId(checkpoint.sessionId)) return;
     const scope = ownerScope();
     if (!scope) return;
     unwritten.set(`${checkpoint.threadId}\u0000${checkpoint.sessionId}`, { checkpoint, ownerScope: scope });
     if (checkpoint.final || recheck) writeCheckpoints();
     else cancelWrite ??= forkDelayedCall(CHECKPOINT_WRITE_MS, writeCheckpoints);
-    scheduleDrain(checkpoint.final || recheck ? 0 : STEP_BATCH_MS);
+    outbox.schedule(checkpoint.final || recheck ? 0 : STEP_BATCH_MS);
     if (checkpoint.final) {
       forkDelayedCall(FINAL_RECHECK_MS, () =>
         noteCheckpoint({ ...checkpoint, final: false }, true),
@@ -1077,7 +1047,7 @@ export const createClaudeSessionSync = (options: {
       },
       now: Date.now(),
     });
-    if (keptLocalFiles > 0) scheduleDrain(0);
+    if (keptLocalFiles > 0) outbox.schedule(0);
     logger.info("claude-session-sync.restored", {
       threadId: manifest.threadId,
       sessionId: manifest.sessionId,
@@ -1171,7 +1141,7 @@ export const createClaudeSessionSync = (options: {
   const flush: ClaudeSessionSync["flush"] = async (timeoutMs = 60_000) => {
     const deadline = performance.now() + timeoutMs;
     for (;;) {
-      await drain();
+      await outbox.drain();
       if (pendingCount() === 0) return true;
       if (performance.now() >= deadline) return false;
       await new Promise<void>((resolve) => {
@@ -1181,7 +1151,7 @@ export const createClaudeSessionSync = (options: {
   };
 
   const flushForShutdown = async (): Promise<void> => {
-    if (stopped || !ownerScope() || !options.getBackend() || pendingCount() === 0) return;
+    if (outbox.stopped || !ownerScope() || !options.getBackend() || pendingCount() === 0) return;
     const flushed = await flush(SHUTDOWN_FLUSH_MS);
     if (!flushed) {
       logger.warn("claude-session-sync.shutdown-flush-incomplete", { pending: pendingCount() });
@@ -1201,22 +1171,18 @@ export const createClaudeSessionSync = (options: {
       }
     },
     resume: () => {
-      stopped = false;
       const scope = ownerScope();
       if (scope) {
         try {
           repo.resumeScope(scope, Date.now());
         } catch {}
       }
-      scheduleDrain(0);
+      outbox.resume();
     },
-    wake: () => scheduleDrain(0),
+    wake: () => outbox.schedule(0),
     stop: () => {
       writeCheckpoints();
-      stopped = true;
-      cancelScheduled?.();
-      cancelScheduled = null;
-      scheduledAt = Number.POSITIVE_INFINITY;
+      outbox.stop();
     },
     pending: pendingCount,
     flush,

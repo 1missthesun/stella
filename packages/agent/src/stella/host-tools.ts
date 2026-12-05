@@ -280,13 +280,15 @@ const register = (role: StellaToolRole, spec: StellaToolSpec, host: StellaToolHo
             if (!CODE_AGENT_TOOLS.includes(name)) return { text: `${name} is not an agent tool.`, isError: true };
             const nested = await api.executeTool(name, nestedArgs as never, context);
             const value = nested.structuredOutput;
-            const text =
-              typeof value === "string"
-                ? value
-                : value === undefined
-                  ? nested.diagnostics.map((note) => note.message).join("\n") || (nested.isError ? `${name} failed.` : "")
-                  : JSON.stringify(value);
-            return { text, isError: nested.isError };
+            const shown = typeof value === "string" ? value : value === undefined ? "" : JSON.stringify(value);
+            if (nested.isError) {
+              // A refusal (a thrown error) leaves no output, only its error diagnostic: that is the reason the cell gets.
+              const reasons = nested.diagnostics.filter((note) => note.severity === "error").map((note) => note.message);
+              const text = [...new Set([shown, ...reasons].map((part) => part.trim()).filter(Boolean))].join("\n");
+              return { text: text || `${name} failed.`, isError: true };
+            }
+            const text = shown || (value === undefined ? nested.diagnostics.map((note) => note.message).join("\n") : "");
+            return { text, isError: false };
           })
         : undefined;
     try {

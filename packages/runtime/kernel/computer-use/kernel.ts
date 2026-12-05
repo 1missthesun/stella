@@ -2883,7 +2883,7 @@ class NodeReplKernel {
           );
         }
         const outcome = await bridge(message.toolName, message.args);
-        if (outcome.isError) throw new Error(outcome.text);
+        if (outcome.isError) throw new Error(outcome.text || `${message.toolName} failed and gave no reason.`);
         if (!this.closed && this.active === active) {
           this.post({ type: "tool-result", callId: message.callId, ok: true, value: outcome.text });
         }

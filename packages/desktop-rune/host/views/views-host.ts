@@ -45,7 +45,9 @@ import { publicFetch, publicFetchBytes } from "./public-fetch";
 import { HELPER_TOKEN_HEADER, createViewHelpers, type ViewHelpers } from "./view-helpers";
 import { isLoopbackHost } from "@stella/views/network";
 import { VIEW_ASK_SYSTEM, askImageFromBytes, runViewAsk, viewAskPlan, type AskImage } from "@stella/views/ask";
-import { disposeImageWorker, viewFileCapabilities } from "./view-files";
+import { disposeImageWorker, viewFileCapabilities, viewFileStore, type ViewFileStore } from "./view-files";
+import { viewFolderCapabilities } from "./view-folders";
+import { viewMediaCapabilities } from "./view-media";
 import { watchDir } from "./dir-watch";
 import { createViewShots, type DrawnViewShot, type ViewShotJob } from "./view-shots";
 import { driveImagePath, type ViewDriveClient } from "@stella/views/picked-files";
@@ -389,7 +391,7 @@ type LocalApps = {
 
 const localAppOnly = (method: string) => `${method} works only in a desktop App with a local helper (the view tool's helper), on the computer it was made on`;
 
-function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice["kind"]) => void, drive: () => ViewDriveClient | null, apps: LocalApps): ViewCapabilities {
+function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice["kind"]) => void, drive: () => ViewDriveClient | null, apps: LocalApps, files: ViewFileStore, more: ViewCapabilities): ViewCapabilities {
   const string = (v: unknown) => (typeof v === "string" ? v : String(v ?? ""));
   const allowed = rateLimiter();
   let located: { at: number; value: { latitude: number; longitude: number; accuracy: number } } | null = null;
@@ -502,12 +504,6 @@ function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice[
       apps.claim(context.viewId);
       return await apps.helpers.url(app);
     },
-    pickFolder: async (_args, context) => {
-      if (!apps.fileOf(context.viewId)) throw new Error(apps.refusal(context.viewId) ?? localAppOnly("pickFolder"));
-      const picked = await engine.dialog.openFolder({});
-      const path = picked?.[0];
-      return path ? { path, name: basename(path) } : null;
-    },
     "clipboard.writeText": async ([text]) => {
       await engine.clipboard.writeText(string(text));
     },
@@ -524,7 +520,9 @@ function capabilities(engine: Engine, notice: (viewId: string, kind: ViewNotice[
       const message = string(text).trim();
       if (message) await sendToChat(message, context.title);
     },
-    ...viewFileCapabilities(engine, drive),
+    ...viewFileCapabilities(engine, drive, files),
+    // Folders the user picks for a view, the microphone and speech to text (view-folders.ts, view-media.ts).
+    ...more,
   };
 }
 
@@ -807,6 +805,16 @@ export function createViewsHost(engine: Engine, on: On) {
     if (!entry.appSurfaces || entry.helperHold || !isLocalApp(entry)) return;
     entry.helperHold = helpers.hold(entry.filePath);
   };
+  const files = viewFileStore();
+  const media = viewMediaCapabilities(files);
+  const folders = viewFolderCapabilities(engine, files, {
+    dataDir,
+    // A view's folders are kept for its own file; a preview of an older version, or a reply's block, holds none.
+    keyOf: (viewId) => {
+      const entry = entriesBySessionId.get(viewId);
+      return entry && entry.preview === undefined && !isInlineViewPath(entry.filePath) ? entry.filePath : null;
+    },
+  });
   const caps = capabilities(engine, (viewId, kind) => {
     const entry = entriesBySessionId.get(viewId);
     if (entry) for (const listener of noticeListeners) listener({ filePath: entry.filePath, kind });
@@ -824,7 +832,7 @@ export function createViewsHost(engine: Engine, on: On) {
       const entry = entriesBySessionId.get(viewId);
       if (entry) holdHelper(entry);
     },
-  });
+  }, files, { ...folders, ...media.capabilities });
   const now = () => performance.now();
   const requestFrame = displayFrameClock(engine, on, now);
 
@@ -1021,6 +1029,8 @@ export function createViewsHost(engine: Engine, on: On) {
       entry.helperHold = null;
       hold();
     }
+    // A recording the view left running stops with it.
+    media.closeView(entry.session.id);
     entry.session.dispose();
     entries.delete(filePath);
     if (entriesBySessionId.get(entry.session.id) === entry) entriesBySessionId.delete(entry.session.id);
@@ -1423,6 +1433,7 @@ export function createViewsHost(engine: Engine, on: On) {
         if (entry.touchTimer) clearTimeout(entry.touchTimer);
         try { entry.liveOff?.(); } catch {}
         entry.helperHold = null;
+        try { media.closeView(entry.session.id); } catch {}
         try { entry.session.dispose(); } catch {}
         entries.delete(filePath);
       }

@@ -10,7 +10,16 @@ import { mayBePublicHost } from "@stella/views/network";
 import { STELLA_SEND_MESSAGE_EVENT, type StellaSendMessageDetail } from "@/shared/lib/stella-send-message";
 import { VIEW_ASK_LIMITS, VIEW_SEND_TRIGGER, type ViewFetchArgs, type ViewFetchResult } from "@stella/contracts/backend/views";
 import type { ViewDriveClient } from "@stella/views/picked-files";
-import { browserFileCapabilities } from "./view-files";
+import { browserFileCapabilities, browserFileStore } from "./view-files";
+import { browserFolderCapabilities } from "./view-folders";
+import { browserMediaCapabilities } from "./view-media";
+
+/** What closes with a view: each capability set's recordings (the views host calls `closeBrowserView` as a view goes). */
+const closers = new Set<(viewId: string) => void>();
+/** A view went away: a recording it left running stops (the views host calls it; hosts without it skip it). */
+export const closeBrowserView = (viewId: string): void => {
+  for (const close of closers) close(viewId);
+};
 import { ViewAskRouteMissing, askStellaBackend, backendAskImages, runViewAsk, viewAskPlan } from "@stella/views/ask";
 
 /** Fetches through Stella's backend, for a site the browser can't read itself. */
@@ -28,6 +37,9 @@ const ASK_PER_VIEW_PER_MINUTE = 10;
 
 export function browserCapabilities(notice: (viewId: string, kind: "copied") => void, options: { relayFetch?: RelayFetch; drive?: () => ViewDriveClient | null } = {}): ViewCapabilities {
   const asked = new Map<string, number[]>();
+  const files = browserFileStore();
+  const media = browserMediaCapabilities(files);
+  closers.add(media.closeView);
   /** Sites this page has seen refuse a direct read: their next fetches go straight through the relay. */
   const relayed = new Set<string>();
   const { relayFetch } = options;
@@ -165,7 +177,10 @@ export function browserCapabilities(notice: (viewId: string, kind: "copied") => 
       });
       if (!accepted) throw new Error("The chat didn't take the message");
     },
-    ...browserFileCapabilities(options.drive ?? (() => null)),
+    ...browserFileCapabilities(options.drive ?? (() => null), files),
+    // Folders the user picks for a view (Chromium), the microphone and speech to text.
+    ...browserFolderCapabilities(files),
+    ...media.capabilities,
     location: async () => {
       if (!navigator.geolocation) return null;
       return new Promise((resolve) => {

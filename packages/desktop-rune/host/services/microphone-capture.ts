@@ -29,8 +29,15 @@ type Capture = {
   unclaimedTimer: ReturnType<typeof setTimeout> | null;
 };
 
+/**
+ * Generations are numbered across every capture in this process, and one capture holds the engine's microphone at a
+ * time: dictation and a view's recording each have a MicrophoneCapture, and the engine's `mic.start` ends whatever
+ * else it captured, so the one that held it hears that it lost it.
+ */
+let lastGeneration = 0;
+let holder: MicrophoneCapture | null = null;
+
 export class MicrophoneCapture {
-  private generation = 0;
   private current: Capture | null = null;
   private listening = false;
   /** A test copy's stand-in microphone (test-microphone.ts); it replaces the device on every platform. */
@@ -63,9 +70,11 @@ export class MicrophoneCapture {
     if (!mic || !this.isAllowed()) return false;
     this.listen();
     this.abandonCurrent("Another dictation started.");
+    if (holder && holder !== this) holder.abandonCurrent("Something else in Stella started using the microphone.");
+    holder = this;
     const capture: Capture = {
       id,
-      generation: (this.generation += 1),
+      generation: (lastGeneration += 1),
       sink: null,
       held: [],
       heldBytes: 0,

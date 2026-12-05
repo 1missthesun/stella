@@ -2318,6 +2318,105 @@ const __sv_main = (() => {
     });
   }
 
+  /**
+   * A folder the user picked for the view: its facts as plain data (`id`, `name`, and `path` on a desktop), plus
+   * methods that work only inside it. Every path is relative to the folder ("photos/beach.jpg", "" for the folder).
+   */
+  function folderHandle(reply) {
+    if (!reply || typeof reply !== "object") return null;
+    const folder = {};
+    for (const k in reply) folder[k] = reply[k];
+    const id = reply.id;
+    const op = (name, args) => call("folder", [id, name].concat(args));
+    const rel = (path) => (path === undefined || path === null ? "" : String(path));
+    hidden(folder, "list", (path, options) => {
+      if (path && typeof path === "object") return op("list", ["", path]);
+      return op("list", [rel(path), options || {}]);
+    });
+    hidden(folder, "stat", (path) => op("stat", [rel(path)]));
+    hidden(folder, "exists", (path) => op("stat", [rel(path)]).then((entry) => entry !== null));
+    hidden(folder, "readText", (path) => op("readText", [rel(path)]));
+    hidden(folder, "readBytes", (path) => op("readBytes", [rel(path)]).then(fromBase64));
+    hidden(folder, "file", (path, options) => op("file", [rel(path), options || {}]).then(pickedFile));
+    hidden(folder, "writeText", (path, text) => op("writeText", [rel(path), String(text === undefined || text === null ? "" : text)]));
+    hidden(folder, "writeBytes", (path, content) => op("writeBytes", [rel(path), fileContent(content)]));
+    hidden(folder, "mkdir", (path) => op("mkdir", [rel(path)]));
+    const move = (from, to, options) => op("move", [rel(from), rel(to), options || {}]);
+    hidden(folder, "move", move);
+    hidden(folder, "rename", move);
+    hidden(folder, "copy", (from, to, options) => op("copy", [rel(from), rel(to), options || {}]));
+    hidden(folder, "remove", (path) => op("remove", [rel(path)]));
+    return folder;
+  }
+
+  /**
+   * `stella.record(options)`: resolves once the microphone records, with a recorder whose `stop()` resolves with the
+   * audio (a picked file with `src` and `duration`), or null after `cancel()`. `onLevel(level, ms)` hears the
+   * loudness (0–1) about 20 times a second, for a waveform.
+   */
+  function record(options) {
+    const o = options && typeof options === "object" ? options : {};
+    const onLevel = typeof o.onLevel === "function" ? o.onLevel : null;
+    const onState = typeof o.onState === "function" ? o.onState : null;
+    const send = {};
+    if (typeof o.maxSeconds === "number") send.maxSeconds = o.maxSeconds;
+    return new Promise((resolve, reject) => {
+      let recorder = null;
+      const setState = (state) => {
+        if (!recorder || recorder.state === state) return;
+        recorder.state = state;
+        if (onState) guard("event", () => onState(state));
+      };
+      const progress = (v) => {
+        if (!v || typeof v !== "object") return;
+        if (v.started && !recorder) {
+          const id = v.id;
+          const control = (name) => call("record.control", [id, name]).then(() => undefined);
+          recorder = {
+            state: "recording",
+            ms: 0,
+            pause: () => control("pause"),
+            resume: () => control("resume"),
+            stop: () => control("stop").then(() => done),
+            cancel: () => control("cancel").then(() => done).then(() => undefined),
+          };
+          hidden(recorder, "done", done);
+          resolve(recorder);
+          return;
+        }
+        if (!recorder) return;
+        if (typeof v.ms === "number") recorder.ms = v.ms;
+        if (typeof v.state === "string") setState(v.state);
+        if (typeof v.level === "number" && onLevel) guard("event", () => onLevel(v.level, recorder.ms));
+      };
+      const done = call("record", [send], progress).then(
+        (reply) => {
+          setState("stopped");
+          return reply ? pickedFile(reply) : null;
+        },
+        (error) => {
+          setState("stopped");
+          throw error;
+        },
+      );
+      done.then(
+        () => {
+          if (!recorder) resolve(null);
+        },
+        (error) => {
+          if (!recorder) reject(error);
+        },
+      );
+      // A recorder nobody awaits the end of must not report an unhandled rejection.
+      done.catch(() => undefined);
+    });
+  }
+
+  /** `stella.transcribe(audio)`: the words in a recording or an audio file, with timed segments. */
+  function transcribe(audio, options) {
+    return call("transcribe", [fileContent(audio), options && typeof options === "object" ? options : {}]);
+  }
+
   const stella = {
     storage: {
       get: (key) => {
@@ -2373,7 +2472,10 @@ const __sv_main = (() => {
     send: (message) => call("send", [message]),
     location: () => call("location", []),
     helper: () => call("helper.url", []),
-    pickFolder: () => call("pickFolder", []),
+    pickFolder: () => call("pickFolder", []).then(folderHandle),
+    folders: () => call("folders", []).then((list) => (Array.isArray(list) ? list.map(folderHandle).filter(Boolean) : [])),
+    record,
+    transcribe,
     get platform() {
       return theme.platform;
     },

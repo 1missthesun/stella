@@ -28,7 +28,7 @@ import type { engine as BridgeEngine } from "../bridge";
 import type { ImageJob, ImageResult } from "./view-image-worker";
 
 type Engine = typeof BridgeEngine;
-type Held = { path: string; name: string; type: string; size: number };
+export type Held = { path: string; name: string; type: string; size: number };
 
 const string = (v: unknown) => (typeof v === "string" ? v : String(v ?? ""));
 
@@ -158,7 +158,10 @@ const withExtension = (name: string, type: string): string => {
   return `${dot > 0 ? name.slice(0, dot) : name}.${ext}`;
 };
 
-export function viewFileCapabilities(engine: Engine, drive: () => ViewDriveClient | null): ViewCapabilities {
+/** The files views hold on this computer (picked, opened from a folder, recorded), by view: what `$file` handles name. */
+export type ViewFileStore = ReturnType<typeof viewFileStore>;
+
+export function viewFileStore() {
   const held = new HeldFiles<Held>();
   const describe = async (path: string, viewId: string, imageSize: number): Promise<PickedFileReply> => {
     const name = basename(path);
@@ -193,7 +196,11 @@ export function viewFileCapabilities(engine: Engine, drive: () => ViewDriveClien
     const file = held.get(viewId, content.id);
     return { body: new Uint8Array(0), type: content.type ?? file.type, path: file.path, name: file.name };
   };
+  return { held, describe, bytesOf };
+}
 
+export function viewFileCapabilities(engine: Engine, drive: () => ViewDriveClient | null, store: ViewFileStore = viewFileStore()): ViewCapabilities {
+  const { held, describe, bytesOf } = store;
   return {
     pickFile: async ([options, many], context) => {
       const pick = pickOptionsOf(options, many === true);

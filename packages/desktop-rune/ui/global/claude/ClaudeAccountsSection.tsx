@@ -405,24 +405,37 @@ export function ClaudeAccountsSection({
         }>{label}</Button>
     );
 
+  const signOutHereConfirm = (name: string) => ({
+    title: t(`${K}.confirm.signOutComputerTitle`, { name }),
+    body: t(`${K}.confirm.signOutComputerBody`),
+    confirmLabel: t(`${K}.signOut`),
+  });
+
   const accountMenu = (account: EngineConnection): AiMenuItem[] => {
     const config = localFor(account.email);
     const inCloud = (account.places ?? []).some((place) => place.kind === "cloud");
+    const name = account.email ?? account.label;
     const items: AiMenuItem[] = [];
     if (config && !config.isDefault) {
       items.push({
         key: "out-here",
         label: t(`${K}.signOutComputer`),
+        confirm: signOutHereConfirm(name),
         onSelect: () =>
-          void run(() => local.signOut(config.configId), t(`${K}.signedOut`)),
+          run(() => local.signOut(config.configId), t(`${K}.signedOut`)),
       });
     }
     if (inCloud) {
       items.push({
         key: "out-cloud",
         label: t(`${K}.signOutCloud`),
+        confirm: {
+          title: t(`${K}.confirm.signOutCloudTitle`, { name }),
+          body: t(`${K}.confirm.signOutCloudBody`),
+          confirmLabel: t(`${K}.signOut`),
+        },
         onSelect: () =>
-          void run(
+          run(
             () => cloudEnginesApi.signOutClaudeCloud(account.accountId),
             t(`${K}.signedOut`),
           ),
@@ -431,8 +444,13 @@ export function ClaudeAccountsSection({
     items.push({
       key: "remove",
       label: t(`${K}.remove`),
+      confirm: {
+        title: t(`${K}.confirm.removeTitle`, { name }),
+        body: t(inCloud ? `${K}.confirm.removeClaudeBodyCloud` : `${K}.confirm.removeClaudeBody`),
+        confirmLabel: t(`${K}.remove`),
+      },
       onSelect: () =>
-        void run(
+        run(
           () => cloudEnginesApi.disconnect("anthropic", account.accountId),
           t(`${K}.removed`),
         ),
@@ -544,8 +562,9 @@ export function ClaudeAccountsSection({
                     {
                       key: "out-here",
                       label: t(`${K}.signOutComputer`),
+                      confirm: signOutHereConfirm(config.email!),
                       onSelect: () =>
-                        void run(() => local.signOut(config.configId), t(`${K}.signedOut`)),
+                        run(() => local.signOut(config.configId), t(`${K}.signedOut`)),
                     },
                   ]
             } busy={disabled} />
@@ -560,7 +579,11 @@ export function ClaudeAccountsSection({
               {
                 key: "remove",
                 label: t(`${K}.remove`),
-                onSelect: () => void run(() => local.signOut(config.configId)),
+                confirm: {
+                  title: t(`${K}.confirm.removeSignedOutTitle`),
+                  confirmLabel: t(`${K}.remove`),
+                },
+                onSelect: () => run(() => local.signOut(config.configId)),
               },
             ]} />
         ))}

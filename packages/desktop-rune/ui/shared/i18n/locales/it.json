@@ -2147,7 +2147,9 @@
         "openSettings": "Apri Impostazioni",
         "recoverDescription": "macOS non lo chiederà più. Reimpostalo, poi riapri Stella.",
         "recoverLabel": "Ripristina l'accesso al microfono",
-        "reset": "Reimposta e riavvia"
+        "reset": "Reimposta e riavvia",
+        "confirmTitle": "Reimpostare l'accesso al microfono?",
+        "confirmBody": "macOS dimentica l'autorizzazione al microfono di Stella e Stella si chiude. Riapri Stella e ti chiederà il microfono."
       },
       "speaker": {
         "empty": "Nessun altoparlante trovato.",
@@ -2390,7 +2392,20 @@
       "antigravityHint": "Usa il tuo piano Google",
       "antigravityOpened": "La pagina di accesso di Google si è aperta nel browser. Accedi lì, poi incolla il codice che ti mostra.",
       "antigravityCode": "Incolla il codice mostrato da Google",
-      "antigravityPreparing": "Preparazione di Gemini…"
+      "antigravityPreparing": "Preparazione di Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "Uscire da {name} su questo computer?",
+        "signOutComputerBody": "Stella su questo computer smette di usarlo finché non accedi di nuovo.",
+        "signOutCloudTitle": "Uscire da {name} nel cloud?",
+        "signOutCloudBody": "Il tuo cloud smette di usarlo finché non accedi di nuovo.",
+        "removeTitle": "Rimuovere {name}?",
+        "removeBodyBoth": "Viene disconnesso e rimosso da questo computer e dal cloud.",
+        "removeBodyComputer": "Viene disconnesso e rimosso da questo computer.",
+        "removeBodyCloud": "Viene disconnesso e rimosso dal cloud.",
+        "removeClaudeBody": "Stella lo dimentica su tutti i tuoi computer. Claude Code resta connesso su ogni computer.",
+        "removeClaudeBodyCloud": "Viene disconnesso dal cloud e Stella lo dimentica su tutti i tuoi computer. Claude Code resta connesso su ogni computer.",
+        "removeSignedOutTitle": "Rimuovere questo accesso a Claude Code disconnesso?"
+      }
     },
     "engineModels": {
       "ariaLabel": "Modelli {engine}",
@@ -2584,7 +2599,16 @@
         "description": "Permetti a Stella di vedere cosa c’è sullo schermo.",
         "label": "Cattura schermo"
       },
-      "title": "Autorizzazioni"
+      "title": "Autorizzazioni",
+      "resetConfirm": {
+        "accessibilityTitle": "Reimpostare Accessibilità per Stella?",
+        "accessibilityBody": "macOS dimentica l'autorizzazione e Stella si chiude. Riapri Stella, poi riattiva Accessibilità.",
+        "screenTitle": "Reimpostare Cattura schermo per Stella?",
+        "screenBody": "macOS dimentica l'autorizzazione e la richiederà la prossima volta che Stella dovrà vedere lo schermo.",
+        "microphoneTitle": "Reimpostare Microfono per Stella?",
+        "microphoneBody": "macOS dimentica l'autorizzazione e la richiederà la prossima volta che Stella userà il microfono.",
+        "resetAndQuit": "Reimposta ed esci"
+      }
     },
     "power": {
       "description": "Impedisce al computer di andare in stop mentre Stella è aperta.",
@@ -3197,6 +3221,22 @@
         "makeYourOwnAsk": "Fammi una copia tutta mia di “{title}”: {url}",
         "live": "La vista è online",
         "publicLink": "Link pubblico della vista"
+      },
+      "driveTrash": {
+        "deleteForever": "Elimina definitivamente",
+        "deleteForeverFor": "Elimina {name} definitivamente",
+        "deleteConfirmTitle": "Eliminare definitivamente “{name}”?",
+        "deleteConfirmBody": "Viene rimosso da Stella Drive per sempre e non si può ripristinare.",
+        "empty": "Svuota",
+        "emptying": "Svuotamento…",
+        "emptyConfirmTitle": "Svuotare Eliminati di recente?",
+        "emptyConfirmBody": "Tutto ciò che è qui viene rimosso da Stella Drive per sempre e non si può ripristinare.",
+        "emptyConfirm": "Svuota definitivamente"
+      },
+      "viewer": {
+        "delete": "Elimina",
+        "deleteConfirmTitle": "Eliminare “{name}”?",
+        "deleteConfirmBodyDrive": "Finisce in Eliminati di recente su Stella Drive, dove puoi ripristinarlo per {days} giorni."
       }
     },
     "models": {
@@ -4050,7 +4090,9 @@
         "wake": "Ti avvisa subito",
         "act": "Stella agisce subito",
         "ignore": "Escluse da questa pagina",
-        "remove": "Rimuovi la regola: {rule}"
+        "remove": "Rimuovi la regola: {rule}",
+        "removeConfirmTitle": "Rimuovere questa regola?",
+        "removeConfirmBody": "Stella smette di seguire “{rule}”."
       },
       "tell": {
         "action": "Di' a Stella",

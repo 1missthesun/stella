@@ -2127,7 +2127,9 @@
         "openSettings": "設定を開く",
         "recoverDescription": "macOS は再度確認しません。リセットしてから Stella を開き直してください。",
         "recoverLabel": "マイクのアクセスを回復",
-        "reset": "リセットして再起動"
+        "reset": "リセットして再起動",
+        "confirmTitle": "マイクへのアクセスをリセットしますか？",
+        "confirmBody": "macOS が Stella のマイク許可を忘れ、Stella は終了します。Stella をもう一度開くと、マイクの許可を求めます。"
       },
       "speaker": {
         "empty": "スピーカーが見つかりません。",
@@ -2370,7 +2372,20 @@
       "antigravityHint": "Google のプランを使います",
       "antigravityOpened": "Google のログインページをブラウザで開きました。そこでログインし、表示されたコードを貼り付けてください。",
       "antigravityCode": "Google に表示されたコードを貼り付け",
-      "antigravityPreparing": "Gemini を準備しています…"
+      "antigravityPreparing": "Gemini を準備しています…",
+      "confirm": {
+        "signOutComputerTitle": "このコンピュータで{name}からサインアウトしますか？",
+        "signOutComputerBody": "このコンピュータの Stella は、再度サインインするまでこのアカウントを使いません。",
+        "signOutCloudTitle": "クラウドで{name}からサインアウトしますか？",
+        "signOutCloudBody": "クラウドは、再度サインインするまでこのアカウントを使いません。",
+        "removeTitle": "{name}を削除しますか？",
+        "removeBodyBoth": "サインアウトし、このコンピュータとクラウドから削除します。",
+        "removeBodyComputer": "サインアウトし、このコンピュータから削除します。",
+        "removeBodyCloud": "サインアウトし、クラウドから削除します。",
+        "removeClaudeBody": "Stella はすべてのコンピュータでこのアカウントを忘れます。各コンピュータの Claude Code はサインインしたままです。",
+        "removeClaudeBodyCloud": "クラウドからサインアウトし、Stella はすべてのコンピュータでこのアカウントを忘れます。各コンピュータの Claude Code はサインインしたままです。",
+        "removeSignedOutTitle": "サインアウト済みのこの Claude Code ログインを削除しますか？"
+      }
     },
     "engineModels": {
       "ariaLabel": "{engine} のモデル",
@@ -2564,7 +2579,16 @@
         "description": "Stella が画面の内容を見られるようにします。",
         "label": "画面収録"
       },
-      "title": "アクセス権"
+      "title": "アクセス権",
+      "resetConfirm": {
+        "accessibilityTitle": "Stella のアクセシビリティをリセットしますか？",
+        "accessibilityBody": "macOS が許可を忘れ、Stella は終了します。Stella をもう一度開いて、アクセシビリティをオンに戻してください。",
+        "screenTitle": "Stella の画面収録をリセットしますか？",
+        "screenBody": "macOS が許可を忘れ、次に Stella が画面を見る必要があるときに再度確認します。",
+        "microphoneTitle": "Stella のマイクをリセットしますか？",
+        "microphoneBody": "macOS が許可を忘れ、次に Stella がマイクを使うときに再度確認します。",
+        "resetAndQuit": "リセットして終了"
+      }
     },
     "power": {
       "description": "Stella を開いている間、コンピュータがスリープしないようにします。",
@@ -3163,6 +3187,22 @@
         "makeYourOwnAsk": "「{title}」の自分用のコピーを作って: {url}",
         "live": "ビューを公開中",
         "publicLink": "ビューの公開リンク"
+      },
+      "driveTrash": {
+        "deleteForever": "完全に削除",
+        "deleteForeverFor": "{name}を完全に削除",
+        "deleteConfirmTitle": "「{name}」を完全に削除しますか？",
+        "deleteConfirmBody": "Stella Drive から完全に削除され、復元できません。",
+        "empty": "空にする",
+        "emptying": "空にしています…",
+        "emptyConfirmTitle": "最近削除した項目を空にしますか？",
+        "emptyConfirmBody": "ここにあるものはすべて Stella Drive から完全に削除され、復元できません。",
+        "emptyConfirm": "完全に空にする"
+      },
+      "viewer": {
+        "delete": "削除",
+        "deleteConfirmTitle": "「{name}」を削除しますか？",
+        "deleteConfirmBodyDrive": "Stella Drive の「最近削除した項目」に移動し、{days}日間は復元できます。"
       }
     },
     "models": {
@@ -3940,7 +3980,9 @@
         "wake": "すぐに知らせます",
         "act": "Stella がすぐに対応します",
         "ignore": "このページには表示しません",
-        "remove": "ルールを削除: {rule}"
+        "remove": "ルールを削除: {rule}",
+        "removeConfirmTitle": "このルールを削除しますか？",
+        "removeConfirmBody": "Stella は「{rule}」に従わなくなります。"
       },
       "tell": {
         "action": "Stella に伝える",

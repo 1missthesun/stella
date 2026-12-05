@@ -2137,7 +2137,9 @@
         "openSettings": "Öppna Inställningar",
         "recoverDescription": "macOS frågar inte igen. Återställ den och öppna Stella igen.",
         "recoverLabel": "Återställ mikrofonåtkomst",
-        "reset": "Återställ och starta om"
+        "reset": "Återställ och starta om",
+        "confirmTitle": "Återställ mikrofonåtkomst?",
+        "confirmBody": "macOS glömmer Stellas mikrofonbehörighet och Stella avslutas. Öppna Stella igen så frågar hon efter mikrofonen."
       },
       "speaker": {
         "empty": "Inga högtalare hittades.",
@@ -2380,7 +2382,20 @@
       "antigravityHint": "Använder ditt Google-abonnemang",
       "antigravityOpened": "Googles inloggningssida öppnades i webbläsaren. Logga in där och klistra sedan in koden som visas.",
       "antigravityCode": "Klistra in koden som Google visar",
-      "antigravityPreparing": "Gör Gemini redo…"
+      "antigravityPreparing": "Gör Gemini redo…",
+      "confirm": {
+        "signOutComputerTitle": "Logga ut från {name} på den här datorn?",
+        "signOutComputerBody": "Stella på den här datorn slutar använda kontot tills du loggar in igen.",
+        "signOutCloudTitle": "Logga ut från {name} i molnet?",
+        "signOutCloudBody": "Ditt moln slutar använda kontot tills du loggar in igen.",
+        "removeTitle": "Ta bort {name}?",
+        "removeBodyBoth": "Kontot loggas ut och tas bort från den här datorn och molnet.",
+        "removeBodyComputer": "Kontot loggas ut och tas bort från den här datorn.",
+        "removeBodyCloud": "Kontot loggas ut och tas bort från molnet.",
+        "removeClaudeBody": "Stella glömmer kontot på alla dina datorer. Claude Code förblir inloggat på varje dator.",
+        "removeClaudeBodyCloud": "Kontot loggas ut från molnet och Stella glömmer det på alla dina datorer. Claude Code förblir inloggat på varje dator.",
+        "removeSignedOutTitle": "Ta bort den här utloggade Claude Code-inloggningen?"
+      }
     },
     "engineModels": {
       "ariaLabel": "{engine}-modeller",
@@ -2574,7 +2589,16 @@
         "description": "Låt Stella se vad som finns på skärmen.",
         "label": "Skärminspelning"
       },
-      "title": "Behörigheter"
+      "title": "Behörigheter",
+      "resetConfirm": {
+        "accessibilityTitle": "Återställ Hjälpmedel för Stella?",
+        "accessibilityBody": "macOS glömmer behörigheten och Stella avslutas. Öppna Stella igen och slå på Hjälpmedel igen.",
+        "screenTitle": "Återställ Skärminspelning för Stella?",
+        "screenBody": "macOS glömmer behörigheten och frågar igen nästa gång Stella behöver se din skärm.",
+        "microphoneTitle": "Återställ Mikrofon för Stella?",
+        "microphoneBody": "macOS glömmer behörigheten och frågar igen nästa gång Stella använder mikrofonen.",
+        "resetAndQuit": "Återställ och avsluta"
+      }
     },
     "power": {
       "description": "Hindrar datorn från att gå i viloläge medan Stella är öppen.",
@@ -3181,6 +3205,22 @@
         "makeYourOwnAsk": "Gör en egen kopia av ”{title}” åt mig: {url}",
         "live": "Vyn är publicerad",
         "publicLink": "Offentlig länk till vyn"
+      },
+      "driveTrash": {
+        "deleteForever": "Radera permanent",
+        "deleteForeverFor": "Radera {name} permanent",
+        "deleteConfirmTitle": "Radera ”{name}” permanent?",
+        "deleteConfirmBody": "Den tas bort från Stella Drive för gott och kan inte återställas.",
+        "empty": "Töm",
+        "emptying": "Tömmer…",
+        "emptyConfirmTitle": "Töm Nyligen raderade?",
+        "emptyConfirmBody": "Allt här tas bort från Stella Drive för gott och kan inte återställas.",
+        "emptyConfirm": "Töm permanent"
+      },
+      "viewer": {
+        "delete": "Radera",
+        "deleteConfirmTitle": "Radera ”{name}”?",
+        "deleteConfirmBodyDrive": "Den hamnar i Nyligen raderade i Stella Drive, där du kan återställa den i {days} dagar."
       }
     },
     "models": {
@@ -3996,7 +4036,9 @@
         "wake": "Säger till direkt",
         "act": "Stella agerar direkt",
         "ignore": "Visas inte på den här sidan",
-        "remove": "Ta bort regeln: {rule}"
+        "remove": "Ta bort regeln: {rule}",
+        "removeConfirmTitle": "Ta bort den här regeln?",
+        "removeConfirmBody": "Stella slutar följa ”{rule}”."
       },
       "tell": {
         "action": "Säg till Stella",

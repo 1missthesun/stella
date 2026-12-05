@@ -2127,7 +2127,9 @@
         "openSettings": "Buka Pengaturan",
         "recoverDescription": "macOS tidak akan bertanya lagi. Atur ulang, lalu buka kembali Stella.",
         "recoverLabel": "Pulihkan akses mikrofon",
-        "reset": "Atur ulang & mulai ulang"
+        "reset": "Atur ulang & mulai ulang",
+        "confirmTitle": "Reset akses mikrofon?",
+        "confirmBody": "macOS melupakan izin mikrofon Stella dan Stella ditutup. Buka Stella lagi dan ia akan meminta akses mikrofon."
       },
       "speaker": {
         "empty": "Speaker tidak ditemukan.",
@@ -2370,7 +2372,20 @@
       "antigravityHint": "Menggunakan paket Google Anda",
       "antigravityOpened": "Halaman masuk Google terbuka di browser Anda. Masuk di sana, lalu tempelkan kode yang ditampilkan.",
       "antigravityCode": "Tempelkan kode yang ditampilkan Google",
-      "antigravityPreparing": "Menyiapkan Gemini…"
+      "antigravityPreparing": "Menyiapkan Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "Keluar dari {name} di komputer ini?",
+        "signOutComputerBody": "Stella di komputer ini berhenti menggunakannya sampai kamu masuk lagi.",
+        "signOutCloudTitle": "Keluar dari {name} di cloud?",
+        "signOutCloudBody": "Cloud kamu berhenti menggunakannya sampai kamu masuk lagi.",
+        "removeTitle": "Hapus {name}?",
+        "removeBodyBoth": "Akun dikeluarkan dan dihapus dari komputer ini dan cloud.",
+        "removeBodyComputer": "Akun dikeluarkan dan dihapus dari komputer ini.",
+        "removeBodyCloud": "Akun dikeluarkan dan dihapus dari cloud.",
+        "removeClaudeBody": "Stella melupakannya di semua komputermu. Claude Code tetap masuk di setiap komputer.",
+        "removeClaudeBodyCloud": "Akun dikeluarkan dari cloud, dan Stella melupakannya di semua komputermu. Claude Code tetap masuk di setiap komputer.",
+        "removeSignedOutTitle": "Hapus login Claude Code yang sudah keluar ini?"
+      }
     },
     "engineModels": {
       "ariaLabel": "Model {engine}",
@@ -2564,7 +2579,16 @@
         "description": "Izinkan Stella melihat apa yang ada di layar Anda.",
         "label": "Rekam layar"
       },
-      "title": "Izin"
+      "title": "Izin",
+      "resetConfirm": {
+        "accessibilityTitle": "Reset Aksesibilitas untuk Stella?",
+        "accessibilityBody": "macOS melupakan izin dan Stella ditutup. Buka Stella lagi, lalu aktifkan kembali Aksesibilitas.",
+        "screenTitle": "Reset Rekam layar untuk Stella?",
+        "screenBody": "macOS melupakan izin dan akan menanyakannya lagi saat Stella berikutnya perlu melihat layarmu.",
+        "microphoneTitle": "Reset Mikrofon untuk Stella?",
+        "microphoneBody": "macOS melupakan izin dan akan menanyakannya lagi saat Stella berikutnya menggunakan mikrofon.",
+        "resetAndQuit": "Reset dan keluar"
+      }
     },
     "power": {
       "description": "Mencegah komputer Anda tidur selama Stella terbuka.",
@@ -3163,6 +3187,22 @@
         "makeYourOwnAsk": "Buatkan salinan saya sendiri dari “{title}”: {url}",
         "live": "Tampilan sudah aktif",
         "publicLink": "Tautan publik tampilan"
+      },
+      "driveTrash": {
+        "deleteForever": "Hapus selamanya",
+        "deleteForeverFor": "Hapus {name} selamanya",
+        "deleteConfirmTitle": "Hapus “{name}” selamanya?",
+        "deleteConfirmBody": "Item ini dihapus dari Stella Drive untuk selamanya dan tidak bisa dipulihkan.",
+        "empty": "Kosongkan",
+        "emptying": "Mengosongkan…",
+        "emptyConfirmTitle": "Kosongkan Baru dihapus?",
+        "emptyConfirmBody": "Semua yang ada di sini dihapus dari Stella Drive untuk selamanya dan tidak bisa dipulihkan.",
+        "emptyConfirm": "Kosongkan permanen"
+      },
+      "viewer": {
+        "delete": "Hapus",
+        "deleteConfirmTitle": "Hapus “{name}”?",
+        "deleteConfirmBodyDrive": "Item masuk ke Baru dihapus di Stella Drive, tempat kamu bisa memulihkannya selama {days} hari."
       }
     },
     "models": {
@@ -3940,7 +3980,9 @@
         "wake": "Langsung mengabari",
         "act": "Stella langsung bertindak",
         "ignore": "Tidak masuk halaman ini",
-        "remove": "Hapus aturan: {rule}"
+        "remove": "Hapus aturan: {rule}",
+        "removeConfirmTitle": "Hapus aturan ini?",
+        "removeConfirmBody": "Stella berhenti mengikuti “{rule}”."
       },
       "tell": {
         "action": "Beri tahu Stella",

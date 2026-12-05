@@ -2157,7 +2157,9 @@
         "openSettings": "Otwórz Ustawienia",
         "recoverDescription": "macOS nie zapyta ponownie. Zresetuj je i otwórz Stellę ponownie.",
         "recoverLabel": "Przywróć dostęp do mikrofonu",
-        "reset": "Resetuj i uruchom ponownie"
+        "reset": "Resetuj i uruchom ponownie",
+        "confirmTitle": "Zresetować dostęp do mikrofonu?",
+        "confirmBody": "macOS zapomni uprawnienie Stelli do mikrofonu, a Stella się zamknie. Otwórz Stellę ponownie, a poprosi o mikrofon."
       },
       "speaker": {
         "empty": "Nie znaleziono głośników.",
@@ -2400,7 +2402,20 @@
       "antigravityHint": "Korzysta z Twojego planu Google",
       "antigravityOpened": "Strona logowania Google otworzyła się w przeglądarce. Zaloguj się tam, a potem wklej wyświetlony kod.",
       "antigravityCode": "Wklej kod wyświetlony przez Google",
-      "antigravityPreparing": "Przygotowywanie Gemini…"
+      "antigravityPreparing": "Przygotowywanie Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "Wylogować z {name} na tym komputerze?",
+        "signOutComputerBody": "Stella na tym komputerze przestanie używać tego konta, dopóki nie zalogujesz się ponownie.",
+        "signOutCloudTitle": "Wylogować z {name} w chmurze?",
+        "signOutCloudBody": "Twoja chmura przestanie używać tego konta, dopóki nie zalogujesz się ponownie.",
+        "removeTitle": "Usunąć {name}?",
+        "removeBodyBoth": "Konto zostanie wylogowane i usunięte z tego komputera i z chmury.",
+        "removeBodyComputer": "Konto zostanie wylogowane i usunięte z tego komputera.",
+        "removeBodyCloud": "Konto zostanie wylogowane i usunięte z chmury.",
+        "removeClaudeBody": "Stella zapomni je na wszystkich Twoich komputerach. Claude Code pozostanie zalogowany na każdym komputerze.",
+        "removeClaudeBodyCloud": "Konto zostanie wylogowane z chmury, a Stella zapomni je na wszystkich Twoich komputerach. Claude Code pozostanie zalogowany na każdym komputerze.",
+        "removeSignedOutTitle": "Usunąć to wylogowane logowanie Claude Code?"
+      }
     },
     "engineModels": {
       "ariaLabel": "Modele {engine}",
@@ -2594,7 +2609,16 @@
         "description": "Pozwól Stelli widzieć, co jest na ekranie.",
         "label": "Przechwytywanie ekranu"
       },
-      "title": "Uprawnienia"
+      "title": "Uprawnienia",
+      "resetConfirm": {
+        "accessibilityTitle": "Zresetować Dostępność dla Stelli?",
+        "accessibilityBody": "macOS zapomni uprawnienie, a Stella się zamknie. Otwórz Stellę ponownie i znów włącz Dostępność.",
+        "screenTitle": "Zresetować Przechwytywanie ekranu dla Stelli?",
+        "screenBody": "macOS zapomni uprawnienie i zapyta ponownie, gdy Stella następnym razem będzie potrzebować widoku ekranu.",
+        "microphoneTitle": "Zresetować Mikrofon dla Stelli?",
+        "microphoneBody": "macOS zapomni uprawnienie i zapyta ponownie, gdy Stella następnym razem użyje mikrofonu.",
+        "resetAndQuit": "Zresetuj i zakończ"
+      }
     },
     "power": {
       "description": "Zapobiega usypianiu komputera, gdy Stella jest otwarta.",
@@ -3213,6 +3237,22 @@
         "makeYourOwnAsk": "Zrób mi własną kopię „{title}”: {url}",
         "live": "Widok jest dostępny",
         "publicLink": "Publiczny link do widoku"
+      },
+      "driveTrash": {
+        "deleteForever": "Usuń na zawsze",
+        "deleteForeverFor": "Usuń {name} na zawsze",
+        "deleteConfirmTitle": "Usunąć „{name}” na zawsze?",
+        "deleteConfirmBody": "Zostanie trwale usunięty ze Stella Drive i nie da się go przywrócić.",
+        "empty": "Opróżnij",
+        "emptying": "Opróżnianie…",
+        "emptyConfirmTitle": "Opróżnić Ostatnio usunięte?",
+        "emptyConfirmBody": "Wszystko tutaj zostanie trwale usunięte ze Stella Drive i nie da się tego przywrócić.",
+        "emptyConfirm": "Opróżnij na zawsze"
+      },
+      "viewer": {
+        "delete": "Usuń",
+        "deleteConfirmTitle": "Usunąć „{name}”?",
+        "deleteConfirmBodyDrive": "Trafi do Ostatnio usuniętych w Stella Drive, gdzie możesz go przywrócić przez {days} dni."
       }
     },
     "models": {
@@ -4104,7 +4144,9 @@
         "wake": "Daje znać od razu",
         "act": "Stella działa od razu",
         "ignore": "Nie trafia na tę stronę",
-        "remove": "Usuń regułę: {rule}"
+        "remove": "Usuń regułę: {rule}",
+        "removeConfirmTitle": "Usunąć tę regułę?",
+        "removeConfirmBody": "Stella przestanie stosować „{rule}”."
       },
       "tell": {
         "action": "Powiedz Stelli",

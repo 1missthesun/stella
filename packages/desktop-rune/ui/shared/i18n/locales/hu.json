@@ -2137,7 +2137,9 @@
         "openSettings": "Beállítások megnyitása",
         "recoverDescription": "A macOS nem kérdez újra. Állítsd vissza, majd nyisd meg újra a Stellát.",
         "recoverLabel": "Mikrofon-hozzáférés helyreállítása",
-        "reset": "Visszaállítás és újraindítás"
+        "reset": "Visszaállítás és újraindítás",
+        "confirmTitle": "Visszaállítod a mikrofonhozzáférést?",
+        "confirmBody": "A macOS elfelejti a Stella mikrofonengedélyét, és a Stella kilép. Nyisd meg újra a Stellát, és kérni fogja a mikrofont."
       },
       "speaker": {
         "empty": "Nem található hangszóró.",
@@ -2380,7 +2382,20 @@
       "antigravityHint": "A Google-előfizetésedet használja",
       "antigravityOpened": "Megnyílt a Google bejelentkezési oldala a böngésződben. Jelentkezz be ott, majd illeszd be a megjelenő kódot.",
       "antigravityCode": "Illeszd be a Google által mutatott kódot",
-      "antigravityPreparing": "Gemini előkészítése…"
+      "antigravityPreparing": "Gemini előkészítése…",
+      "confirm": {
+        "signOutComputerTitle": "Kijelentkezel ebből: {name} ezen a számítógépen?",
+        "signOutComputerBody": "Stella ezen a számítógépen nem használja, amíg újra be nem jelentkezel.",
+        "signOutCloudTitle": "Kijelentkezel ebből: {name} a felhőben?",
+        "signOutCloudBody": "A felhőd nem használja, amíg újra be nem jelentkezel.",
+        "removeTitle": "Eltávolítod: {name}?",
+        "removeBodyBoth": "A fiók kijelentkezik, és eltávolítjuk erről a számítógépről és a felhőből.",
+        "removeBodyComputer": "A fiók kijelentkezik, és eltávolítjuk erről a számítógépről.",
+        "removeBodyCloud": "A fiók kijelentkezik, és eltávolítjuk a felhőből.",
+        "removeClaudeBody": "Stella elfelejti az összes számítógépeden. A Claude Code minden számítógépen bejelentkezve marad.",
+        "removeClaudeBodyCloud": "A fiók kijelentkezik a felhőből, és Stella elfelejti az összes számítógépeden. A Claude Code minden számítógépen bejelentkezve marad.",
+        "removeSignedOutTitle": "Eltávolítod ezt a kijelentkezett Claude Code-bejelentkezést?"
+      }
     },
     "engineModels": {
       "ariaLabel": "{engine} modellek",
@@ -2574,7 +2589,16 @@
         "description": "Engedd, hogy a Stella lássa, mi van a képernyődön.",
         "label": "Képernyőrögzítés"
       },
-      "title": "Engedélyek"
+      "title": "Engedélyek",
+      "resetConfirm": {
+        "accessibilityTitle": "Visszaállítod a(z) Kisegítő lehetőségek engedélyt a Stellának?",
+        "accessibilityBody": "A macOS elfelejti az engedélyt, és a Stella kilép. Nyisd meg újra a Stellát, majd kapcsold be ismét: Kisegítő lehetőségek.",
+        "screenTitle": "Visszaállítod a(z) Képernyőrögzítés engedélyt a Stellának?",
+        "screenBody": "A macOS elfelejti az engedélyt, és újra rákérdez, amikor a Stellának legközelebb látnia kell a képernyődet.",
+        "microphoneTitle": "Visszaállítod a(z) Mikrofon engedélyt a Stellának?",
+        "microphoneBody": "A macOS elfelejti az engedélyt, és újra rákérdez, amikor a Stella legközelebb a mikrofont használja.",
+        "resetAndQuit": "Visszaállítás és kilépés"
+      }
     },
     "power": {
       "description": "Megakadályozza, hogy a számítógép alvó állapotba lépjen, amíg a Stella nyitva van.",
@@ -3181,6 +3205,22 @@
         "makeYourOwnAsk": "Készíts nekem saját másolatot erről: „{title}” {url}",
         "live": "A nézet elérhető",
         "publicLink": "Nézet nyilvános linkje"
+      },
+      "driveTrash": {
+        "deleteForever": "Végleges törlés",
+        "deleteForeverFor": "{name} végleges törlése",
+        "deleteConfirmTitle": "Véglegesen törlöd: „{name}”?",
+        "deleteConfirmBody": "Végleg törlődik a Stella Drive-ból, és nem állítható vissza.",
+        "empty": "Ürítés",
+        "emptying": "Ürítés…",
+        "emptyConfirmTitle": "Kiüríted a Nemrég törölteket?",
+        "emptyConfirmBody": "Minden, ami itt van, végleg törlődik a Stella Drive-ból, és nem állítható vissza.",
+        "emptyConfirm": "Végleges ürítés"
+      },
+      "viewer": {
+        "delete": "Törlés",
+        "deleteConfirmTitle": "Törlöd: „{name}”?",
+        "deleteConfirmBodyDrive": "A Stella Drive Nemrég töröltek mappájába kerül, ahonnan {days} napig visszaállíthatod."
       }
     },
     "models": {
@@ -3996,7 +4036,9 @@
         "wake": "Azonnal szól",
         "act": "Stella azonnal intézkedik",
         "ignore": "Nem kerül erre az oldalra",
-        "remove": "Szabály eltávolítása: {rule}"
+        "remove": "Szabály eltávolítása: {rule}",
+        "removeConfirmTitle": "Eltávolítod ezt a szabályt?",
+        "removeConfirmBody": "Stella többé nem követi ezt: „{rule}”."
       },
       "tell": {
         "action": "Szólj Stellának",

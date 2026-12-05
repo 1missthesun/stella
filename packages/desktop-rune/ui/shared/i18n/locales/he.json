@@ -2147,7 +2147,9 @@
         "openSettings": "פתח הגדרות",
         "recoverDescription": "macOS לא ישאל שוב. אפסו אותה ופתחו מחדש את Stella.",
         "recoverLabel": "שחזור גישת מיקרופון",
-        "reset": "אפס והפעל מחדש"
+        "reset": "אפס והפעל מחדש",
+        "confirmTitle": "לאפס את הגישה למיקרופון?",
+        "confirmBody": "macOS ישכח את הרשאת המיקרופון של Stella ו-Stella תיסגר. פתח את Stella שוב והיא תבקש גישה למיקרופון."
       },
       "speaker": {
         "empty": "לא נמצאו רמקולים.",
@@ -2390,7 +2392,20 @@
       "antigravityHint": "משתמש בתוכנית Google שלך",
       "antigravityOpened": "דף הכניסה של Google נפתח בדפדפן שלך. יש להיכנס שם ואז להדביק את הקוד שמוצג.",
       "antigravityCode": "הדבקת הקוד ש-Google מציגה",
-      "antigravityPreparing": "מכינים את Gemini…"
+      "antigravityPreparing": "מכינים את Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "להתנתק מ-{name} במחשב הזה?",
+        "signOutComputerBody": "Stella במחשב הזה תפסיק להשתמש בחשבון עד שתתחבר שוב.",
+        "signOutCloudTitle": "להתנתק מ-{name} בענן?",
+        "signOutCloudBody": "הענן שלך יפסיק להשתמש בחשבון עד שתתחבר שוב.",
+        "removeTitle": "להסיר את {name}?",
+        "removeBodyBoth": "החשבון ינותק ויוסר מהמחשב הזה ומהענן.",
+        "removeBodyComputer": "החשבון ינותק ויוסר מהמחשב הזה.",
+        "removeBodyCloud": "החשבון ינותק ויוסר מהענן.",
+        "removeClaudeBody": "Stella תשכח אותו בכל המחשבים שלך. Claude Code יישאר מחובר בכל מחשב.",
+        "removeClaudeBodyCloud": "החשבון ינותק מהענן ו-Stella תשכח אותו בכל המחשבים שלך. Claude Code יישאר מחובר בכל מחשב.",
+        "removeSignedOutTitle": "להסיר את ההתחברות המנותקת הזו של Claude Code?"
+      }
     },
     "engineModels": {
       "ariaLabel": "מודלים של {engine}",
@@ -2584,7 +2599,16 @@
         "description": "אפשרו ל-Stella לראות מה מופיע על המסך.",
         "label": "צילום מסך"
       },
-      "title": "הרשאות"
+      "title": "הרשאות",
+      "resetConfirm": {
+        "accessibilityTitle": "לאפס את ההרשאה נגישות עבור Stella?",
+        "accessibilityBody": "macOS ישכח את ההרשאה ו-Stella תיסגר. פתח את Stella שוב והפעל מחדש את נגישות.",
+        "screenTitle": "לאפס את ההרשאה צילום מסך עבור Stella?",
+        "screenBody": "macOS ישכח את ההרשאה וישאל שוב בפעם הבאה ש-Stella תצטרך לראות את המסך שלך.",
+        "microphoneTitle": "לאפס את ההרשאה מיקרופון עבור Stella?",
+        "microphoneBody": "macOS ישכח את ההרשאה וישאל שוב בפעם הבאה ש-Stella תשתמש במיקרופון.",
+        "resetAndQuit": "איפוס ויציאה"
+      }
     },
     "power": {
       "description": "מונע מהמחשב להיכנס למצב שינה בזמן ש-Stella פתוחה.",
@@ -3197,6 +3221,22 @@
         "makeYourOwnAsk": "צור לי עותק משלי של „{title}”: {url}",
         "live": "התצוגה זמינה",
         "publicLink": "קישור ציבורי לתצוגה"
+      },
+      "driveTrash": {
+        "deleteForever": "מחיקה לצמיתות",
+        "deleteForeverFor": "מחיקת {name} לצמיתות",
+        "deleteConfirmTitle": "למחוק את „{name}” לצמיתות?",
+        "deleteConfirmBody": "הקובץ יוסר מ-Stella Drive לתמיד ולא ניתן יהיה לשחזר אותו.",
+        "empty": "ריקון",
+        "emptying": "מרוקן…",
+        "emptyConfirmTitle": "לרוקן את „נמחקו לאחרונה”?",
+        "emptyConfirmBody": "כל מה שכאן יוסר מ-Stella Drive לתמיד ולא ניתן יהיה לשחזר אותו.",
+        "emptyConfirm": "ריקון לצמיתות"
+      },
+      "viewer": {
+        "delete": "מחיקה",
+        "deleteConfirmTitle": "למחוק את „{name}”?",
+        "deleteConfirmBodyDrive": "הקובץ יעבור ל„נמחקו לאחרונה” ב-Stella Drive, ושם אפשר לשחזר אותו במשך {days} ימים."
       }
     },
     "models": {
@@ -4050,7 +4090,9 @@
         "wake": "מודיעה מיד",
         "act": "Stella פועלת מיד",
         "ignore": "לא מופיע בעמוד הזה",
-        "remove": "הסרת הכלל: {rule}"
+        "remove": "הסרת הכלל: {rule}",
+        "removeConfirmTitle": "להסיר את הכלל הזה?",
+        "removeConfirmBody": "Stella תפסיק לפעול לפי „{rule}”."
       },
       "tell": {
         "action": "לומר ל-Stella",

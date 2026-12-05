@@ -2157,7 +2157,9 @@
         "openSettings": "Otevřít Nastavení",
         "recoverDescription": "macOS se znovu nezeptá. Resetujte ho a znovu otevřete Stellu.",
         "recoverLabel": "Obnovit přístup k mikrofonu",
-        "reset": "Obnovit a restartovat"
+        "reset": "Obnovit a restartovat",
+        "confirmTitle": "Resetovat přístup k mikrofonu?",
+        "confirmBody": "macOS zapomene oprávnění Stelly k mikrofonu a Stella se ukončí. Znovu otevřete Stellu a požádá o mikrofon."
       },
       "speaker": {
         "empty": "Nebyly nalezeny žádné reproduktory.",
@@ -2400,7 +2402,20 @@
       "antigravityHint": "Využívá váš tarif Google",
       "antigravityOpened": "V prohlížeči se otevřela přihlašovací stránka Googlu. Přihlaste se tam a vložte kód, který se zobrazí.",
       "antigravityCode": "Vložte kód zobrazený Googlem",
-      "antigravityPreparing": "Připravuji Gemini…"
+      "antigravityPreparing": "Připravuji Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "Odhlásit se z {name} na tomto počítači?",
+        "signOutComputerBody": "Stella na tomto počítači přestane účet používat, dokud se znovu nepřihlásíte.",
+        "signOutCloudTitle": "Odhlásit se z {name} v cloudu?",
+        "signOutCloudBody": "Váš cloud přestane účet používat, dokud se znovu nepřihlásíte.",
+        "removeTitle": "Odebrat {name}?",
+        "removeBodyBoth": "Účet bude odhlášen a odebrán z tohoto počítače i z cloudu.",
+        "removeBodyComputer": "Účet bude odhlášen a odebrán z tohoto počítače.",
+        "removeBodyCloud": "Účet bude odhlášen a odebrán z cloudu.",
+        "removeClaudeBody": "Stella ho zapomene na všech vašich počítačích. Claude Code zůstane přihlášený na každém počítači.",
+        "removeClaudeBodyCloud": "Účet bude odhlášen z cloudu a Stella ho zapomene na všech vašich počítačích. Claude Code zůstane přihlášený na každém počítači.",
+        "removeSignedOutTitle": "Odebrat toto odhlášené přihlášení Claude Code?"
+      }
     },
     "engineModels": {
       "ariaLabel": "Modely {engine}",
@@ -2594,7 +2609,16 @@
         "description": "Dovolte Stelle vidět, co je na obrazovce.",
         "label": "Záznam obrazovky"
       },
-      "title": "Oprávnění"
+      "title": "Oprávnění",
+      "resetConfirm": {
+        "accessibilityTitle": "Resetovat Zpřístupnění pro Stellu?",
+        "accessibilityBody": "macOS oprávnění zapomene a Stella se ukončí. Znovu otevřete Stellu a opět zapněte Zpřístupnění.",
+        "screenTitle": "Resetovat Záznam obrazovky pro Stellu?",
+        "screenBody": "macOS oprávnění zapomene a zeptá se znovu, až Stella příště bude potřebovat vidět vaši obrazovku.",
+        "microphoneTitle": "Resetovat Mikrofon pro Stellu?",
+        "microphoneBody": "macOS oprávnění zapomene a zeptá se znovu, až Stella příště použije mikrofon.",
+        "resetAndQuit": "Resetovat a ukončit"
+      }
     },
     "power": {
       "description": "Zabrání počítači v přechodu do režimu spánku, když je Stella otevřená.",
@@ -3213,6 +3237,22 @@
         "makeYourOwnAsk": "Vytvoř mi vlastní kopii „{title}“: {url}",
         "live": "Zobrazení je dostupné",
         "publicLink": "Veřejný odkaz na zobrazení"
+      },
+      "driveTrash": {
+        "deleteForever": "Smazat natrvalo",
+        "deleteForeverFor": "Smazat {name} natrvalo",
+        "deleteConfirmTitle": "Smazat „{name}“ natrvalo?",
+        "deleteConfirmBody": "Bude ze Stella Drive odstraněn natrvalo a nepůjde obnovit.",
+        "empty": "Vysypat",
+        "emptying": "Vysypávání…",
+        "emptyConfirmTitle": "Vysypat Nedávno smazané?",
+        "emptyConfirmBody": "Vše, co tu je, bude ze Stella Drive odstraněno natrvalo a nepůjde to obnovit.",
+        "emptyConfirm": "Vysypat natrvalo"
+      },
+      "viewer": {
+        "delete": "Smazat",
+        "deleteConfirmTitle": "Smazat „{name}“?",
+        "deleteConfirmBodyDrive": "Přesune se do Nedávno smazaných ve Stella Drive, kde ho můžete {days} dní obnovit."
       }
     },
     "models": {
@@ -4104,7 +4144,9 @@
         "wake": "Dá vědět hned",
         "act": "Stella hned jedná",
         "ignore": "Na této stránce se nezobrazí",
-        "remove": "Odebrat pravidlo: {rule}"
+        "remove": "Odebrat pravidlo: {rule}",
+        "removeConfirmTitle": "Odebrat toto pravidlo?",
+        "removeConfirmBody": "Stella přestane dodržovat „{rule}“."
       },
       "tell": {
         "action": "Říct Stelle",

@@ -6,6 +6,7 @@ import { kindForPath } from "@/features/workspace-display/path-to-viewer";
 import { deleteFromDriveForever, restoreToDrive } from "@/features/cloud/drive-trash";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
 import { Button, ConfirmDialog, EmptyState, Icon, IconButton, Icons } from "../../kit";
+import { useT } from "@/shared/i18n";
 import { derive, look, mixOklch, useTokens, type Tokens, fontSize } from "../../theme";
 import { PreviewProblem } from "./preview-states";
 
@@ -53,6 +54,7 @@ const folderOf = (path: string): string => {
 /** One deleted file or folder: where it was, its size, and Restore or Delete forever (after a confirmation). */
 const TrashRow = memo(function TrashRow({ entry, now, last }: { entry: DriveTrashEntry; now: number; last: boolean }) {
   const tk = useTokens();
+  const t = useT();
   const l = trashLook(tk);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -92,9 +94,9 @@ const TrashRow = memo(function TrashRow({ entry, now, last }: { entry: DriveTras
         <Button id={`drive-trash-restore-${entry.id}`} size="sm" disabled={busy} onPress={restore}>
           Restore
         </Button>
-        <IconButton id={`drive-trash-forget-${entry.id}`} icon={Icons.stella.Trash2} label="Delete forever" size="sm" disabled={busy} onPress={() => setConfirming(true)} />
+        <IconButton id={`drive-trash-forget-${entry.id}`} icon={Icons.stella.Trash2} label={t("shell.display.driveTrash.deleteForeverFor", { name: entry.name })} title={t("shell.display.driveTrash.deleteForever")} size="sm" disabled={busy} onPress={() => setConfirming(true)} />
       </row>
-      <ConfirmDialog id={`drive-trash-confirm-${entry.id}`} open={confirming} onOpenChange={setConfirming} title={`Delete “${entry.name}” forever?`} body="It's removed from Stella Drive for good and can't be restored." confirmLabel="Delete forever" onConfirm={forget} />
+      <ConfirmDialog id={`drive-trash-confirm-${entry.id}`} open={confirming} onOpenChange={setConfirming} title={t("shell.display.driveTrash.deleteConfirmTitle", { name: entry.name })} body={t("shell.display.driveTrash.deleteConfirmBody")} confirmLabel={t("shell.display.driveTrash.deleteForever")} onConfirm={forget} />
     </row>
   );
 });
@@ -102,31 +104,27 @@ const TrashRow = memo(function TrashRow({ entry, now, last }: { entry: DriveTras
 /** Recently deleted in Stella Drive: what was deleted, restorable until it goes for good. */
 export const DriveTrashTabContent = () => {
   const tk = useTokens();
+  const t = useT();
   const { isCloudConversationReady } = useCloudConversationSession();
   const localOwner = useLocalOwnerMode();
   const view = useBackendView("drive.trash", isCloudConversationReady || localOwner ? TRASH_ARGS : "skip");
   const listing = view.value;
   const [now, setNow] = useState(() => Date.now());
-  const [emptyArmed, setEmptyArmed] = useState(false);
+  const [confirmEmpty, setConfirmEmpty] = useState(false);
   const [emptying, setEmptying] = useState(false);
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(tick);
   }, []);
-  useEffect(() => {
-    if (!emptyArmed) return;
-    const timer = setTimeout(() => setEmptyArmed(false), 4_000);
-    return () => clearTimeout(timer);
-  }, [emptyArmed]);
-  const emptyAll = useCallback(() => {
-    if (!emptyArmed) {
-      setEmptyArmed(true);
-      return;
-    }
+  // Runs only from the confirmation's "Empty permanently".
+  const emptyAll = useCallback(async () => {
     setEmptying(true);
-    setEmptyArmed(false);
-    void deleteFromDriveForever("all").finally(() => setEmptying(false));
-  }, [emptyArmed]);
+    try {
+      await deleteFromDriveForever("all");
+    } finally {
+      setEmptying(false);
+    }
+  }, []);
 
   const entries = listing?.entries ?? [];
   const header = (
@@ -142,10 +140,11 @@ export const DriveTrashTabContent = () => {
         </text>
       </col>
       {entries.length > 0 ? (
-        <Button id="drive-trash-empty" size="sm" variant="ghost" disabled={emptying} onPress={emptyAll}>
-          {emptying ? "Emptying…" : emptyArmed ? "Click again to empty" : "Empty"}
+        <Button id="drive-trash-empty" size="sm" variant="ghost" disabled={emptying} onPress={() => setConfirmEmpty(true)}>
+          {emptying ? t("shell.display.driveTrash.emptying") : t("shell.display.driveTrash.empty")}
         </Button>
       ) : null}
+      <ConfirmDialog id="drive-trash-empty-confirm" open={confirmEmpty} onOpenChange={setConfirmEmpty} title={t("shell.display.driveTrash.emptyConfirmTitle")} body={t("shell.display.driveTrash.emptyConfirmBody")} confirmLabel={t("shell.display.driveTrash.emptyConfirm")} onConfirm={emptyAll} />
     </row>
   );
 

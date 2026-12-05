@@ -2137,7 +2137,9 @@
         "openSettings": "Ayarları aç",
         "recoverDescription": "macOS tekrar sormayacak. Sıfırla, sonra Stella'yı yeniden aç.",
         "recoverLabel": "Mikrofon erişimini kurtar",
-        "reset": "Sıfırla ve yeniden başlat"
+        "reset": "Sıfırla ve yeniden başlat",
+        "confirmTitle": "Mikrofon erişimi sıfırlansın mı?",
+        "confirmBody": "macOS Stella'nın mikrofon iznini unutur ve Stella kapanır. Stella'yı yeniden aç, mikrofon için izin isteyecek."
       },
       "speaker": {
         "empty": "Hoparlör bulunamadı.",
@@ -2380,7 +2382,20 @@
       "antigravityHint": "Google planınızı kullanır",
       "antigravityOpened": "Google'ın oturum açma sayfası tarayıcınızda açıldı. Orada oturum açın, sonra gösterdiği kodu yapıştırın.",
       "antigravityCode": "Google'ın gösterdiği kodu yapıştırın",
-      "antigravityPreparing": "Gemini hazırlanıyor…"
+      "antigravityPreparing": "Gemini hazırlanıyor…",
+      "confirm": {
+        "signOutComputerTitle": "Bu bilgisayarda {name} hesabından çıkış yapılsın mı?",
+        "signOutComputerBody": "Bu bilgisayardaki Stella, yeniden giriş yapana kadar bu hesabı kullanmaz.",
+        "signOutCloudTitle": "Bulutta {name} hesabından çıkış yapılsın mı?",
+        "signOutCloudBody": "Bulutun, yeniden giriş yapana kadar bu hesabı kullanmaz.",
+        "removeTitle": "{name} kaldırılsın mı?",
+        "removeBodyBoth": "Hesaptan çıkış yapılır ve bu bilgisayardan ve buluttan kaldırılır.",
+        "removeBodyComputer": "Hesaptan çıkış yapılır ve bu bilgisayardan kaldırılır.",
+        "removeBodyCloud": "Hesaptan çıkış yapılır ve buluttan kaldırılır.",
+        "removeClaudeBody": "Stella onu tüm bilgisayarlarında unutur. Claude Code her bilgisayarda oturumu açık kalır.",
+        "removeClaudeBodyCloud": "Buluttan çıkış yapılır ve Stella onu tüm bilgisayarlarında unutur. Claude Code her bilgisayarda oturumu açık kalır.",
+        "removeSignedOutTitle": "Çıkış yapılmış bu Claude Code oturumu kaldırılsın mı?"
+      }
     },
     "engineModels": {
       "ariaLabel": "{engine} modelleri",
@@ -2574,7 +2589,16 @@
         "description": "Stella'nın ekranında ne olduğunu görmesine izin ver.",
         "label": "Ekran kaydı"
       },
-      "title": "İzinler"
+      "title": "İzinler",
+      "resetConfirm": {
+        "accessibilityTitle": "Stella için Erişilebilirlik sıfırlansın mı?",
+        "accessibilityBody": "macOS izni unutur ve Stella kapanır. Stella'yı yeniden aç, sonra Erişilebilirlik iznini tekrar aç.",
+        "screenTitle": "Stella için Ekran kaydı sıfırlansın mı?",
+        "screenBody": "macOS izni unutur ve Stella ekranını bir sonraki görmesi gerektiğinde yeniden sorar.",
+        "microphoneTitle": "Stella için Mikrofon sıfırlansın mı?",
+        "microphoneBody": "macOS izni unutur ve Stella mikrofonu bir sonraki kullandığında yeniden sorar.",
+        "resetAndQuit": "Sıfırla ve çık"
+      }
     },
     "power": {
       "description": "Stella açıkken bilgisayarınızın uyku moduna geçmesini engeller.",
@@ -3181,6 +3205,22 @@
         "makeYourOwnAsk": "Bana “{title}” için kendi kopyamı yap: {url}",
         "live": "Görünüm yayında",
         "publicLink": "Görünümün herkese açık bağlantısı"
+      },
+      "driveTrash": {
+        "deleteForever": "Kalıcı olarak sil",
+        "deleteForeverFor": "{name} kalıcı olarak sil",
+        "deleteConfirmTitle": "“{name}” kalıcı olarak silinsin mi?",
+        "deleteConfirmBody": "Stella Drive'dan kalıcı olarak kaldırılır ve geri yüklenemez.",
+        "empty": "Boşalt",
+        "emptying": "Boşaltılıyor…",
+        "emptyConfirmTitle": "Son silinenler boşaltılsın mı?",
+        "emptyConfirmBody": "Buradaki her şey Stella Drive'dan kalıcı olarak kaldırılır ve geri yüklenemez.",
+        "emptyConfirm": "Kalıcı olarak boşalt"
+      },
+      "viewer": {
+        "delete": "Sil",
+        "deleteConfirmTitle": "“{name}” silinsin mi?",
+        "deleteConfirmBodyDrive": "Stella Drive'daki Son silinenler'e taşınır; orada {days} gün boyunca geri yükleyebilirsin."
       }
     },
     "models": {
@@ -3996,7 +4036,9 @@
         "wake": "Hemen haber verir",
         "act": "Stella hemen harekete geçer",
         "ignore": "Bu sayfada yer almaz",
-        "remove": "Kuralı kaldır: {rule}"
+        "remove": "Kuralı kaldır: {rule}",
+        "removeConfirmTitle": "Bu kural kaldırılsın mı?",
+        "removeConfirmBody": "Stella artık “{rule}” kuralını uygulamaz."
       },
       "tell": {
         "action": "Stella'ya söyle",

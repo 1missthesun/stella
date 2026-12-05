@@ -2127,7 +2127,9 @@
         "openSettings": "Mở Cài đặt",
         "recoverDescription": "macOS sẽ không hỏi lại. Hãy đặt lại rồi mở lại Stella.",
         "recoverLabel": "Khôi phục quyền truy cập micrô",
-        "reset": "Đặt lại & khởi động lại"
+        "reset": "Đặt lại & khởi động lại",
+        "confirmTitle": "Đặt lại quyền truy cập micrô?",
+        "confirmBody": "macOS quên quyền micrô của Stella và Stella sẽ thoát. Mở lại Stella và nó sẽ xin quyền dùng micrô."
       },
       "speaker": {
         "empty": "Không tìm thấy loa.",
@@ -2370,7 +2372,20 @@
       "antigravityHint": "Dùng gói Google của bạn",
       "antigravityOpened": "Trang đăng nhập của Google đã mở trong trình duyệt. Hãy đăng nhập ở đó rồi dán mã hiển thị.",
       "antigravityCode": "Dán mã Google hiển thị",
-      "antigravityPreparing": "Đang chuẩn bị Gemini…"
+      "antigravityPreparing": "Đang chuẩn bị Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "Đăng xuất {name} trên máy tính này?",
+        "signOutComputerBody": "Stella trên máy tính này ngừng dùng tài khoản cho đến khi bạn đăng nhập lại.",
+        "signOutCloudTitle": "Đăng xuất {name} trên đám mây?",
+        "signOutCloudBody": "Đám mây của bạn ngừng dùng tài khoản cho đến khi bạn đăng nhập lại.",
+        "removeTitle": "Gỡ {name}?",
+        "removeBodyBoth": "Tài khoản bị đăng xuất và gỡ khỏi máy tính này và đám mây.",
+        "removeBodyComputer": "Tài khoản bị đăng xuất và gỡ khỏi máy tính này.",
+        "removeBodyCloud": "Tài khoản bị đăng xuất và gỡ khỏi đám mây.",
+        "removeClaudeBody": "Stella quên tài khoản này trên mọi máy tính của bạn. Claude Code vẫn đăng nhập trên từng máy tính.",
+        "removeClaudeBodyCloud": "Tài khoản bị đăng xuất khỏi đám mây và Stella quên nó trên mọi máy tính của bạn. Claude Code vẫn đăng nhập trên từng máy tính.",
+        "removeSignedOutTitle": "Gỡ lần đăng nhập Claude Code đã đăng xuất này?"
+      }
     },
     "engineModels": {
       "ariaLabel": "Mô hình {engine}",
@@ -2564,7 +2579,16 @@
         "description": "Cho phép Stella xem nội dung trên màn hình của bạn.",
         "label": "Quay màn hình"
       },
-      "title": "Quyền"
+      "title": "Quyền",
+      "resetConfirm": {
+        "accessibilityTitle": "Đặt lại Trợ năng cho Stella?",
+        "accessibilityBody": "macOS quên quyền và Stella sẽ thoát. Mở lại Stella rồi bật lại Trợ năng.",
+        "screenTitle": "Đặt lại Quay màn hình cho Stella?",
+        "screenBody": "macOS quên quyền và sẽ hỏi lại vào lần tới Stella cần xem màn hình của bạn.",
+        "microphoneTitle": "Đặt lại Micrô cho Stella?",
+        "microphoneBody": "macOS quên quyền và sẽ hỏi lại vào lần tới Stella dùng micrô.",
+        "resetAndQuit": "Đặt lại và thoát"
+      }
     },
     "power": {
       "description": "Ngăn máy tính của bạn vào chế độ ngủ khi Stella đang mở.",
@@ -3163,6 +3187,22 @@
         "makeYourOwnAsk": "Tạo cho tôi bản sao riêng của “{title}”: {url}",
         "live": "Chế độ xem đang hoạt động",
         "publicLink": "Liên kết công khai của chế độ xem"
+      },
+      "driveTrash": {
+        "deleteForever": "Xóa vĩnh viễn",
+        "deleteForeverFor": "Xóa vĩnh viễn {name}",
+        "deleteConfirmTitle": "Xóa vĩnh viễn “{name}”?",
+        "deleteConfirmBody": "Mục này bị xóa khỏi Stella Drive vĩnh viễn và không thể khôi phục.",
+        "empty": "Dọn sạch",
+        "emptying": "Đang dọn…",
+        "emptyConfirmTitle": "Dọn sạch Đã xóa gần đây?",
+        "emptyConfirmBody": "Mọi thứ ở đây sẽ bị xóa khỏi Stella Drive vĩnh viễn và không thể khôi phục.",
+        "emptyConfirm": "Dọn sạch vĩnh viễn"
+      },
+      "viewer": {
+        "delete": "Xóa",
+        "deleteConfirmTitle": "Xóa “{name}”?",
+        "deleteConfirmBodyDrive": "Mục này chuyển vào Đã xóa gần đây trong Stella Drive, nơi bạn có thể khôi phục trong {days} ngày."
       }
     },
     "models": {
@@ -3940,7 +3980,9 @@
         "wake": "Báo bạn ngay",
         "act": "Stella xử lý ngay",
         "ignore": "Không đưa vào trang này",
-        "remove": "Xóa quy tắc: {rule}"
+        "remove": "Xóa quy tắc: {rule}",
+        "removeConfirmTitle": "Gỡ quy tắc này?",
+        "removeConfirmBody": "Stella sẽ ngừng làm theo “{rule}”."
       },
       "tell": {
         "action": "Nói với Stella",

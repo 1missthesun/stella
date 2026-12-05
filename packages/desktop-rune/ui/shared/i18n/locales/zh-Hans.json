@@ -2127,7 +2127,9 @@
         "openSettings": "打开设置",
         "recoverDescription": "macOS 不会再次询问。请重置后重新打开 Stella。",
         "recoverLabel": "恢复麦克风访问权限",
-        "reset": "重置并重启"
+        "reset": "重置并重启",
+        "confirmTitle": "要重置麦克风访问权限吗？",
+        "confirmBody": "macOS 会忘记 Stella 的麦克风权限，Stella 将退出。重新打开 Stella 后，它会请求使用麦克风。"
       },
       "speaker": {
         "empty": "未找到扬声器。",
@@ -2370,7 +2372,20 @@
       "antigravityHint": "使用你的 Google 方案",
       "antigravityOpened": "Google 登录页面已在浏览器中打开。请在那里登录，然后粘贴显示的代码。",
       "antigravityCode": "粘贴 Google 显示的代码",
-      "antigravityPreparing": "正在准备 Gemini…"
+      "antigravityPreparing": "正在准备 Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "要在这台电脑上退出 {name} 吗？",
+        "signOutComputerBody": "这台电脑上的 Stella 将停止使用该账号，直到你再次登录。",
+        "signOutCloudTitle": "要在云端退出 {name} 吗？",
+        "signOutCloudBody": "你的云端将停止使用该账号，直到你再次登录。",
+        "removeTitle": "要移除 {name} 吗？",
+        "removeBodyBoth": "该账号会退出登录，并从这台电脑和云端移除。",
+        "removeBodyComputer": "该账号会退出登录，并从这台电脑移除。",
+        "removeBodyCloud": "该账号会退出登录，并从云端移除。",
+        "removeClaudeBody": "Stella 会在你所有的电脑上忘记该账号。每台电脑上的 Claude Code 仍保持登录。",
+        "removeClaudeBodyCloud": "该账号会在云端退出登录，Stella 会在你所有的电脑上忘记它。每台电脑上的 Claude Code 仍保持登录。",
+        "removeSignedOutTitle": "要移除这个已退出的 Claude Code 登录吗？"
+      }
     },
     "engineModels": {
       "ariaLabel": "{engine} 模型",
@@ -2564,7 +2579,16 @@
         "description": "让 Stella 查看你屏幕上的内容。",
         "label": "屏幕录制"
       },
-      "title": "权限"
+      "title": "权限",
+      "resetConfirm": {
+        "accessibilityTitle": "要为 Stella 重置辅助功能吗？",
+        "accessibilityBody": "macOS 会忘记该权限，Stella 将退出。请重新打开 Stella，然后再次开启辅助功能。",
+        "screenTitle": "要为 Stella 重置屏幕录制吗？",
+        "screenBody": "macOS 会忘记该权限，下次 Stella 需要查看你的屏幕时会再次询问。",
+        "microphoneTitle": "要为 Stella 重置麦克风吗？",
+        "microphoneBody": "macOS 会忘记该权限，下次 Stella 使用麦克风时会再次询问。",
+        "resetAndQuit": "重置并退出"
+      }
     },
     "power": {
       "description": "在 Stella 打开时阻止电脑进入睡眠。",
@@ -3163,6 +3187,22 @@
         "makeYourOwnAsk": "帮我做一份“{title}”的副本：{url}",
         "live": "视图已上线",
         "publicLink": "视图公开链接"
+      },
+      "driveTrash": {
+        "deleteForever": "永久删除",
+        "deleteForeverFor": "永久删除 {name}",
+        "deleteConfirmTitle": "要永久删除“{name}”吗？",
+        "deleteConfirmBody": "它会从 Stella Drive 中彻底移除，无法恢复。",
+        "empty": "清空",
+        "emptying": "正在清空…",
+        "emptyConfirmTitle": "要清空“最近删除”吗？",
+        "emptyConfirmBody": "这里的所有内容都会从 Stella Drive 中彻底移除，无法恢复。",
+        "emptyConfirm": "永久清空"
+      },
+      "viewer": {
+        "delete": "删除",
+        "deleteConfirmTitle": "要删除“{name}”吗？",
+        "deleteConfirmBodyDrive": "它会进入 Stella Drive 的“最近删除”，{days} 天内可以恢复。"
       }
     },
     "models": {
@@ -3940,7 +3980,9 @@
         "wake": "立即通知你",
         "act": "Stella 立即处理",
         "ignore": "不显示在此页面",
-        "remove": "移除规则：{rule}"
+        "remove": "移除规则：{rule}",
+        "removeConfirmTitle": "要移除这条规则吗？",
+        "removeConfirmBody": "Stella 将不再遵循“{rule}”。"
       },
       "tell": {
         "action": "告诉 Stella",

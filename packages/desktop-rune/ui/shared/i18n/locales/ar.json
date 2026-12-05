@@ -2177,7 +2177,9 @@
         "openSettings": "فتح الإعدادات",
         "recoverDescription": "لن يسأل macOS مرة أخرى. أعد تعيينه ثم أعد فتح Stella.",
         "recoverLabel": "استعادة الوصول إلى الميكروفون",
-        "reset": "إعادة التعيين وإعادة التشغيل"
+        "reset": "إعادة التعيين وإعادة التشغيل",
+        "confirmTitle": "إعادة تعيين الوصول إلى الميكروفون؟",
+        "confirmBody": "ينسى macOS إذن الميكروفون لـ Stella وتُغلق Stella. افتح Stella مجددًا وستطلب الميكروفون."
       },
       "speaker": {
         "empty": "لم يُعثر على مكبّرات صوت.",
@@ -2420,7 +2422,20 @@
       "antigravityHint": "يستخدم خطة Google الخاصة بك",
       "antigravityOpened": "فُتحت صفحة تسجيل الدخول من Google في متصفحك. سجّل الدخول هناك، ثم الصق الرمز الذي يظهر لك.",
       "antigravityCode": "الصق الرمز الذي تعرضه Google",
-      "antigravityPreparing": "جارٍ تجهيز Gemini…"
+      "antigravityPreparing": "جارٍ تجهيز Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "تسجيل الخروج من {name} على هذا الكمبيوتر؟",
+        "signOutComputerBody": "تتوقف Stella على هذا الكمبيوتر عن استخدامه حتى تسجّل الدخول مجددًا.",
+        "signOutCloudTitle": "تسجيل الخروج من {name} في السحابة؟",
+        "signOutCloudBody": "تتوقف سحابتك عن استخدامه حتى تسجّل الدخول مجددًا.",
+        "removeTitle": "إزالة {name}؟",
+        "removeBodyBoth": "يُسجَّل خروجه ويُزال من هذا الكمبيوتر ومن السحابة.",
+        "removeBodyComputer": "يُسجَّل خروجه ويُزال من هذا الكمبيوتر.",
+        "removeBodyCloud": "يُسجَّل خروجه ويُزال من السحابة.",
+        "removeClaudeBody": "تنساه Stella على كل أجهزة الكمبيوتر لديك. يبقى Claude Code مسجّل الدخول على كل كمبيوتر.",
+        "removeClaudeBodyCloud": "يُسجَّل خروجه من السحابة وتنساه Stella على كل أجهزة الكمبيوتر لديك. يبقى Claude Code مسجّل الدخول على كل كمبيوتر.",
+        "removeSignedOutTitle": "إزالة تسجيل دخول Claude Code هذا الذي تم الخروج منه؟"
+      }
     },
     "engineModels": {
       "ariaLabel": "نماذج {engine}",
@@ -2614,7 +2629,16 @@
         "description": "اسمح لـ Stella برؤية ما على شاشتك.",
         "label": "تسجيل الشاشة"
       },
-      "title": "الأذونات"
+      "title": "الأذونات",
+      "resetConfirm": {
+        "accessibilityTitle": "إعادة تعيين إذن إمكانية الوصول لـ Stella؟",
+        "accessibilityBody": "ينسى macOS الإذن وتُغلق Stella. افتح Stella مجددًا، ثم فعّل إمكانية الوصول من جديد.",
+        "screenTitle": "إعادة تعيين إذن تسجيل الشاشة لـ Stella؟",
+        "screenBody": "ينسى macOS الإذن ويطلبه مجددًا في المرة القادمة التي تحتاج فيها Stella إلى رؤية شاشتك.",
+        "microphoneTitle": "إعادة تعيين إذن الميكروفون لـ Stella؟",
+        "microphoneBody": "ينسى macOS الإذن ويطلبه مجددًا في المرة القادمة التي تستخدم فيها Stella الميكروفون.",
+        "resetAndQuit": "إعادة التعيين والإنهاء"
+      }
     },
     "power": {
       "description": "منع الكمبيوتر من الدخول في وضع السكون أثناء فتح Stella.",
@@ -3245,6 +3269,22 @@
         "makeYourOwnAsk": "أنشئ لي نسختي الخاصة من «{title}»: {url}",
         "live": "العرض متاح الآن",
         "publicLink": "رابط عام للعرض"
+      },
+      "driveTrash": {
+        "deleteForever": "حذف نهائي",
+        "deleteForeverFor": "حذف {name} نهائيًا",
+        "deleteConfirmTitle": "حذف «{name}» نهائيًا؟",
+        "deleteConfirmBody": "سيُزال من Stella Drive نهائيًا ولا يمكن استعادته.",
+        "empty": "إفراغ",
+        "emptying": "جارٍ الإفراغ…",
+        "emptyConfirmTitle": "إفراغ المحذوفة مؤخرًا؟",
+        "emptyConfirmBody": "كل ما هنا سيُزال من Stella Drive نهائيًا ولا يمكن استعادته.",
+        "emptyConfirm": "إفراغ نهائيًا"
+      },
+      "viewer": {
+        "delete": "حذف",
+        "deleteConfirmTitle": "حذف «{name}»؟",
+        "deleteConfirmBodyDrive": "ينتقل إلى المحذوفة مؤخرًا في Stella Drive، حيث يمكنك استعادته لمدة {days} يومًا."
       }
     },
     "models": {
@@ -4212,7 +4252,9 @@
         "wake": "تخبرك فورًا",
         "act": "تتصرف Stella فورًا",
         "ignore": "لا يظهر في هذه الصفحة",
-        "remove": "إزالة القاعدة: {rule}"
+        "remove": "إزالة القاعدة: {rule}",
+        "removeConfirmTitle": "إزالة هذه القاعدة؟",
+        "removeConfirmBody": "ستتوقف Stella عن اتباع «{rule}»."
       },
       "tell": {
         "action": "أخبر Stella",

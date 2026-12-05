@@ -2137,7 +2137,9 @@
         "openSettings": "Avaa Asetukset",
         "recoverDescription": "macOS ei kysy uudelleen. Nollaa se ja avaa Stella uudelleen.",
         "recoverLabel": "Palauta mikrofonin käyttöoikeus",
-        "reset": "Nollaa ja käynnistä uudelleen"
+        "reset": "Nollaa ja käynnistä uudelleen",
+        "confirmTitle": "Nollataanko mikrofonin käyttöoikeus?",
+        "confirmBody": "macOS unohtaa Stellan mikrofoniluvan ja Stella sulkeutuu. Avaa Stella uudelleen, niin se pyytää mikrofonia."
       },
       "speaker": {
         "empty": "Kaiuttimia ei löytynyt.",
@@ -2380,7 +2382,20 @@
       "antigravityHint": "Käyttää Google-tilaustasi",
       "antigravityOpened": "Googlen kirjautumissivu avautui selaimeesi. Kirjaudu siellä sisään ja liitä sitten sen näyttämä koodi.",
       "antigravityCode": "Liitä Googlen näyttämä koodi",
-      "antigravityPreparing": "Gemini valmistellaan…"
+      "antigravityPreparing": "Gemini valmistellaan…",
+      "confirm": {
+        "signOutComputerTitle": "Kirjaudutaanko ulos tilistä {name} tällä tietokoneella?",
+        "signOutComputerBody": "Stella tällä tietokoneella lakkaa käyttämästä tiliä, kunnes kirjaudut uudelleen.",
+        "signOutCloudTitle": "Kirjaudutaanko ulos tilistä {name} pilvessä?",
+        "signOutCloudBody": "Pilvesi lakkaa käyttämästä tiliä, kunnes kirjaudut uudelleen.",
+        "removeTitle": "Poistetaanko {name}?",
+        "removeBodyBoth": "Tili kirjataan ulos ja poistetaan tältä tietokoneelta ja pilvestä.",
+        "removeBodyComputer": "Tili kirjataan ulos ja poistetaan tältä tietokoneelta.",
+        "removeBodyCloud": "Tili kirjataan ulos ja poistetaan pilvestä.",
+        "removeClaudeBody": "Stella unohtaa tilin kaikilla tietokoneillasi. Claude Code pysyy kirjautuneena jokaisella tietokoneella.",
+        "removeClaudeBodyCloud": "Tili kirjataan ulos pilvestä, ja Stella unohtaa sen kaikilla tietokoneillasi. Claude Code pysyy kirjautuneena jokaisella tietokoneella.",
+        "removeSignedOutTitle": "Poistetaanko tämä uloskirjattu Claude Code -kirjautuminen?"
+      }
     },
     "engineModels": {
       "ariaLabel": "Mallit: {engine}",
@@ -2574,7 +2589,16 @@
         "description": "Anna Stellan nähdä, mitä näytölläsi on.",
         "label": "Näytön tallennus"
       },
-      "title": "Käyttöoikeudet"
+      "title": "Käyttöoikeudet",
+      "resetConfirm": {
+        "accessibilityTitle": "Nollataanko Saavutettavuus Stellalle?",
+        "accessibilityBody": "macOS unohtaa luvan ja Stella sulkeutuu. Avaa Stella uudelleen ja ota Saavutettavuus taas käyttöön.",
+        "screenTitle": "Nollataanko Näytön tallennus Stellalle?",
+        "screenBody": "macOS unohtaa luvan ja kysyy sitä uudelleen, kun Stella seuraavan kerran tarvitsee nähdä näyttösi.",
+        "microphoneTitle": "Nollataanko Mikrofoni Stellalle?",
+        "microphoneBody": "macOS unohtaa luvan ja kysyy sitä uudelleen, kun Stella seuraavan kerran käyttää mikrofonia.",
+        "resetAndQuit": "Nollaa ja lopeta"
+      }
     },
     "power": {
       "description": "Estää tietokonetta siirtymästä lepotilaan, kun Stella on auki.",
@@ -3181,6 +3205,22 @@
         "makeYourOwnAsk": "Tee minulle oma kopio: ”{title}” {url}",
         "live": "Näkymä on julkaistu",
         "publicLink": "Näkymän julkinen linkki"
+      },
+      "driveTrash": {
+        "deleteForever": "Poista pysyvästi",
+        "deleteForeverFor": "Poista {name} pysyvästi",
+        "deleteConfirmTitle": "Poistetaanko ”{name}” pysyvästi?",
+        "deleteConfirmBody": "Se poistetaan Stella Drivesta lopullisesti, eikä sitä voi palauttaa.",
+        "empty": "Tyhjennä",
+        "emptying": "Tyhjennetään…",
+        "emptyConfirmTitle": "Tyhjennetäänkö Äskettäin poistetut?",
+        "emptyConfirmBody": "Kaikki täällä poistetaan Stella Drivesta lopullisesti, eikä niitä voi palauttaa.",
+        "emptyConfirm": "Tyhjennä pysyvästi"
+      },
+      "viewer": {
+        "delete": "Poista",
+        "deleteConfirmTitle": "Poistetaanko ”{name}”?",
+        "deleteConfirmBodyDrive": "Se siirtyy Stella Driven Äskettäin poistetut -kansioon, josta voit palauttaa sen {days} päivän ajan."
       }
     },
     "models": {
@@ -3996,7 +4036,9 @@
         "wake": "Kertoo heti",
         "act": "Stella toimii heti",
         "ignore": "Ei näy tällä sivulla",
-        "remove": "Poista sääntö: {rule}"
+        "remove": "Poista sääntö: {rule}",
+        "removeConfirmTitle": "Poistetaanko tämä sääntö?",
+        "removeConfirmBody": "Stella lakkaa noudattamasta sääntöä ”{rule}”."
       },
       "tell": {
         "action": "Kerro Stellalle",

@@ -2147,7 +2147,9 @@
         "openSettings": "Deschide Setări",
         "recoverDescription": "macOS nu va mai întreba. Reseteaz-o, apoi redeschide Stella.",
         "recoverLabel": "Recuperează accesul la microfon",
-        "reset": "Resetează și repornește"
+        "reset": "Resetează și repornește",
+        "confirmTitle": "Resetezi accesul la microfon?",
+        "confirmBody": "macOS uită permisiunea Stellei pentru microfon și Stella se închide. Deschide din nou Stella și îți va cere microfonul."
       },
       "speaker": {
         "empty": "Nu s-au găsit difuzoare.",
@@ -2390,7 +2392,20 @@
       "antigravityHint": "Folosește abonamentul tău Google",
       "antigravityOpened": "Pagina de conectare Google s-a deschis în browser. Conectează-te acolo, apoi lipește codul afișat.",
       "antigravityCode": "Lipește codul afișat de Google",
-      "antigravityPreparing": "Se pregătește Gemini…"
+      "antigravityPreparing": "Se pregătește Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "Te deconectezi de la {name} pe acest computer?",
+        "signOutComputerBody": "Stella de pe acest computer nu-l mai folosește până te conectezi din nou.",
+        "signOutCloudTitle": "Te deconectezi de la {name} în cloud?",
+        "signOutCloudBody": "Cloudul tău nu-l mai folosește până te conectezi din nou.",
+        "removeTitle": "Elimini {name}?",
+        "removeBodyBoth": "Contul este deconectat și eliminat de pe acest computer și din cloud.",
+        "removeBodyComputer": "Contul este deconectat și eliminat de pe acest computer.",
+        "removeBodyCloud": "Contul este deconectat și eliminat din cloud.",
+        "removeClaudeBody": "Stella îl uită pe toate computerele tale. Claude Code rămâne conectat pe fiecare computer.",
+        "removeClaudeBodyCloud": "Contul este deconectat din cloud, iar Stella îl uită pe toate computerele tale. Claude Code rămâne conectat pe fiecare computer.",
+        "removeSignedOutTitle": "Elimini această conectare Claude Code deconectată?"
+      }
     },
     "engineModels": {
       "ariaLabel": "Modele {engine}",
@@ -2584,7 +2599,16 @@
         "description": "Permite-i Stellei să vadă ce e pe ecran.",
         "label": "Captură de ecran"
       },
-      "title": "Permisiuni"
+      "title": "Permisiuni",
+      "resetConfirm": {
+        "accessibilityTitle": "Resetezi Accesibilitate pentru Stella?",
+        "accessibilityBody": "macOS uită permisiunea și Stella se închide. Deschide din nou Stella, apoi reactivează Accesibilitate.",
+        "screenTitle": "Resetezi Captură de ecran pentru Stella?",
+        "screenBody": "macOS uită permisiunea și o cere din nou data viitoare când Stella trebuie să-ți vadă ecranul.",
+        "microphoneTitle": "Resetezi Microfon pentru Stella?",
+        "microphoneBody": "macOS uită permisiunea și o cere din nou data viitoare când Stella folosește microfonul.",
+        "resetAndQuit": "Resetează și închide"
+      }
     },
     "power": {
       "description": "Împiedică computerul să intre în repaus cât timp Stella este deschisă.",
@@ -3197,6 +3221,22 @@
         "makeYourOwnAsk": "Fă-mi propria copie a „{title}”: {url}",
         "live": "Vizualizarea este publică",
         "publicLink": "Link public al vizualizării"
+      },
+      "driveTrash": {
+        "deleteForever": "Șterge definitiv",
+        "deleteForeverFor": "Șterge definitiv {name}",
+        "deleteConfirmTitle": "Ștergi definitiv „{name}”?",
+        "deleteConfirmBody": "Este eliminat definitiv din Stella Drive și nu poate fi restaurat.",
+        "empty": "Golește",
+        "emptying": "Se golește…",
+        "emptyConfirmTitle": "Golești Șterse recent?",
+        "emptyConfirmBody": "Tot ce e aici este eliminat definitiv din Stella Drive și nu poate fi restaurat.",
+        "emptyConfirm": "Golește definitiv"
+      },
+      "viewer": {
+        "delete": "Șterge",
+        "deleteConfirmTitle": "Ștergi „{name}”?",
+        "deleteConfirmBodyDrive": "Ajunge în Șterse recent din Stella Drive, unde îl poți restaura timp de {days} zile."
       }
     },
     "models": {
@@ -4050,7 +4090,9 @@
         "wake": "Te anunță imediat",
         "act": "Stella acționează imediat",
         "ignore": "Nu apare pe această pagină",
-        "remove": "Elimină regula: {rule}"
+        "remove": "Elimină regula: {rule}",
+        "removeConfirmTitle": "Elimini această regulă?",
+        "removeConfirmBody": "Stella nu mai urmează „{rule}”."
       },
       "tell": {
         "action": "Spune-i Stellei",

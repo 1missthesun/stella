@@ -2147,7 +2147,9 @@
         "openSettings": "Abrir Ajustes",
         "recoverDescription": "O macOS não vai perguntar de novo. Redefina e reabra a Stella.",
         "recoverLabel": "Recuperar o acesso ao microfone",
-        "reset": "Redefinir e reiniciar"
+        "reset": "Redefinir e reiniciar",
+        "confirmTitle": "Redefinir o acesso ao microfone?",
+        "confirmBody": "O macOS esquece a permissão de microfone da Stella e a Stella fecha. Abra a Stella de novo e ela pedirá o microfone."
       },
       "speaker": {
         "empty": "Nenhum alto-falante encontrado.",
@@ -2390,7 +2392,20 @@
       "antigravityHint": "Usa o seu plano Google",
       "antigravityOpened": "A página de login do Google abriu no seu navegador. Entre por lá e depois cole o código que aparecer.",
       "antigravityCode": "Cole o código mostrado pelo Google",
-      "antigravityPreparing": "Preparando o Gemini…"
+      "antigravityPreparing": "Preparando o Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "Sair de {name} neste computador?",
+        "signOutComputerBody": "A Stella neste computador deixa de usá-la até você entrar de novo.",
+        "signOutCloudTitle": "Sair de {name} na nuvem?",
+        "signOutCloudBody": "Sua nuvem deixa de usá-la até você entrar de novo.",
+        "removeTitle": "Remover {name}?",
+        "removeBodyBoth": "A conta é desconectada e removida deste computador e da nuvem.",
+        "removeBodyComputer": "A conta é desconectada e removida deste computador.",
+        "removeBodyCloud": "A conta é desconectada e removida da nuvem.",
+        "removeClaudeBody": "A Stella a esquece em todos os seus computadores. O Claude Code continua conectado em cada computador.",
+        "removeClaudeBodyCloud": "A conta é desconectada da nuvem e a Stella a esquece em todos os seus computadores. O Claude Code continua conectado em cada computador.",
+        "removeSignedOutTitle": "Remover este login do Claude Code desconectado?"
+      }
     },
     "engineModels": {
       "ariaLabel": "Modelos da {engine}",
@@ -2584,7 +2599,16 @@
         "description": "Deixe a Stella ver o que está na sua tela.",
         "label": "Captura de tela"
       },
-      "title": "Permissões"
+      "title": "Permissões",
+      "resetConfirm": {
+        "accessibilityTitle": "Redefinir Acessibilidade para a Stella?",
+        "accessibilityBody": "O macOS esquece a permissão e a Stella fecha. Abra a Stella de novo e ative Acessibilidade outra vez.",
+        "screenTitle": "Redefinir Captura de tela para a Stella?",
+        "screenBody": "O macOS esquece a permissão e pede de novo na próxima vez que a Stella precisar ver sua tela.",
+        "microphoneTitle": "Redefinir Microfone para a Stella?",
+        "microphoneBody": "O macOS esquece a permissão e pede de novo na próxima vez que a Stella usar o microfone.",
+        "resetAndQuit": "Redefinir e sair"
+      }
     },
     "power": {
       "description": "Impede que o computador entre em suspensão enquanto a Stella está aberta.",
@@ -3197,6 +3221,22 @@
         "makeYourOwnAsk": "Faça minha própria cópia de “{title}”: {url}",
         "live": "A visualização está no ar",
         "publicLink": "Link público da visualização"
+      },
+      "driveTrash": {
+        "deleteForever": "Apagar para sempre",
+        "deleteForeverFor": "Apagar {name} para sempre",
+        "deleteConfirmTitle": "Apagar “{name}” para sempre?",
+        "deleteConfirmBody": "É removido do Stella Drive para sempre e não pode ser restaurado.",
+        "empty": "Esvaziar",
+        "emptying": "Esvaziando…",
+        "emptyConfirmTitle": "Esvaziar Apagados recentemente?",
+        "emptyConfirmBody": "Tudo aqui é removido do Stella Drive para sempre e não pode ser restaurado.",
+        "emptyConfirm": "Esvaziar para sempre"
+      },
+      "viewer": {
+        "delete": "Apagar",
+        "deleteConfirmTitle": "Apagar “{name}”?",
+        "deleteConfirmBodyDrive": "Vai para Apagados recentemente no Stella Drive, onde você pode restaurá-lo por {days} dias."
       }
     },
     "models": {
@@ -4050,7 +4090,9 @@
         "wake": "Avisa você na hora",
         "act": "A Stella age na hora",
         "ignore": "Fica fora desta página",
-        "remove": "Remover a regra: {rule}"
+        "remove": "Remover a regra: {rule}",
+        "removeConfirmTitle": "Remover esta regra?",
+        "removeConfirmBody": "A Stella deixa de seguir “{rule}”."
       },
       "tell": {
         "action": "Dizer à Stella",

@@ -2147,7 +2147,9 @@
         "openSettings": "Ouvrir les Réglages",
         "recoverDescription": "macOS ne redemandera pas. Réinitialisez-la, puis rouvrez Stella.",
         "recoverLabel": "Récupérer l'accès au microphone",
-        "reset": "Réinitialiser et redémarrer"
+        "reset": "Réinitialiser et redémarrer",
+        "confirmTitle": "Réinitialiser l'accès au micro ?",
+        "confirmBody": "macOS oublie l'autorisation micro de Stella et Stella se ferme. Rouvrez Stella et elle redemandera le micro."
       },
       "speaker": {
         "empty": "Aucun haut-parleur trouvé.",
@@ -2390,7 +2392,20 @@
       "antigravityHint": "Utilise votre forfait Google",
       "antigravityOpened": "La page de connexion de Google s’est ouverte dans votre navigateur. Connectez-vous, puis collez le code affiché.",
       "antigravityCode": "Collez le code affiché par Google",
-      "antigravityPreparing": "Préparation de Gemini…"
+      "antigravityPreparing": "Préparation de Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "Se déconnecter de {name} sur cet ordinateur ?",
+        "signOutComputerBody": "Stella sur cet ordinateur cesse de l'utiliser jusqu'à ce que vous vous reconnectiez.",
+        "signOutCloudTitle": "Se déconnecter de {name} dans le cloud ?",
+        "signOutCloudBody": "Votre cloud cesse de l'utiliser jusqu'à ce que vous vous reconnectiez.",
+        "removeTitle": "Supprimer {name} ?",
+        "removeBodyBoth": "Le compte est déconnecté et retiré de cet ordinateur et du cloud.",
+        "removeBodyComputer": "Le compte est déconnecté et retiré de cet ordinateur.",
+        "removeBodyCloud": "Le compte est déconnecté et retiré du cloud.",
+        "removeClaudeBody": "Stella l'oublie sur tous vos ordinateurs. Claude Code reste connecté sur chaque ordinateur.",
+        "removeClaudeBodyCloud": "Le compte est déconnecté du cloud et Stella l'oublie sur tous vos ordinateurs. Claude Code reste connecté sur chaque ordinateur.",
+        "removeSignedOutTitle": "Supprimer cette connexion Claude Code déconnectée ?"
+      }
     },
     "engineModels": {
       "ariaLabel": "Modèles {engine}",
@@ -2584,7 +2599,16 @@
         "description": "Permet à Stella de voir ce qui est à l'écran.",
         "label": "Capture d'écran"
       },
-      "title": "Autorisations"
+      "title": "Autorisations",
+      "resetConfirm": {
+        "accessibilityTitle": "Réinitialiser Accessibilité pour Stella ?",
+        "accessibilityBody": "macOS oublie l'autorisation et Stella se ferme. Rouvrez Stella, puis réactivez Accessibilité.",
+        "screenTitle": "Réinitialiser Capture d'écran pour Stella ?",
+        "screenBody": "macOS oublie l'autorisation et la redemandera la prochaine fois que Stella aura besoin de voir votre écran.",
+        "microphoneTitle": "Réinitialiser Microphone pour Stella ?",
+        "microphoneBody": "macOS oublie l'autorisation et la redemandera la prochaine fois que Stella utilisera le micro.",
+        "resetAndQuit": "Réinitialiser et quitter"
+      }
     },
     "power": {
       "description": "Empêche votre ordinateur de se mettre en veille pendant que Stella est ouverte.",
@@ -3197,6 +3221,22 @@
         "makeYourOwnAsk": "Fais-moi ma propre copie de « {title} » : {url}",
         "live": "La vue est en ligne",
         "publicLink": "Lien public de la vue"
+      },
+      "driveTrash": {
+        "deleteForever": "Supprimer définitivement",
+        "deleteForeverFor": "Supprimer {name} définitivement",
+        "deleteConfirmTitle": "Supprimer « {name} » définitivement ?",
+        "deleteConfirmBody": "Il est retiré de Stella Drive pour de bon et ne peut pas être restauré.",
+        "empty": "Vider",
+        "emptying": "Vidage…",
+        "emptyConfirmTitle": "Vider Récemment supprimés ?",
+        "emptyConfirmBody": "Tout ce qui est ici est retiré de Stella Drive pour de bon et ne peut pas être restauré.",
+        "emptyConfirm": "Vider définitivement"
+      },
+      "viewer": {
+        "delete": "Supprimer",
+        "deleteConfirmTitle": "Supprimer « {name} » ?",
+        "deleteConfirmBodyDrive": "Il va dans Récemment supprimés de Stella Drive, où vous pouvez le restaurer pendant {days} jours."
       }
     },
     "models": {
@@ -4050,7 +4090,9 @@
         "wake": "Vous prévient tout de suite",
         "act": "Stella agit tout de suite",
         "ignore": "N'apparaît pas sur cette page",
-        "remove": "Retirer la règle : {rule}"
+        "remove": "Retirer la règle : {rule}",
+        "removeConfirmTitle": "Supprimer cette règle ?",
+        "removeConfirmBody": "Stella cesse de suivre « {rule} »."
       },
       "tell": {
         "action": "Dire à Stella",

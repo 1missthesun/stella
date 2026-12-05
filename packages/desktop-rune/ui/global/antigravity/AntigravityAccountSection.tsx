@@ -44,7 +44,16 @@ export function AntigravityAccountSection({ engineInUse = false }: { engineInUse
         <AntigravitySignInPrompt antigravity={antigravity} onStart={onStart} />
       }>
       {status.signedIn ? (
-        <AiRow name={t(`${K}.placeSignedIn`, { place: t(`${K}.placeComputer`) })} {...(engineInUse ? { inUseLabel: t(`${K}.inUse`) } : {})} menuLabel={t(`${K}.moreLabel`, { name: t(`${K}.antigravityTitle`) })} menu={[{ key: "out", label: t(`${K}.signOutComputer`), onSelect: () => void onSignOut() }]} busy={busy} />
+        <AiRow name={t(`${K}.placeSignedIn`, { place: t(`${K}.placeComputer`) })} {...(engineInUse ? { inUseLabel: t(`${K}.inUse`) } : {})} menuLabel={t(`${K}.moreLabel`, { name: t(`${K}.antigravityTitle`) })} menu={[{
+          key: "out",
+          label: t(`${K}.signOutComputer`),
+          confirm: {
+            title: t(`${K}.confirm.signOutComputerTitle`, { name: t(`${K}.antigravityTitle`) }),
+            body: t(`${K}.confirm.signOutComputerBody`),
+            confirmLabel: t(`${K}.signOut`),
+          },
+          onSelect: onSignOut,
+        }]} busy={busy} />
       ) : (
         <AiPrimaryAccount name={
             <AiEmptyName>

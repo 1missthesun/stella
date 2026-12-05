@@ -2127,7 +2127,9 @@
         "openSettings": "설정 열기",
         "recoverDescription": "macOS는 다시 묻지 않습니다. 재설정한 뒤 Stella를 다시 여세요.",
         "recoverLabel": "마이크 접근 복구",
-        "reset": "재설정 후 재시작"
+        "reset": "재설정 후 재시작",
+        "confirmTitle": "마이크 접근 권한을 재설정할까요?",
+        "confirmBody": "macOS가 Stella의 마이크 권한을 잊고 Stella가 종료됩니다. Stella를 다시 열면 마이크 권한을 요청합니다."
       },
       "speaker": {
         "empty": "스피커를 찾을 수 없습니다.",
@@ -2370,7 +2372,20 @@
       "antigravityHint": "Google 요금제를 사용합니다",
       "antigravityOpened": "브라우저에 Google 로그인 페이지가 열렸습니다. 로그인한 뒤 표시되는 코드를 붙여넣으세요.",
       "antigravityCode": "Google에 표시된 코드 붙여넣기",
-      "antigravityPreparing": "Gemini 준비 중…"
+      "antigravityPreparing": "Gemini 준비 중…",
+      "confirm": {
+        "signOutComputerTitle": "이 컴퓨터에서 {name}에서 로그아웃할까요?",
+        "signOutComputerBody": "이 컴퓨터의 Stella는 다시 로그인할 때까지 이 계정을 사용하지 않습니다.",
+        "signOutCloudTitle": "클라우드에서 {name}에서 로그아웃할까요?",
+        "signOutCloudBody": "클라우드는 다시 로그인할 때까지 이 계정을 사용하지 않습니다.",
+        "removeTitle": "{name}을(를) 삭제할까요?",
+        "removeBodyBoth": "로그아웃되고 이 컴퓨터와 클라우드에서 삭제됩니다.",
+        "removeBodyComputer": "로그아웃되고 이 컴퓨터에서 삭제됩니다.",
+        "removeBodyCloud": "로그아웃되고 클라우드에서 삭제됩니다.",
+        "removeClaudeBody": "Stella가 모든 컴퓨터에서 이 계정을 잊습니다. 각 컴퓨터의 Claude Code는 로그인 상태로 유지됩니다.",
+        "removeClaudeBodyCloud": "클라우드에서 로그아웃되고 Stella가 모든 컴퓨터에서 이 계정을 잊습니다. 각 컴퓨터의 Claude Code는 로그인 상태로 유지됩니다.",
+        "removeSignedOutTitle": "로그아웃된 이 Claude Code 로그인을 삭제할까요?"
+      }
     },
     "engineModels": {
       "ariaLabel": "{engine} 모델",
@@ -2564,7 +2579,16 @@
         "description": "Stella가 화면의 내용을 볼 수 있게 합니다.",
         "label": "화면 기록"
       },
-      "title": "권한"
+      "title": "권한",
+      "resetConfirm": {
+        "accessibilityTitle": "Stella의 손쉬운 사용 권한을 재설정할까요?",
+        "accessibilityBody": "macOS가 권한을 잊고 Stella가 종료됩니다. Stella를 다시 열고 손쉬운 사용을(를) 다시 켜세요.",
+        "screenTitle": "Stella의 화면 기록 권한을 재설정할까요?",
+        "screenBody": "macOS가 권한을 잊고, 다음에 Stella가 화면을 봐야 할 때 다시 묻습니다.",
+        "microphoneTitle": "Stella의 마이크 권한을 재설정할까요?",
+        "microphoneBody": "macOS가 권한을 잊고, 다음에 Stella가 마이크를 사용할 때 다시 묻습니다.",
+        "resetAndQuit": "재설정 후 종료"
+      }
     },
     "power": {
       "description": "Stella가 열려 있는 동안 컴퓨터가 잠자기로 전환되지 않도록 합니다.",
@@ -3163,6 +3187,22 @@
         "makeYourOwnAsk": "“{title}”의 내 사본을 만들어 줘: {url}",
         "live": "뷰가 공개됨",
         "publicLink": "뷰 공개 링크"
+      },
+      "driveTrash": {
+        "deleteForever": "영구 삭제",
+        "deleteForeverFor": "{name} 영구 삭제",
+        "deleteConfirmTitle": "“{name}”을(를) 영구 삭제할까요?",
+        "deleteConfirmBody": "Stella Drive에서 영구히 삭제되며 복원할 수 없습니다.",
+        "empty": "비우기",
+        "emptying": "비우는 중…",
+        "emptyConfirmTitle": "최근 삭제된 항목을 비울까요?",
+        "emptyConfirmBody": "여기 있는 모든 항목이 Stella Drive에서 영구히 삭제되며 복원할 수 없습니다.",
+        "emptyConfirm": "영구히 비우기"
+      },
+      "viewer": {
+        "delete": "삭제",
+        "deleteConfirmTitle": "“{name}”을(를) 삭제할까요?",
+        "deleteConfirmBodyDrive": "Stella Drive의 최근 삭제된 항목으로 이동하며, {days}일 동안 복원할 수 있습니다."
       }
     },
     "models": {
@@ -3940,7 +3980,9 @@
         "wake": "바로 알려 드려요",
         "act": "Stella가 바로 처리해요",
         "ignore": "이 페이지에 표시하지 않아요",
-        "remove": "규칙 삭제: {rule}"
+        "remove": "규칙 삭제: {rule}",
+        "removeConfirmTitle": "이 규칙을 삭제할까요?",
+        "removeConfirmBody": "Stella가 더 이상 “{rule}”을(를) 따르지 않습니다."
       },
       "tell": {
         "action": "Stella에게 말하기",

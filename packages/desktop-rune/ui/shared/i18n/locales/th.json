@@ -2127,7 +2127,9 @@
         "openSettings": "เปิดการตั้งค่า",
         "recoverDescription": "macOS จะไม่ถามอีก รีเซ็ตแล้วเปิด Stella ใหม่",
         "recoverLabel": "กู้คืนการเข้าถึงไมโครโฟน",
-        "reset": "รีเซ็ตและรีสตาร์ท"
+        "reset": "รีเซ็ตและรีสตาร์ท",
+        "confirmTitle": "รีเซ็ตการเข้าถึงไมโครโฟนไหม",
+        "confirmBody": "macOS จะลืมสิทธิ์ไมโครโฟนของ Stella และ Stella จะปิดลง เปิด Stella อีกครั้งแล้วจะขอใช้ไมโครโฟน"
       },
       "speaker": {
         "empty": "ไม่พบลำโพง",
@@ -2370,7 +2372,20 @@
       "antigravityHint": "ใช้แพ็กเกจ Google ของคุณ",
       "antigravityOpened": "หน้าเข้าสู่ระบบของ Google เปิดในเบราว์เซอร์แล้ว เข้าสู่ระบบที่นั่น แล้ววางรหัสที่แสดง",
       "antigravityCode": "วางรหัสที่ Google แสดง",
-      "antigravityPreparing": "กำลังเตรียม Gemini…"
+      "antigravityPreparing": "กำลังเตรียม Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "ออกจากระบบ {name} บนคอมพิวเตอร์นี้ไหม",
+        "signOutComputerBody": "Stella บนคอมพิวเตอร์นี้จะหยุดใช้บัญชีนี้จนกว่าคุณจะลงชื่อเข้าใช้อีกครั้ง",
+        "signOutCloudTitle": "ออกจากระบบ {name} บนคลาวด์ไหม",
+        "signOutCloudBody": "คลาวด์ของคุณจะหยุดใช้บัญชีนี้จนกว่าคุณจะลงชื่อเข้าใช้อีกครั้ง",
+        "removeTitle": "นำ {name} ออกไหม",
+        "removeBodyBoth": "บัญชีจะถูกออกจากระบบและนำออกจากคอมพิวเตอร์นี้และคลาวด์",
+        "removeBodyComputer": "บัญชีจะถูกออกจากระบบและนำออกจากคอมพิวเตอร์นี้",
+        "removeBodyCloud": "บัญชีจะถูกออกจากระบบและนำออกจากคลาวด์",
+        "removeClaudeBody": "Stella จะลืมบัญชีนี้บนคอมพิวเตอร์ทุกเครื่องของคุณ Claude Code ยังคงลงชื่อเข้าใช้อยู่บนแต่ละเครื่อง",
+        "removeClaudeBodyCloud": "บัญชีจะถูกออกจากระบบบนคลาวด์ และ Stella จะลืมบัญชีนี้บนคอมพิวเตอร์ทุกเครื่องของคุณ Claude Code ยังคงลงชื่อเข้าใช้อยู่บนแต่ละเครื่อง",
+        "removeSignedOutTitle": "นำการเข้าสู่ระบบ Claude Code ที่ออกจากระบบแล้วนี้ออกไหม"
+      }
     },
     "engineModels": {
       "ariaLabel": "โมเดล {engine}",
@@ -2564,7 +2579,16 @@
         "description": "ให้ Stella เห็นสิ่งที่อยู่บนหน้าจอของคุณ",
         "label": "การบันทึกหน้าจอ"
       },
-      "title": "สิทธิ์"
+      "title": "สิทธิ์",
+      "resetConfirm": {
+        "accessibilityTitle": "รีเซ็ต การช่วยการเข้าถึง สำหรับ Stella ไหม",
+        "accessibilityBody": "macOS จะลืมสิทธิ์และ Stella จะปิดลง เปิด Stella อีกครั้งแล้วเปิด การช่วยการเข้าถึง ใหม่",
+        "screenTitle": "รีเซ็ต การบันทึกหน้าจอ สำหรับ Stella ไหม",
+        "screenBody": "macOS จะลืมสิทธิ์และถามอีกครั้งเมื่อ Stella ต้องดูหน้าจอของคุณครั้งถัดไป",
+        "microphoneTitle": "รีเซ็ต ไมโครโฟน สำหรับ Stella ไหม",
+        "microphoneBody": "macOS จะลืมสิทธิ์และถามอีกครั้งเมื่อ Stella ใช้ไมโครโฟนครั้งถัดไป",
+        "resetAndQuit": "รีเซ็ตและปิด"
+      }
     },
     "power": {
       "description": "ป้องกันไม่ให้คอมพิวเตอร์เข้าสู่โหมดสลีปขณะที่ Stella เปิดอยู่",
@@ -3163,6 +3187,22 @@
         "makeYourOwnAsk": "สร้างสำเนาของ “{title}” ให้ฉัน: {url}",
         "live": "มุมมองเผยแพร่แล้ว",
         "publicLink": "ลิงก์สาธารณะของมุมมอง"
+      },
+      "driveTrash": {
+        "deleteForever": "ลบถาวร",
+        "deleteForeverFor": "ลบ {name} ถาวร",
+        "deleteConfirmTitle": "ลบ “{name}” ถาวรไหม",
+        "deleteConfirmBody": "รายการนี้จะถูกนำออกจาก Stella Drive อย่างถาวรและกู้คืนไม่ได้",
+        "empty": "ล้าง",
+        "emptying": "กำลังล้าง…",
+        "emptyConfirmTitle": "ล้างรายการที่ลบล่าสุดไหม",
+        "emptyConfirmBody": "ทุกอย่างที่นี่จะถูกนำออกจาก Stella Drive อย่างถาวรและกู้คืนไม่ได้",
+        "emptyConfirm": "ล้างถาวร"
+      },
+      "viewer": {
+        "delete": "ลบ",
+        "deleteConfirmTitle": "ลบ “{name}” ไหม",
+        "deleteConfirmBodyDrive": "รายการจะย้ายไปที่ลบล่าสุดใน Stella Drive ซึ่งคุณกู้คืนได้ภายใน {days} วัน"
       }
     },
     "models": {
@@ -3940,7 +3980,9 @@
         "wake": "บอกคุณทันที",
         "act": "Stella ลงมือทันที",
         "ignore": "ไม่แสดงในหน้านี้",
-        "remove": "ลบกฎ: {rule}"
+        "remove": "ลบกฎ: {rule}",
+        "removeConfirmTitle": "นำกฎนี้ออกไหม",
+        "removeConfirmBody": "Stella จะหยุดทำตาม “{rule}”"
       },
       "tell": {
         "action": "บอก Stella",

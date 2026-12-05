@@ -1,5 +1,5 @@
 import { SettingsCard, SettingsCardDesc, SettingsRow } from "../parts";
-import { Button } from "../../kit";
+import { Button, ConfirmDialog } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { SettingsCardTitle } from "../settings-card-targets";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -18,7 +18,6 @@ const MAC_PERMISSION_INITIAL_STATUS: DesktopPermissionStatus = {
   microphoneStatus: "unknown",
 };
 const SETTINGS_PERMISSION_RESTART_KINDS = ["screen"] as const;
-const ACCESSIBILITY_RESET_CONFIRM_TIMEOUT_MS = 8_000;
 
 type PermissionKind = "accessibility" | "screen" | "microphone";
 
@@ -201,29 +200,15 @@ function MacPermissionSettings() {
 
   const [resettingPermission, setResettingPermission] =
     useState<PermissionKind | null>(null);
-  const [confirmingAccessibilityReset, setConfirmingAccessibilityReset] =
-    useState(false);
+  // The reset waiting on its confirmation; kept (closed) after Cancel so the dialog's words don't blank while it fades.
+  const [pendingReset, setPendingReset] = useState<{ kind: PermissionKind; open: boolean } | null>(null);
 
-  useEffect(() => {
-    if (!confirmingAccessibilityReset) return;
-    const timeoutId = window.setTimeout(() => {
-      setConfirmingAccessibilityReset(false);
-    }, ACCESSIBILITY_RESET_CONFIRM_TIMEOUT_MS);
-    return () => window.clearTimeout(timeoutId);
-  }, [confirmingAccessibilityReset]);
-
+  // Runs only from the confirmation. Resetting Accessibility quits Stella (main quits once macOS has forgotten it).
   const handlePermissionReset = useCallback(
     async (kind: PermissionKind) => {
-      if (kind === "accessibility" && !confirmingAccessibilityReset) {
-        setPermissionsError(null);
-        setConfirmingAccessibilityReset(true);
-        return;
-      }
-
       const reset = window.desktop?.system.resetPermission;
       if (!reset) return;
       setPermissionsError(null);
-      setConfirmingAccessibilityReset(false);
       setResettingPermission(kind);
       try {
         const result = await reset(kind);
@@ -243,7 +228,7 @@ function MacPermissionSettings() {
         setResettingPermission(null);
       }
     },
-    [confirmingAccessibilityReset, setPermissionsError, t],
+    [setPermissionsError, t],
   );
 
   const permissionStatusLabel = useCallback(
@@ -284,11 +269,7 @@ function MacPermissionSettings() {
             )}</Button>
           <PermissionResetButton disabled={
               !permissionsLoaded || resettingPermission === "accessibility"
-            } onClick={() => void handlePermissionReset("accessibility")} label={
-              confirmingAccessibilityReset
-                ? t("settings.permissions.restart.action")
-                : t("settings.permissions.reset")
-            } />
+            } onClick={() => setPendingReset({ kind: "accessibility", open: true })} label={t("settings.permissions.reset")} />
         </row>
       </SettingsRow>
       <SettingsRow>
@@ -309,7 +290,7 @@ function MacPermissionSettings() {
               permissionStatus.screen,
               activePermissionAction === "screen",
             )}</Button>
-          <PermissionResetButton disabled={!permissionsLoaded || resettingPermission === "screen"} onClick={() => void handlePermissionReset("screen")} label={t("settings.permissions.reset")} />
+          <PermissionResetButton disabled={!permissionsLoaded || resettingPermission === "screen"} onClick={() => setPendingReset({ kind: "screen", open: true })} label={t("settings.permissions.reset")} />
         </row>
       </SettingsRow>
       <SettingsRow>
@@ -332,7 +313,7 @@ function MacPermissionSettings() {
             )}</Button>
           <PermissionResetButton disabled={
               !permissionsLoaded || resettingPermission === "microphone"
-            } onClick={() => void handlePermissionReset("microphone")} label={t("settings.permissions.reset")} />
+            } onClick={() => setPendingReset({ kind: "microphone", open: true })} label={t("settings.permissions.reset")} />
         </row>
       </SettingsRow>
       {screenRestartRecommended ? (
@@ -351,6 +332,9 @@ function MacPermissionSettings() {
                 : t("settings.permissions.restart.action")}</Button>
           </row>
         </SettingsRow>
+      ) : null}
+      {pendingReset ? (
+        <ConfirmDialog id="settings-permission-reset-confirm" open={pendingReset.open} onOpenChange={(open) => setPendingReset((current) => (current ? { ...current, open } : null))} title={t(`settings.permissions.resetConfirm.${pendingReset.kind}Title`)} body={t(`settings.permissions.resetConfirm.${pendingReset.kind}Body`)} confirmLabel={pendingReset.kind === "accessibility" ? t("settings.permissions.resetConfirm.resetAndQuit") : t("settings.permissions.reset")} onConfirm={() => handlePermissionReset(pendingReset.kind)} />
       ) : null}
     </SettingsCard>
   );

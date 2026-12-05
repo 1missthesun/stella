@@ -498,10 +498,12 @@ function RowValue({ children }: { children: string }) {
   );
 }
 
-function EmailSettingsView({ state, locale, showBack, removingRuleId, turningOff, onBack, onRemoveRule, onTurnOff }: { state: EmailPageState; locale: string; showBack: boolean; removingRuleId: string | null; turningOff: boolean; onBack: () => void; onRemoveRule: (ruleId: string) => void; onTurnOff: () => Promise<unknown> }) {
+function EmailSettingsView({ state, locale, showBack, removingRuleId, turningOff, onBack, onRemoveRule, onTurnOff }: { state: EmailPageState; locale: string; showBack: boolean; removingRuleId: string | null; turningOff: boolean; onBack: () => void; onRemoveRule: (ruleId: string) => Promise<unknown>; onTurnOff: () => Promise<unknown> }) {
   const { t } = useI18n();
   const tk = useTokens();
   const [confirmOff, setConfirmOff] = useState(false);
+  // The rule waiting on its Remove confirmation; kept (closed) after Cancel so the dialog's words don't blank while it fades.
+  const [pendingRule, setPendingRule] = useState<{ ruleId: string; text: string; open: boolean } | null>(null);
   const rules = state.rules ?? [];
 
   return (
@@ -523,7 +525,7 @@ function EmailSettingsView({ state, locale, showBack, removingRuleId, turningOff
               return (
                 <SettingsRow key={rule.ruleId}>
                   <RowCopy main={rule.text} sub={RULE_KIND_LABEL_KEY[rule.kind] ? t(RULE_KIND_LABEL_KEY[rule.kind]) : ""} />
-                  <Button variant="ghost" size="sm" disabled={removing} onPress={() => onRemoveRule(rule.ruleId)}>
+                  <Button variant="ghost" size="sm" disabled={removing} onPress={() => setPendingRule({ ruleId: rule.ruleId, text: rule.text, open: true })}>
                     {removing ? t("global.schedule.removing") : t("email.section.remove")}
                   </Button>
                 </SettingsRow>
@@ -532,6 +534,9 @@ function EmailSettingsView({ state, locale, showBack, removingRuleId, turningOff
           </SettingsList>
         ) : null}
         <Footnote>{t("email.workspace.rules.hint")}</Footnote>
+        {pendingRule ? (
+          <ConfirmDialog id="email-rule-remove-confirm" open={pendingRule.open} onOpenChange={(open) => setPendingRule((current) => (current ? { ...current, open } : null))} title={t("email.workspace.rules.removeConfirmTitle")} body={t("email.workspace.rules.removeConfirmBody", { rule: pendingRule.text })} confirmLabel={t("email.section.remove")} onConfirm={() => onRemoveRule(pendingRule.ruleId)} />
+        ) : null}
       </SettingsGroup>
 
       <SettingsGroup title={t("email.workspace.inboxes.title")}>
@@ -1179,7 +1184,7 @@ export function EmailWorkspace({ state }: { state: EmailPageState }) {
   const checkButton = (id: string) => <Button id={id} size="sm" variant="ghost" icon={Icons.stella.RefreshCw} busy={checking} onPress={() => void handleCheckNow()}>{checking ? t("email.section.checking") : t("email.section.checkNow")}</Button>;
 
   const settings = (showBack: boolean) => (
-    <EmailSettingsView state={state} locale={locale} showBack={showBack} removingRuleId={removingRuleId} turningOff={turningOff} onBack={toggleSettings} onRemoveRule={(ruleId) => void handleRemoveRule(ruleId)} onTurnOff={handleTurnOff} />
+    <EmailSettingsView state={state} locale={locale} showBack={showBack} removingRuleId={removingRuleId} turningOff={turningOff} onBack={toggleSettings} onRemoveRule={handleRemoveRule} onTurnOff={handleTurnOff} />
   );
 
   const renderWindowedList = (isCompact: boolean) => {

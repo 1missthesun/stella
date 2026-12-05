@@ -2157,7 +2157,9 @@
         "openSettings": "Открыть настройки",
         "recoverDescription": "macOS больше не спросит. Сбросьте его и снова откройте Stella.",
         "recoverLabel": "Восстановить доступ к микрофону",
-        "reset": "Сбросить и перезапустить"
+        "reset": "Сбросить и перезапустить",
+        "confirmTitle": "Сбросить доступ к микрофону?",
+        "confirmBody": "macOS забудет разрешение Stella на микрофон, и Stella закроется. Откройте Stella снова, и она запросит микрофон."
       },
       "speaker": {
         "empty": "Динамики не найдены.",
@@ -2400,7 +2402,20 @@
       "antigravityHint": "Использует ваш тариф Google",
       "antigravityOpened": "Страница входа Google открылась в браузере. Войдите там, затем вставьте показанный код.",
       "antigravityCode": "Вставьте код, показанный Google",
-      "antigravityPreparing": "Подготовка Gemini…"
+      "antigravityPreparing": "Подготовка Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "Выйти из {name} на этом компьютере?",
+        "signOutComputerBody": "Stella на этом компьютере перестанет использовать аккаунт, пока вы не войдёте снова.",
+        "signOutCloudTitle": "Выйти из {name} в облаке?",
+        "signOutCloudBody": "Ваше облако перестанет использовать аккаунт, пока вы не войдёте снова.",
+        "removeTitle": "Удалить {name}?",
+        "removeBodyBoth": "Будет выполнен выход, и аккаунт удалится с этого компьютера и из облака.",
+        "removeBodyComputer": "Будет выполнен выход, и аккаунт удалится с этого компьютера.",
+        "removeBodyCloud": "Будет выполнен выход, и аккаунт удалится из облака.",
+        "removeClaudeBody": "Stella забудет его на всех ваших компьютерах. Claude Code останется авторизованным на каждом компьютере.",
+        "removeClaudeBodyCloud": "В облаке будет выполнен выход, и Stella забудет аккаунт на всех ваших компьютерах. Claude Code останется авторизованным на каждом компьютере.",
+        "removeSignedOutTitle": "Удалить этот вход Claude Code, из которого вы вышли?"
+      }
     },
     "engineModels": {
       "ariaLabel": "Модели {engine}",
@@ -2594,7 +2609,16 @@
         "description": "Разрешите Stella видеть, что на экране.",
         "label": "Запись экрана"
       },
-      "title": "Разрешения"
+      "title": "Разрешения",
+      "resetConfirm": {
+        "accessibilityTitle": "Сбросить разрешение «Универсальный доступ» для Stella?",
+        "accessibilityBody": "macOS забудет разрешение, и Stella закроется. Откройте Stella снова и снова включите «Универсальный доступ».",
+        "screenTitle": "Сбросить разрешение «Запись экрана» для Stella?",
+        "screenBody": "macOS забудет разрешение и снова спросит, когда Stella в следующий раз понадобится видеть ваш экран.",
+        "microphoneTitle": "Сбросить разрешение «Микрофон» для Stella?",
+        "microphoneBody": "macOS забудет разрешение и снова спросит, когда Stella в следующий раз воспользуется микрофоном.",
+        "resetAndQuit": "Сбросить и выйти"
+      }
     },
     "power": {
       "description": "Не позволяет компьютеру переходить в режим сна, пока открыта Stella.",
@@ -3213,6 +3237,22 @@
         "makeYourOwnAsk": "Сделай мне мою копию «{title}»: {url}",
         "live": "Представление опубликовано",
         "publicLink": "Публичная ссылка на представление"
+      },
+      "driveTrash": {
+        "deleteForever": "Удалить навсегда",
+        "deleteForeverFor": "Удалить {name} навсегда",
+        "deleteConfirmTitle": "Удалить «{name}» навсегда?",
+        "deleteConfirmBody": "Он будет удалён из Stella Drive навсегда, и восстановить его нельзя.",
+        "empty": "Очистить",
+        "emptying": "Очистка…",
+        "emptyConfirmTitle": "Очистить «Недавно удалённые»?",
+        "emptyConfirmBody": "Всё, что здесь есть, будет удалено из Stella Drive навсегда, и восстановить это нельзя.",
+        "emptyConfirm": "Очистить навсегда"
+      },
+      "viewer": {
+        "delete": "Удалить",
+        "deleteConfirmTitle": "Удалить «{name}»?",
+        "deleteConfirmBodyDrive": "Он попадёт в «Недавно удалённые» в Stella Drive, где его можно восстановить в течение {days} дн."
       }
     },
     "models": {
@@ -4104,7 +4144,9 @@
         "wake": "Сообщает сразу",
         "act": "Stella действует сразу",
         "ignore": "Не попадает на эту страницу",
-        "remove": "Удалить правило: {rule}"
+        "remove": "Удалить правило: {rule}",
+        "removeConfirmTitle": "Удалить это правило?",
+        "removeConfirmBody": "Stella перестанет следовать правилу «{rule}»."
       },
       "tell": {
         "action": "Сказать Stella",

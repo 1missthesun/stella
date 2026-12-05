@@ -2137,7 +2137,9 @@
         "openSettings": "Open Settings",
         "recoverDescription": "macOS won’t ask again. Reset it, then reopen Stella.",
         "recoverLabel": "Recover microphone access",
-        "reset": "Reset & Restart"
+        "reset": "Reset & Restart",
+        "confirmTitle": "Reset microphone access?",
+        "confirmBody": "macOS forgets Stella's microphone permission and Stella quits. Open Stella again and it asks for the microphone."
       },
       "speaker": {
         "empty": "No speakers found.",
@@ -2380,7 +2382,20 @@
       "antigravityHint": "Uses your Google plan",
       "antigravityOpened": "Google's sign-in page opened in your browser. Sign in there, then paste the code it shows you.",
       "antigravityCode": "Paste the code Google shows",
-      "antigravityPreparing": "Getting Gemini ready…"
+      "antigravityPreparing": "Getting Gemini ready…",
+      "confirm": {
+        "signOutComputerTitle": "Sign out of {name} on this computer?",
+        "signOutComputerBody": "Stella on this computer stops using it until you sign in again.",
+        "signOutCloudTitle": "Sign out of {name} in the cloud?",
+        "signOutCloudBody": "Your cloud stops using it until you sign in again.",
+        "removeTitle": "Remove {name}?",
+        "removeBodyBoth": "It's signed out and removed from this computer and the cloud.",
+        "removeBodyComputer": "It's signed out and removed from this computer.",
+        "removeBodyCloud": "It's signed out and removed from the cloud.",
+        "removeClaudeBody": "Stella forgets it on all your computers. Claude Code stays signed in on each computer.",
+        "removeClaudeBodyCloud": "It's signed out of the cloud, and Stella forgets it on all your computers. Claude Code stays signed in on each computer.",
+        "removeSignedOutTitle": "Remove this signed-out Claude Code login?"
+      }
     },
     "engineModels": {
       "ariaLabel": "{engine} models",
@@ -2574,7 +2589,16 @@
         "description": "Let Stella see what’s on your screen.",
         "label": "Screen Capture"
       },
-      "title": "Permissions"
+      "title": "Permissions",
+      "resetConfirm": {
+        "accessibilityTitle": "Reset Accessibility for Stella?",
+        "accessibilityBody": "macOS forgets the permission and Stella quits. Open Stella again, then turn Accessibility back on.",
+        "screenTitle": "Reset Screen Capture for Stella?",
+        "screenBody": "macOS forgets the permission and asks again the next time Stella needs to see your screen.",
+        "microphoneTitle": "Reset Microphone for Stella?",
+        "microphoneBody": "macOS forgets the permission and asks again the next time Stella uses the microphone.",
+        "resetAndQuit": "Reset and quit"
+      }
     },
     "power": {
       "description": "Stop your computer from sleeping while Stella is open.",
@@ -3181,6 +3205,22 @@
         "makeYourOwnAsk": "Make me my own copy of “{title}”: {url}",
         "live": "View is live",
         "publicLink": "Public view link"
+      },
+      "driveTrash": {
+        "deleteForever": "Delete forever",
+        "deleteForeverFor": "Delete {name} forever",
+        "deleteConfirmTitle": "Delete “{name}” forever?",
+        "deleteConfirmBody": "It's removed from Stella Drive for good and can't be restored.",
+        "empty": "Empty",
+        "emptying": "Emptying…",
+        "emptyConfirmTitle": "Empty Recently deleted?",
+        "emptyConfirmBody": "Everything here is removed from Stella Drive for good and can't be restored.",
+        "emptyConfirm": "Empty permanently"
+      },
+      "viewer": {
+        "delete": "Delete",
+        "deleteConfirmTitle": "Delete “{name}”?",
+        "deleteConfirmBodyDrive": "It goes to Recently deleted in Stella Drive, where you can restore it for {days} days."
       }
     },
     "models": {
@@ -3996,7 +4036,9 @@
         "wake": "Tells you at once",
         "act": "Stella acts at once",
         "ignore": "Left off this page",
-        "remove": "Remove rule {rule}"
+        "remove": "Remove rule {rule}",
+        "removeConfirmTitle": "Remove this rule?",
+        "removeConfirmBody": "Stella stops following “{rule}”."
       },
       "tell": {
         "action": "Tell Stella",

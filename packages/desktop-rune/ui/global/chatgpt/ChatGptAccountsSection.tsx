@@ -281,12 +281,18 @@ export function ChatGptAccountsSection({
         onSelect: () => void signInCloud({ accountId: cloud.accountId, enablePlanUsage: true }),
       });
     }
+    const name = account.title;
     if (local && local.status !== "signed_out") {
       menu.push({
         key: "out-here",
         label: t(`${K}.signOutComputer`),
+        confirm: {
+          title: t(`${K}.confirm.signOutComputerTitle`, { name }),
+          body: t(`${K}.confirm.signOutComputerBody`),
+          confirmLabel: t(`${K}.signOut`),
+        },
         onSelect: () =>
-          void run(
+          run(
             async () => revokeNote("computer", await chatgpt.signOut(local.id)),
             t(`${K}.signedOut`),
           ),
@@ -296,8 +302,13 @@ export function ChatGptAccountsSection({
       menu.push({
         key: "out-cloud",
         label: t(`${K}.signOutCloud`),
+        confirm: {
+          title: t(`${K}.confirm.signOutCloudTitle`, { name }),
+          body: t(`${K}.confirm.signOutCloudBody`),
+          confirmLabel: t(`${K}.signOut`),
+        },
         onSelect: () =>
-          void run(
+          run(
             async () =>
               revokeNote("cloud", await cloudEnginesApi.disconnect("chatgpt", cloud.accountId)),
             t(`${K}.signedOut`),
@@ -308,8 +319,19 @@ export function ChatGptAccountsSection({
       menu.push({
         key: "remove",
         label: t(`${K}.remove`),
+        confirm: {
+          title: t(`${K}.confirm.removeTitle`, { name }),
+          body: t(
+            local && cloud
+              ? `${K}.confirm.removeBodyBoth`
+              : local
+                ? `${K}.confirm.removeBodyComputer`
+                : `${K}.confirm.removeBodyCloud`,
+          ),
+          confirmLabel: t(`${K}.remove`),
+        },
         onSelect: () =>
-          void run(async () => {
+          run(async () => {
             if (local) await chatgpt.remove(local.id);
             if (cloud) {
               await cloudEnginesApi.disconnect("chatgpt", cloud.accountId, { forget: true });

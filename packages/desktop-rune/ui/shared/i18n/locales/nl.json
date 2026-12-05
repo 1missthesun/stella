@@ -2137,7 +2137,9 @@
         "openSettings": "Instellingen openen",
         "recoverDescription": "macOS vraagt het niet opnieuw. Reset het en open Stella opnieuw.",
         "recoverLabel": "Microfoontoegang herstellen",
-        "reset": "Resetten en opnieuw starten"
+        "reset": "Resetten en opnieuw starten",
+        "confirmTitle": "Microfoontoegang resetten?",
+        "confirmBody": "macOS vergeet Stella's microfoontoestemming en Stella sluit af. Open Stella opnieuw en ze vraagt om de microfoon."
       },
       "speaker": {
         "empty": "Geen luidsprekers gevonden.",
@@ -2380,7 +2382,20 @@
       "antigravityHint": "Gebruikt je Google-abonnement",
       "antigravityOpened": "De inlogpagina van Google is geopend in je browser. Log daar in en plak daarna de code die je ziet.",
       "antigravityCode": "Plak de code die Google toont",
-      "antigravityPreparing": "Gemini wordt klaargezet…"
+      "antigravityPreparing": "Gemini wordt klaargezet…",
+      "confirm": {
+        "signOutComputerTitle": "Afmelden bij {name} op deze computer?",
+        "signOutComputerBody": "Stella op deze computer gebruikt het niet meer tot je weer inlogt.",
+        "signOutCloudTitle": "Afmelden bij {name} in de cloud?",
+        "signOutCloudBody": "Je cloud gebruikt het niet meer tot je weer inlogt.",
+        "removeTitle": "{name} verwijderen?",
+        "removeBodyBoth": "Het wordt afgemeld en verwijderd van deze computer en uit de cloud.",
+        "removeBodyComputer": "Het wordt afgemeld en verwijderd van deze computer.",
+        "removeBodyCloud": "Het wordt afgemeld en verwijderd uit de cloud.",
+        "removeClaudeBody": "Stella vergeet het op al je computers. Claude Code blijft op elke computer ingelogd.",
+        "removeClaudeBodyCloud": "Het wordt afgemeld in de cloud en Stella vergeet het op al je computers. Claude Code blijft op elke computer ingelogd.",
+        "removeSignedOutTitle": "Deze afgemelde Claude Code-login verwijderen?"
+      }
     },
     "engineModels": {
       "ariaLabel": "{engine}-modellen",
@@ -2574,7 +2589,16 @@
         "description": "Laat Stella zien wat er op je scherm staat.",
         "label": "Schermopname"
       },
-      "title": "Machtigingen"
+      "title": "Machtigingen",
+      "resetConfirm": {
+        "accessibilityTitle": "Toegankelijkheid voor Stella resetten?",
+        "accessibilityBody": "macOS vergeet de toestemming en Stella sluit af. Open Stella opnieuw en zet Toegankelijkheid weer aan.",
+        "screenTitle": "Schermopname voor Stella resetten?",
+        "screenBody": "macOS vergeet de toestemming en vraagt opnieuw wanneer Stella je scherm weer moet zien.",
+        "microphoneTitle": "Microfoon voor Stella resetten?",
+        "microphoneBody": "macOS vergeet de toestemming en vraagt opnieuw wanneer Stella de microfoon weer gebruikt.",
+        "resetAndQuit": "Resetten en afsluiten"
+      }
     },
     "power": {
       "description": "Voorkomt dat je computer in de sluimerstand gaat terwijl Stella open is.",
@@ -3181,6 +3205,22 @@
         "makeYourOwnAsk": "Maak mijn eigen kopie van ‘{title}’: {url}",
         "live": "Weergave staat online",
         "publicLink": "Openbare weergavelink"
+      },
+      "driveTrash": {
+        "deleteForever": "Definitief verwijderen",
+        "deleteForeverFor": "{name} definitief verwijderen",
+        "deleteConfirmTitle": "“{name}” definitief verwijderen?",
+        "deleteConfirmBody": "Het wordt voorgoed uit Stella Drive verwijderd en kan niet worden teruggezet.",
+        "empty": "Leegmaken",
+        "emptying": "Leegmaken…",
+        "emptyConfirmTitle": "Onlangs verwijderd leegmaken?",
+        "emptyConfirmBody": "Alles hier wordt voorgoed uit Stella Drive verwijderd en kan niet worden teruggezet.",
+        "emptyConfirm": "Definitief leegmaken"
+      },
+      "viewer": {
+        "delete": "Verwijderen",
+        "deleteConfirmTitle": "“{name}” verwijderen?",
+        "deleteConfirmBodyDrive": "Het gaat naar Onlangs verwijderd in Stella Drive, waar je het {days} dagen kunt terugzetten."
       }
     },
     "models": {
@@ -3996,7 +4036,9 @@
         "wake": "Laat het je meteen weten",
         "act": "Stella handelt meteen",
         "ignore": "Komt niet op deze pagina",
-        "remove": "Regel verwijderen: {rule}"
+        "remove": "Regel verwijderen: {rule}",
+        "removeConfirmTitle": "Deze regel verwijderen?",
+        "removeConfirmBody": "Stella volgt “{rule}” niet meer."
       },
       "tell": {
         "action": "Zeg tegen Stella",

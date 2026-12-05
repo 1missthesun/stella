@@ -1,5 +1,5 @@
 import { SettingsCard } from "../../settings/parts";
-import { Button, DropdownMenu, Icon, IconButton, Icons, MenuItem, focusRingFor } from "../../kit";
+import { Button, ConfirmDialog, DropdownMenu, Icon, IconButton, Icons, MenuItem, focusRingFor } from "../../kit";
 import { useTokens, type Style } from "../../theme";
 import { useAiAccounts } from "./ai-accounts.styles";
 import { Children, Fragment, isValidElement, useId, useState, type ReactNode } from "react";
@@ -136,13 +136,20 @@ export function AiDetailsGroup({ label, children }: { label: string; children: R
   );
 }
 
-export type AiMenuItem = { key: string; label: string; onSelect: () => void; destructive?: boolean; external?: boolean };
+/** What a destructive item asks before it runs: which account, and where it signs out or is removed. */
+export type AiConfirm = { title: string; body?: string; confirmLabel: string };
+
+/** One ⋯ item. An item with `confirm` is destructive: choosing it opens the confirmation, and `onSelect` runs only from its confirm button (a returned promise keeps the dialog's spinner up). */
+export type AiMenuItem = { key: string; label: string; onSelect: () => unknown; external?: boolean; confirm?: AiConfirm };
 
 /** A row's other actions behind a ⋯ (kit IconButton, ghost sm). */
 export function AiMoreMenu({ label, items, disabled }: { label: string; items: AiMenuItem[]; disabled?: boolean }) {
   const id = `ai-more-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const [open, setOpen] = useState(false);
+  // The item waiting on its confirmation; kept (closed) after Cancel so the dialog's words don't blank while it fades.
+  const [pending, setPending] = useState<{ item: AiMenuItem; confirm: AiConfirm; open: boolean } | null>(null);
   return (
+    <>
     <DropdownMenu
       id={id}
       open={open}
@@ -152,11 +159,19 @@ export function AiMoreMenu({ label, items, disabled }: { label: string; items: A
       trigger={(trigger) => <IconButton id={trigger.id} icon={Icons.stella.MoreHorizontal} size="sm" label={label} expanded={trigger.open} disabled={disabled} onPress={trigger.toggle} />}
     >
       {items.map((item) => (
-        <MenuItem key={item.key} icon={item.external ? Icons.stella.ExternalLink : undefined} destructive={item.destructive} onSelect={item.onSelect}>
+        <MenuItem key={item.key} icon={item.external ? Icons.stella.ExternalLink : undefined} destructive={Boolean(item.confirm)} onSelect={() => {
+            const confirm = item.confirm;
+            if (confirm) setPending({ item, confirm, open: true });
+            else void item.onSelect();
+          }}>
           {item.label}
         </MenuItem>
       ))}
     </DropdownMenu>
+    {pending ? (
+      <ConfirmDialog id={`${id}-confirm`} open={pending.open} onOpenChange={(next) => setPending((current) => (current ? { ...current, open: next } : null))} title={pending.confirm.title} body={pending.confirm.body} confirmLabel={pending.confirm.confirmLabel} onConfirm={() => pending.item.onSelect()} />
+    ) : null}
+    </>
   );
 }
 

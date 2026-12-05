@@ -2147,7 +2147,9 @@
         "openSettings": "Abrir Ajustes",
         "recoverDescription": "macOS no volverá a preguntar. Restablécelo y vuelve a abrir Stella.",
         "recoverLabel": "Recuperar el acceso al micrófono",
-        "reset": "Restablecer y reiniciar"
+        "reset": "Restablecer y reiniciar",
+        "confirmTitle": "¿Restablecer el acceso al micrófono?",
+        "confirmBody": "macOS olvida el permiso de micrófono de Stella y Stella se cierra. Vuelve a abrir Stella y te pedirá el micrófono."
       },
       "speaker": {
         "empty": "No se encontraron altavoces.",
@@ -2390,7 +2392,20 @@
       "antigravityHint": "Usa tu plan de Google",
       "antigravityOpened": "La página de inicio de sesión de Google se abrió en tu navegador. Inicia sesión ahí y luego pega el código que te muestra.",
       "antigravityCode": "Pega el código que muestra Google",
-      "antigravityPreparing": "Preparando Gemini…"
+      "antigravityPreparing": "Preparando Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "¿Cerrar sesión de {name} en este ordenador?",
+        "signOutComputerBody": "Stella en este ordenador deja de usarla hasta que vuelvas a iniciar sesión.",
+        "signOutCloudTitle": "¿Cerrar sesión de {name} en la nube?",
+        "signOutCloudBody": "Tu nube deja de usarla hasta que vuelvas a iniciar sesión.",
+        "removeTitle": "¿Quitar {name}?",
+        "removeBodyBoth": "Se cierra su sesión y se quita de este ordenador y de la nube.",
+        "removeBodyComputer": "Se cierra su sesión y se quita de este ordenador.",
+        "removeBodyCloud": "Se cierra su sesión y se quita de la nube.",
+        "removeClaudeBody": "Stella la olvida en todos tus ordenadores. Claude Code sigue con la sesión iniciada en cada ordenador.",
+        "removeClaudeBodyCloud": "Se cierra su sesión en la nube y Stella la olvida en todos tus ordenadores. Claude Code sigue con la sesión iniciada en cada ordenador.",
+        "removeSignedOutTitle": "¿Quitar este inicio de sesión de Claude Code cerrado?"
+      }
     },
     "engineModels": {
       "ariaLabel": "Modelos de {engine}",
@@ -2584,7 +2599,16 @@
         "description": "Deja que Stella vea lo que hay en tu pantalla.",
         "label": "Captura de pantalla"
       },
-      "title": "Permisos"
+      "title": "Permisos",
+      "resetConfirm": {
+        "accessibilityTitle": "¿Restablecer Accesibilidad para Stella?",
+        "accessibilityBody": "macOS olvida el permiso y Stella se cierra. Vuelve a abrir Stella y activa de nuevo Accesibilidad.",
+        "screenTitle": "¿Restablecer Captura de pantalla para Stella?",
+        "screenBody": "macOS olvida el permiso y lo volverá a pedir la próxima vez que Stella necesite ver tu pantalla.",
+        "microphoneTitle": "¿Restablecer Micrófono para Stella?",
+        "microphoneBody": "macOS olvida el permiso y lo volverá a pedir la próxima vez que Stella use el micrófono.",
+        "resetAndQuit": "Restablecer y salir"
+      }
     },
     "power": {
       "description": "Evita que tu ordenador se suspenda mientras Stella está abierta.",
@@ -3197,6 +3221,22 @@
         "makeYourOwnAsk": "Hazme mi propia copia de «{title}»: {url}",
         "live": "La vista está publicada",
         "publicLink": "Enlace público de la vista"
+      },
+      "driveTrash": {
+        "deleteForever": "Eliminar para siempre",
+        "deleteForeverFor": "Eliminar {name} para siempre",
+        "deleteConfirmTitle": "¿Eliminar «{name}» para siempre?",
+        "deleteConfirmBody": "Se elimina de Stella Drive para siempre y no se puede restaurar.",
+        "empty": "Vaciar",
+        "emptying": "Vaciando…",
+        "emptyConfirmTitle": "¿Vaciar Eliminados recientemente?",
+        "emptyConfirmBody": "Todo lo que hay aquí se elimina de Stella Drive para siempre y no se puede restaurar.",
+        "emptyConfirm": "Vaciar para siempre"
+      },
+      "viewer": {
+        "delete": "Eliminar",
+        "deleteConfirmTitle": "¿Eliminar «{name}»?",
+        "deleteConfirmBodyDrive": "Pasa a Eliminados recientemente en Stella Drive, donde puedes restaurarlo durante {days} días."
       }
     },
     "models": {
@@ -4050,7 +4090,9 @@
         "wake": "Te avisa enseguida",
         "act": "Stella actúa enseguida",
         "ignore": "No aparece en esta página",
-        "remove": "Quitar la regla: {rule}"
+        "remove": "Quitar la regla: {rule}",
+        "removeConfirmTitle": "¿Quitar esta regla?",
+        "removeConfirmBody": "Stella deja de seguir «{rule}»."
       },
       "tell": {
         "action": "Decirle a Stella",

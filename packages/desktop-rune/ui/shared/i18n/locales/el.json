@@ -2137,7 +2137,9 @@
         "openSettings": "Άνοιγμα Ρυθμίσεων",
         "recoverDescription": "Το macOS δεν θα ρωτήσει ξανά. Επαναφέρετέ την και ανοίξτε ξανά τη Stella.",
         "recoverLabel": "Ανάκτηση πρόσβασης μικροφώνου",
-        "reset": "Επαναφορά και επανεκκίνηση"
+        "reset": "Επαναφορά και επανεκκίνηση",
+        "confirmTitle": "Επαναφορά πρόσβασης στο μικρόφωνο;",
+        "confirmBody": "Το macOS ξεχνά το δικαίωμα μικροφώνου της Stella και η Stella κλείνει. Ανοίξτε ξανά τη Stella και θα ζητήσει το μικρόφωνο."
       },
       "speaker": {
         "empty": "Δεν βρέθηκαν ηχεία.",
@@ -2380,7 +2382,20 @@
       "antigravityHint": "Χρησιμοποιεί το πρόγραμμα Google σας",
       "antigravityOpened": "Η σελίδα σύνδεσης της Google άνοιξε στο πρόγραμμα περιήγησής σας. Συνδεθείτε εκεί και μετά επικολλήστε τον κωδικό που εμφανίζεται.",
       "antigravityCode": "Επικολλήστε τον κωδικό που δείχνει η Google",
-      "antigravityPreparing": "Προετοιμασία του Gemini…"
+      "antigravityPreparing": "Προετοιμασία του Gemini…",
+      "confirm": {
+        "signOutComputerTitle": "Αποσύνδεση από {name} σε αυτόν τον υπολογιστή;",
+        "signOutComputerBody": "Η Stella σε αυτόν τον υπολογιστή σταματά να το χρησιμοποιεί μέχρι να συνδεθείτε ξανά.",
+        "signOutCloudTitle": "Αποσύνδεση από {name} στο cloud;",
+        "signOutCloudBody": "Το cloud σας σταματά να το χρησιμοποιεί μέχρι να συνδεθείτε ξανά.",
+        "removeTitle": "Αφαίρεση του {name};",
+        "removeBodyBoth": "Αποσυνδέεται και αφαιρείται από αυτόν τον υπολογιστή και το cloud.",
+        "removeBodyComputer": "Αποσυνδέεται και αφαιρείται από αυτόν τον υπολογιστή.",
+        "removeBodyCloud": "Αποσυνδέεται και αφαιρείται από το cloud.",
+        "removeClaudeBody": "Η Stella το ξεχνά σε όλους τους υπολογιστές σας. Το Claude Code παραμένει συνδεδεμένο σε κάθε υπολογιστή.",
+        "removeClaudeBodyCloud": "Αποσυνδέεται από το cloud και η Stella το ξεχνά σε όλους τους υπολογιστές σας. Το Claude Code παραμένει συνδεδεμένο σε κάθε υπολογιστή.",
+        "removeSignedOutTitle": "Αφαίρεση αυτής της αποσυνδεδεμένης σύνδεσης Claude Code;"
+      }
     },
     "engineModels": {
       "ariaLabel": "Μοντέλα {engine}",
@@ -2574,7 +2589,16 @@
         "description": "Επιτρέψτε στη Stella να βλέπει τι υπάρχει στην οθόνη σας.",
         "label": "Καταγραφή οθόνης"
       },
-      "title": "Δικαιώματα"
+      "title": "Δικαιώματα",
+      "resetConfirm": {
+        "accessibilityTitle": "Επαναφορά του δικαιώματος Προσβασιμότητα για τη Stella;",
+        "accessibilityBody": "Το macOS ξεχνά το δικαίωμα και η Stella κλείνει. Ανοίξτε ξανά τη Stella και ενεργοποιήστε ξανά το Προσβασιμότητα.",
+        "screenTitle": "Επαναφορά του δικαιώματος Καταγραφή οθόνης για τη Stella;",
+        "screenBody": "Το macOS ξεχνά το δικαίωμα και θα το ζητήσει ξανά την επόμενη φορά που η Stella χρειαστεί να δει την οθόνη σας.",
+        "microphoneTitle": "Επαναφορά του δικαιώματος Μικρόφωνο για τη Stella;",
+        "microphoneBody": "Το macOS ξεχνά το δικαίωμα και θα το ζητήσει ξανά την επόμενη φορά που η Stella χρησιμοποιήσει το μικρόφωνο.",
+        "resetAndQuit": "Επαναφορά και έξοδος"
+      }
     },
     "power": {
       "description": "Εμποδίζει τον υπολογιστή σας να μπει σε αναστολή ενώ η Stella είναι ανοιχτή.",
@@ -3181,6 +3205,22 @@
         "makeYourOwnAsk": "Φτιάξε μου δικό μου αντίγραφο του «{title}»: {url}",
         "live": "Η προβολή είναι διαθέσιμη",
         "publicLink": "Δημόσιος σύνδεσμος προβολής"
+      },
+      "driveTrash": {
+        "deleteForever": "Οριστική διαγραφή",
+        "deleteForeverFor": "Οριστική διαγραφή του {name}",
+        "deleteConfirmTitle": "Οριστική διαγραφή του «{name}»;",
+        "deleteConfirmBody": "Αφαιρείται οριστικά από το Stella Drive και δεν μπορεί να ανακτηθεί.",
+        "empty": "Άδειασμα",
+        "emptying": "Άδειασμα…",
+        "emptyConfirmTitle": "Άδειασμα των Πρόσφατα διαγραμμένων;",
+        "emptyConfirmBody": "Όλα όσα είναι εδώ αφαιρούνται οριστικά από το Stella Drive και δεν μπορούν να ανακτηθούν.",
+        "emptyConfirm": "Οριστικό άδειασμα"
+      },
+      "viewer": {
+        "delete": "Διαγραφή",
+        "deleteConfirmTitle": "Διαγραφή του «{name}»;",
+        "deleteConfirmBodyDrive": "Μεταφέρεται στα Πρόσφατα διαγραμμένα του Stella Drive, όπου μπορείτε να το επαναφέρετε για {days} ημέρες."
       }
     },
     "models": {
@@ -3996,7 +4036,9 @@
         "wake": "Σας ενημερώνει αμέσως",
         "act": "Η Stella ενεργεί αμέσως",
         "ignore": "Δεν εμφανίζεται σε αυτή τη σελίδα",
-        "remove": "Αφαίρεση κανόνα: {rule}"
+        "remove": "Αφαίρεση κανόνα: {rule}",
+        "removeConfirmTitle": "Αφαίρεση αυτού του κανόνα;",
+        "removeConfirmBody": "Η Stella σταματά να ακολουθεί το «{rule}»."
       },
       "tell": {
         "action": "Πείτε στη Stella",

@@ -2,6 +2,7 @@ import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayou
 import { flushSync } from "react-dom";
 import { type DisplayTabPayload, normalizeDisplayPayload } from "@stella/contracts/desktop/display-payload";
 import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
+import { DRIVE_TRASH_RETENTION_DAYS } from "@stella/contracts/backend/drive";
 import { isViewPath } from "@stella/views/paths";
 import { ViewKindMenuItem } from "../../apps/ViewKindMenuItem";
 import type { ChatContext } from "@/shared/types/desktop";
@@ -473,9 +474,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
   }, [item.payload?.kind, path]);
 
   // A file in the account's own Drive deletes to Recently deleted (with Undo); a paired computer's Drive is only read here.
-  const driveDelete = useCallback(() => {
-    if (drivePath) void deleteFromDrive([drivePath]);
-  }, [drivePath]);
+  const driveDelete = useCallback(() => (drivePath ? deleteFromDrive([drivePath]) : undefined), [drivePath]);
   const remove = actions?.remove ?? (drivePath && !driveOwner ? driveDelete : undefined);
 
   const buildMenu: MenuBuilder = async () => {
@@ -492,7 +491,8 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
         })()),
       );
       sections.push([{ label: translateNow("contextMenu.copyPublicLink"), run: share }]);
-      if (drivePath && !driveOwner) sections.push([{ label: "Delete", run: driveDelete }]);
+      // Same deletion as the ⋯ menu's Delete: it asks first.
+      if (drivePath && !driveOwner && remove) sections.push([{ label: translateNow("shell.display.viewer.delete"), run: () => setConfirmDelete(true) }]);
     }
     sections.push([
       ...(detached
@@ -609,7 +609,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
                   <>
                     <MenuSeparator />
                     <MenuItem icon={Icons.stella.Trash2} destructive onSelect={() => setConfirmDelete(true)}>
-                      Delete
+                      {t("shell.display.viewer.delete")}
                     </MenuItem>
                   </>
                 ) : null}
@@ -617,7 +617,7 @@ function ViewerHeader({ item, placement, narrow, onDrag, onMinimize, onDetach, o
             </box>
           )}
         />
-        {remove ? <ConfirmDialog id={`${idBase}-delete-confirm`} open={confirmDelete} onOpenChange={setConfirmDelete} title={`Delete “${item.title}”?`} confirmLabel="Delete" onConfirm={remove} /> : null}
+        {remove ? <ConfirmDialog id={`${idBase}-delete-confirm`} open={confirmDelete} onOpenChange={setConfirmDelete} title={t("shell.display.viewer.deleteConfirmTitle", { name: item.title })} body={remove === driveDelete ? t("shell.display.viewer.deleteConfirmBodyDrive", { days: DRIVE_TRASH_RETENTION_DAYS }) : undefined} confirmLabel={t("shell.display.viewer.delete")} onConfirm={remove} /> : null}
         <box w={1} h={16} mx={4} fill={l.divider} />
         {!detached && onMinimize ? (
           <IconButton noWindowDrag id={`${idBase}-minimize`} label="Minimize" onPress={onMinimize} icon={withStroke(Icons.stella.Minus, 1.85)} />

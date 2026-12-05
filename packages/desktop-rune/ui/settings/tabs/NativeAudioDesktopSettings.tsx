@@ -1,5 +1,5 @@
 import { SettingsRow } from "../parts";
-import { Button, Switch } from "../../kit";
+import { Button, ConfirmDialog, Switch } from "../../kit";
 import { useSettings } from "../settings.styles";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useMicrophoneRecovery } from "@/global/permissions/use-microphone-recovery";
@@ -49,6 +49,7 @@ function MacMicrophoneRecoveryRow() {
   const s = useSettings();
   const t = useT();
   const microphoneRecovery = useMicrophoneRecovery();
+  const [confirmReset, setConfirmReset] = useState(false);
   const [microphoneStatus, setMicrophoneStatus] =
     useState<MicrophonePermissionStatus>("unknown");
 
@@ -82,12 +83,13 @@ function MacMicrophoneRecoveryRow() {
         <Button size="sm" disabled={microphoneRecovery.isResetting} onPress={() => void microphoneRecovery.openSettings()}>
           {t("settings.audio.recovery.openSettings")}
         </Button>
-        <Button variant="danger" size="sm" disabled={microphoneRecovery.isResetting} onPress={() => void microphoneRecovery.resetAndRestart()}>
+        <Button variant="danger" size="sm" disabled={microphoneRecovery.isResetting} onPress={() => setConfirmReset(true)}>
           {microphoneRecovery.isResetting
             ? t("settings.audio.recovery.closing")
             : t("settings.audio.recovery.reset")}
         </Button>
       </row>
+      <ConfirmDialog id="settings-microphone-reset-confirm" open={confirmReset} onOpenChange={setConfirmReset} title={t("settings.audio.recovery.confirmTitle")} body={t("settings.audio.recovery.confirmBody")} confirmLabel={t("settings.permissions.resetConfirm.resetAndQuit")} onConfirm={microphoneRecovery.resetAndRestart} />
     </SettingsRow>
   );
 }

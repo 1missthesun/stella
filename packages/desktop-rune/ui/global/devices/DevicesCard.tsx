@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardHeader, SettingsRow } from "../../settings/parts";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Monitor, Press, Smartphone, Switch, T, tx } from "../../kit/compat";
-import { Button, DropdownMenu, IconButton, Icons, MenuItem } from "../../kit";
+import { Button, DropdownMenu, IconButton, Icons, MenuItem, Dialog, DialogDescription, DialogHeader, DialogTitle, Icon, Switch } from "../../kit";
 import { useSelfHost } from "../self-host/self-host.styles";
 import { useSettings } from "../../settings/settings.styles";
 import { SettingsCardTitle } from "../../settings/settings-card-targets";
@@ -127,14 +126,14 @@ export function DevicesCard() {
       </SettingsCardHeader>
       <col role="list">
         {devices.map((device) => {
-          const Icon = isPhone(device.platform) ? Smartphone : Monitor;
+          const deviceIcon = isPhone(device.platform) ? Icons.stella.Smartphone : Icons.stella.Monitor;
           return (
             <row {...s.serverListRow} key={device.id} role="listitem">
               <row {...s.serverListMain} {...s.serverListMainDisabled}>
-                <Icon size={18} {...s.serverListIcon} />
+                <Icon icon={deviceIcon} size={18} color={s.serverListIcon.color} />
                 <col {...s.serverListCopy}>
-                  <T {...s.serverListName}>{device.name}</T>
-                  <T {...s.serverListHost}>{deviceStatus(device)}</T>
+                  <text {...s.serverListName}>{device.name}</text>
+                  <text {...s.serverListHost}>{deviceStatus(device)}</text>
                 </col>
               </row>
               {more(device.id, device.name, { label: t("devices.unpair"), onSelect: () => ask({ kind: "unpair", device }) })}
@@ -142,19 +141,19 @@ export function DevicesCard() {
           );
         })}
         {computers.map((computer) => {
-          const Icon = isPhone(computer.platform) ? Smartphone : Monitor;
+          const deviceIcon = isPhone(computer.platform) ? Icons.stella.Smartphone : Icons.stella.Monitor;
           const canOpen = storage === "local" && computer.link.state !== "revoked" && computer.link.state !== "not_paired";
           return (
             <row {...s.serverListRow} key={computer.id} role="listitem">
-              <Press {...s.serverListMain} disabled={!canOpen} onPress={() => void openComputer(computer)} {...(canOpen ? null : s.serverListMainDisabled)}>
-                <Icon size={18} {...s.serverListIcon} />
+              <row role="button" focusable={canOpen} {...s.serverListMain} disabled={!canOpen} onPress={canOpen ? () => void openComputer(computer) : undefined} {...(canOpen ? null : s.serverListMainDisabled)}>
+                <Icon icon={deviceIcon} size={18} color={s.serverListIcon.color} />
                 <col {...s.serverListCopy}>
-                  <T {...tx(s.serverListMain)} {...s.serverListName} {...(canOpen ? s.serverListNameHover : null)}>
+                  <text {...s.serverListName} {...(canOpen ? s.serverListNameHover : null)}>
                     {t("devices.computerChat", { name: computer.name })}
-                  </T>
-                  <T {...tx(s.serverListMain)} {...s.serverListHost}>{computerStatus(computer)}</T>
+                  </text>
+                  <text {...s.serverListHost}>{computerStatus(computer)}</text>
                 </col>
-              </Press>
+              </row>
               {more(computer.id, computer.name, { label: t("devices.forget"), onSelect: () => ask({ kind: "forget", computer }) })}
             </row>
           );
@@ -167,15 +166,15 @@ export function DevicesCard() {
       </col>
       <SettingsRow>
         <col {...sSettings.settingsRowInfo}>
-          <T w="full" {...sSettings.settingsRowLabel}>
+          <text w="full" {...sSettings.settingsRowLabel}>
             {t("devices.local.label")}
-          </T>
-          <T w="full" {...sSettings.settingsRowSublabel}>
+          </text>
+          <text w="full" {...sSettings.settingsRowSublabel}>
             {t("devices.local.description")}
-          </T>
+          </text>
         </col>
         <row {...sSettings.settingsRowControl}>
-          <Switch checked={localNetwork} onCheckedChange={(on: boolean) => void p2p()!.setLocalNetwork(on)} aria-label={t("devices.local.label")} hideLabel />
+          <Switch id="devices-local-network" checked={localNetwork} onCheckedChange={(on: boolean) => void p2p()!.setLocalNetwork(on)} label={t("devices.local.label")} hideLabel />
         </row>
       </SettingsRow>
 
@@ -190,11 +189,10 @@ export function DevicesCard() {
         />
       ) : null}
 
-      <Dialog open={pending !== null} onOpenChange={(open) => {
+      <Dialog id="devices-card" open={pending !== null} onOpenChange={(open) => {
           if (!open && !busy) ask(null);
-        }}>
-        <DialogContent fit {...sSettings.settingsConfirmDialog}>
-          <DialogHeader {...sSettings.settingsConfirmDialog_dialogHeader}>
+        }} fit>
+          <DialogHeader>
             <DialogTitle>
               {pending?.kind === "unpair"
                 ? t("devices.unpairTitle", { name: pending.device.name })
@@ -205,15 +203,14 @@ export function DevicesCard() {
           </DialogHeader>
           <DialogDescription>{pending?.kind === "unpair" ? t("devices.unpairBody") : t("devices.forgetBody")}</DialogDescription>
           {failure ? (
-            <T w="full" px={24} mt={12} {...s.selfHostDialogError} role="alert">
+            <text w="full" px={24} mt={12} {...s.selfHostDialogError} role="alert">
               {failure}
-            </T>
+            </text>
           ) : null}
           <row {...sSettings.settingsConfirmActions}>
             <Button size="lg" onPress={() => ask(null)} disabled={busy}>{t("common.cancel")}</Button>
             <Button variant="destructive" size="lg" onPress={() => void confirm()} disabled={busy}>{pending?.kind === "unpair" ? t("devices.unpair") : t("devices.forget")}</Button>
           </row>
-        </DialogContent>
       </Dialog>
     </SettingsCard>
   );

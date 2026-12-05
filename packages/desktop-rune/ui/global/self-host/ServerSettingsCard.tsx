@@ -1,6 +1,5 @@
 import { SettingsCard, SettingsCardHeader } from "../../settings/parts";
-import { CloudIcon, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Monitor, Press, T, tx } from "../../kit/compat";
-import { Button, IconButton, Icons, showToast } from "../../kit";
+import { Button, IconButton, Icons, showToast, Dialog, DialogDescription, DialogHeader, DialogTitle, Icon } from "../../kit";
 import { useSelfHost } from "./self-host.styles";
 import { useSettings } from "../../settings/settings.styles";
 import { SettingsCardTitle } from "../../settings/settings-card-targets";
@@ -104,21 +103,22 @@ export function ServerSettingsCard() {
       </SettingsCardHeader>
       <col role="list">
         {list.map((entry) => {
-          const ServerIcon = entry.kind === "hosted" ? CloudIcon : Monitor;
+          const serverIcon = entry.kind === "hosted" ? Icons.stella.CloudIcon : Icons.stella.Monitor;
+          const off = busy || entry.active || !state.canSwitch;
           return (
             <row {...sSelfHost.serverListRow} key={entry.id} role="listitem">
-              <Press {...sSelfHost.serverListMain} selected={entry.active} disabled={busy || entry.active || !state.canSwitch} onPress={() => setPending({ kind: "switch", entry })} {...((busy || entry.active || !state.canSwitch) ? sSelfHost.serverListMainDisabled : null)}>
-                <ServerIcon size={18} {...sSelfHost.serverListIcon} />
+              <row role="button" focusable={!off} {...sSelfHost.serverListMain} selected={entry.active} disabled={off} onPress={off ? undefined : () => setPending({ kind: "switch", entry })} {...(off ? sSelfHost.serverListMainDisabled : null)}>
+                <Icon icon={serverIcon} size={18} color={sSelfHost.serverListIcon.color} />
                 <col {...sSelfHost.serverListCopy}>
-                  <T {...tx(sSelfHost.serverListMain)} {...sSelfHost.serverListName} {...(busy || entry.active || !state.canSwitch ? null : sSelfHost.serverListNameHover)}>{nameOf(entry)}</T>
-                  <T {...tx(sSelfHost.serverListMain)} {...sSelfHost.serverListHost}>
+                  <text {...sSelfHost.serverListName} {...(busy || entry.active || !state.canSwitch ? null : sSelfHost.serverListNameHover)}>{nameOf(entry)}</text>
+                  <text {...sSelfHost.serverListHost}>
                     {entry.kind === "hosted"
                       ? t("selfHost.settings.hostedSub")
                       : t("selfHost.settings.selfHostedSub", { host: hostOf(entry.origin) })}
-                  </T>
+                  </text>
                 </col>
                 {entry.active ? <box {...sSelfHost.serverListDot} /> : null}
-              </Press>
+              </row>
               {entry.kind === "self-hosted" && !entry.active && state.canSwitch ? (
                 <IconButton icon={Icons.stella.Trash2} size="sm" label={t("selfHost.settings.removeA11y", { name: nameOf(entry) })} disabled={busy} onPress={() => setPending({ kind: "remove", entry })} />
               ) : null}
@@ -133,11 +133,10 @@ export function ServerSettingsCard() {
           </row>
         ) : null}
       </col>
-      <Dialog open={pending !== null} onOpenChange={(open) => {
+      <Dialog id="server-settings-card" open={pending !== null} onOpenChange={(open) => {
           if (!open && !busy) setPending(null);
-        }}>
-        <DialogContent fit {...sSettings.settingsConfirmDialog}>
-          <DialogHeader {...sSettings.settingsConfirmDialog_dialogHeader}>
+        }} fit>
+          <DialogHeader>
             <DialogTitle>
               {pending
                 ? t(
@@ -164,7 +163,6 @@ export function ServerSettingsCard() {
                   : t("selfHost.settings.switchButton")}
             </Button>
           </row>
-        </DialogContent>
       </Dialog>
     </SettingsCard>
   );

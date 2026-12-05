@@ -1,5 +1,4 @@
-import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogDescription, DialogTitle, T, tx, VisuallyHidden } from "../../kit/compat";
-import { Button, Icons, type IconData } from "../../kit";
+import { Button, Icons, type IconData, Dialog, DialogBody, DialogCloseButton } from "../../kit";
 import { useAuthDialog } from "./AuthDialog.styles";
 import { useCallback, useEffect, useState } from "react";
 import { MagicLinkAuthFlow } from "./MagicLinkAuthFlow";
@@ -54,21 +53,13 @@ export const AuthDialog = ({ open, onOpenChange }: AuthDialogProps) => {
   );
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent fit {...s.authDialogContent}>
-        <VisuallyHidden asChild>
-          <DialogTitle>{t("global.auth.welcomeTitle")}</DialogTitle>
-        </VisuallyHidden>
-        <VisuallyHidden asChild>
-          <DialogDescription>
-            {t("global.auth.welcomeDescription")}
-          </DialogDescription>
-        </VisuallyHidden>
-        <DialogCloseButton {...s.authDialogClose} />
-        <DialogBody {...s.authDialogBody}>
+    <Dialog id="auth-dialog" open={open} onOpenChange={handleOpenChange} fit label={t("global.auth.welcomeTitle")}>
+        <row {...s.authDialogClose}>
+          <DialogCloseButton />
+        </row>
+        <DialogBody><col w="full" {...s.authDialogBody}>
           <SignInChoices onDismiss={() => handleOpenChange(false)} />
-        </DialogBody>
-      </DialogContent>
+        </col></DialogBody>
     </Dialog>
   );
 };
@@ -102,14 +93,14 @@ function WebAuthMethods() {
   return (
     <>
       <col {...s.authDialogHero}>
-        <T {...tx(s.authDialogHero)} w="full" {...s.authDialogHeadline}>{t("global.auth.welcomeTitle")}</T>
-        <T {...tx(s.authDialogHero)} w="full" {...s.authDialogSub}>{t("global.auth.welcomeSubWeb")}</T>
+        <text w="full" textAlign="center" {...s.authDialogHeadline}>{t("global.auth.welcomeTitle")}</text>
+        <text w="full" textAlign="center" {...s.authDialogSub}>{t("global.auth.welcomeSubWeb")}</text>
       </col>
       <GoogleAuthButton />
       <PasskeyAuthButton />
       <row {...s.authDialogMethodDivider}>
         <box {...s.authDialogMethodDividerLine} />
-        <T {...tx(s.authDialogMethodDivider)}>{t("global.auth.orUseEmail")}</T>
+        <text {...s.authDialogMethodDividerText}>{t("global.auth.orUseEmail")}</text>
         <box {...s.authDialogMethodDividerLine} />
       </row>
       <MagicLinkAuthFlow hideEmailLabel inputVariant="normal" emailPlaceholder={t("global.auth.emailPlaceholder")} autoFocus buttonClassName="pill-btn pill-btn--primary pill-btn--lg auth-dialog-cta" buttonVariant="primary" buttonSize="large" submitLabel={t("common.continue")} sendingLabel={t("global.auth.sending")} resendLabel={t("global.auth.resendEmail")} sentMessage={t("global.auth.magicLinkSentDesktop")} openInboxClassName="pill-btn pill-btn--primary pill-btn--lg auth-dialog-open-inbox" styles={{ form: s.authDialogForm, button: s.authDialogCta, extras: s.authDialogExtras, extrasOpen: s.authDialogExtrasOpen, extrasInner: s.authDialogExtrasInner, sent: s.authDialogSent, openInbox: s.authDialogOpenInbox, error: s.authDialogError }} />
@@ -146,7 +137,7 @@ function GoogleAuthButton() {
       <Button size="lg" w="full" icon={GOOGLE_G} busy={isSigningIn} onPress={() => void handleSignIn()}>
         {isSigningIn ? t("global.auth.googleWaiting") : t("global.auth.googleContinue")}
       </Button>
-      {error ? <T w="full" {...s.authDialogError}>{error}</T> : null}
+      {error ? <text w="full" {...s.authDialogError}>{error}</text> : null}
     </col>
   );
 }
@@ -180,7 +171,7 @@ function PasskeyAuthButton() {
       <Button size="lg" w="full" icon={Icons.stella.KeyRound} busy={isSigningIn} onPress={() => void handleSignIn()}>
         {t("global.auth.passkeyContinue")}
       </Button>
-      {error ? <T w="full" {...s.authDialogError}>{error}</T> : null}
+      {error ? <text w="full" {...s.authDialogError}>{error}</text> : null}
     </col>
   );
 }

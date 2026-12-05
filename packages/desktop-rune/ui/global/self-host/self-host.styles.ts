@@ -10,7 +10,6 @@ export const useSelfHost = sheet((c, t) => ({
   selfHostDialogError: { ...look(fontSize.sm, font.sansWeight, { lh: 1.5, family: "sans" }), color: "#c2410c" },
   selfHostDialog_selfHostDialogText: { pad: 0, pl: 0, pr: 0, pb: 0, mt: 0 },
   selfHostDialogDescription: { ...look(fontSize.md, font.sansWeight), pad: 0, pl: 0, pr: 0, pb: 0 },
-  selfHostDialogInput: { ...look(fontSize.sm, font.sansWeight, { lh: 1.45 }), py: 11, px: 13, w: "full", radius: radius.lg, border: c.borderWeak, fill: mixOklch(c.textStrong, 3, "transparent"), color: c.textStrong, mono: true, focusBorder: c.borderStrong },
   selfHostDialogActions: { mt: 6, justify: "end", gap: 8 },
   selfHostDialogProgress: { h: 3, radius: radius.full },
   selfHostServer: { py: 13, px: 15, gap: 2, radius: radius.xl, border: c.borderWeak },

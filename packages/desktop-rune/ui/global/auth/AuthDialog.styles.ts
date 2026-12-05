@@ -6,6 +6,7 @@ export const useAuthDialog = sheet((c, t) => ({
   authDialogBody: { pt: 36, pb: 28, px: 32, gap: 24, align: "stretch" },
   authDialogGoogleWrap: { gap: 10 },
   authDialogMethodDivider: { ...look(fontSize.sm, 500), align: "center", gap: 12, color: c.mutedForeground, w: "full" },
+  authDialogMethodDividerText: { ...look(fontSize.sm, 500), color: c.mutedForeground },
   authDialogMethodDividerLine: { grow: 1, h: 1, fill: c.borderWeak },
   authDialogHero: { align: "center", gap: 8, textAlign: "center" },
   authDialogHeadline: { ...look(fontSize["2xl"], 600, { lh: 1.2, em: -0.03, family: font.display }), color: c.textStrong, maxW: 360 },

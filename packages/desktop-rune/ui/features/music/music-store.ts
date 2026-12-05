@@ -216,8 +216,8 @@ const stopMaking = (): void => {
   abandon({ key });
 };
 
-/** Longest a song may take before it's given up on. */
-const JOB_LIMIT_MS = 6 * 60_000;
+/** How long one watch of a song is held before it's opened again (the song isn't given up on). */
+const JOB_WATCH_MS = 6 * 60_000;
 
 const problemOf = (error: unknown): MusicProblem | "retry" => {
   if (error instanceof BackendRequestError) {
@@ -231,19 +231,23 @@ const problemOf = (error: unknown): MusicProblem | "retry" => {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Follows one media job to its end: the song's link and length, or null when it failed or vanished. */
-const followJob = (jobId: string, token: number): Promise<{ url: string; duration?: number } | null> =>
+/**
+ * Follows one media job: the song's link and length, null when the server says it failed or is
+ * gone, "unknown" when the watch dropped or ran long (the song may still come: watch it again), or
+ * "broken" when the server refused the watch for good.
+ */
+const followJob = (jobId: string, token: number): Promise<{ url: string; duration?: number } | null | "unknown" | "broken"> =>
   new Promise((resolve) => {
     let done = false;
     let unwatch: (() => void) | null = null;
-    const finish = (value: { url: string; duration?: number } | null) => {
+    const finish = (value: { url: string; duration?: number } | null | "unknown" | "broken") => {
       if (done) return;
       done = true;
       clearTimeout(limit);
       unwatch?.();
       resolve(value);
     };
-    const limit = setTimeout(() => finish(null), JOB_LIMIT_MS);
+    const limit = setTimeout(() => finish("unknown"), JOB_WATCH_MS);
     if (making?.token === token) making.stop = () => finish(null);
     unwatch = backendClient.watch(
       "media.job",
@@ -261,7 +265,7 @@ const followJob = (jobId: string, token: number): Promise<{ url: string; duratio
           finish(null);
         }
       },
-      () => finish(null),
+      (error) => finish(error.retryable || error.code === "UNAVAILABLE" ? "unknown" : "broken"),
     );
     // The watch can answer at once from its cache, before `unwatch` was set.
     if (done) unwatch();
@@ -336,8 +340,25 @@ const makeNext = (): void => {
         abandon({ jobId });
         return;
       }
-      const finished = await followJob(jobId, token);
-      if (!current()) return;
+      let finished = await followJob(jobId, token);
+      // A slow song or a broken watch isn't a failed one: keep following the same job, since a new
+      // request would buy a second song.
+      while (finished === "unknown" && current()) {
+        await wait(2_000);
+        if (!current()) return;
+        if (!signedIn()) {
+          making = null;
+          set({ next: null, problem: { kind: "sign-in" }, advanceWhenReady: false });
+          return;
+        }
+        finished = await followJob(jobId, token);
+      }
+      if (!current() || finished === "unknown") return;
+      if (finished === "broken") {
+        making = null;
+        set({ next: null, problem: signedIn() ? { kind: "failed" } : { kind: "sign-in" }, advanceWhenReady: false });
+        return;
+      }
       if (!finished) {
         // That song failed: the next try is a new request.
         request = ask();

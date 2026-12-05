@@ -245,12 +245,14 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         }, POST_READY_NATIVE_DELAY_MS);
     };
     let wakewordEnabledForRuntime = false;
+    // "Hey Stella" starts a hands-free dictation instead of a voice conversation (Settings → Audio).
+    let wakeWordDictates = loadLocalPreferences(state.stellaDataDirPath ?? config.stellaDataDirPath).wakeWordAction === "dictate";
     let voiceRuntimeOverlayClaimed = false;
     const syncVoiceRuntimeOverlay = () => {
         if (state.isQuitting || state.processRuntime.isShuttingDown()) {
             return;
         }
-        const needed = wakewordEnabledForRuntime || services.uiStateService.state.isVoiceRtcActive;
+        const needed = (wakewordEnabledForRuntime && !wakeWordDictates) || services.uiStateService.state.isVoiceRtcActive;
         if (needed) {
             voiceRuntimeOverlayClaimed = true;
             // warmForStartup() mounts VoiceRuntimeRoot and immediately conceals the overlay on
@@ -469,6 +471,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         getBackendUrl: () => services.authService.getBackendUrl(),
     });
     let isDictationActive = () => false;
+    let startHandsFreeDictation = () => undefined;
     state.isDictationActive = () => isDictationActive();
     const isMeetingCaptureActive = async () => Boolean(state.meetingsService?.isRecording());
     state.isMeetingCaptureActive = isMeetingCaptureActive;
@@ -656,6 +659,11 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             const onWake = () => {
                 if (services.uiStateService.state.isVoiceRtcActive)
                     return;
+                if (wakeWordDictates) {
+                    if (!isDictationActive())
+                        startHandsFreeDictation();
+                    return;
+                }
                 toggleRealtimeVoiceImpl();
             };
             // Engines with the wake word run it themselves on every platform (engine-wake-word.ts);
@@ -704,6 +712,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         },
     });
     isDictationActive = () => Boolean(dictationTap.isActive?.());
+    startHandsFreeDictation = () => dictationTap.toggle({ handsFree: true });
     state.dictationDispose = dictationTap.dispose;
     services.globalInputHook.setDictationTapHandlers({ isEnabled: dictationTap.isEnabled, toggle: dictationTap.toggle });
     const showStella = createShowStellaApi({
@@ -740,6 +749,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             return;
         }
         const wakePrefs = loadLocalPreferences(stellaDataDir);
+        wakeWordDictates = wakePrefs.wakeWordAction === "dictate";
         if (wakePrefs.wakeWordEnabled) {
             wakewordEnabledForRuntime = true;
             ensureWakeword(wakePrefs.wakeWordThreshold)?.setEnabled(true);
@@ -811,6 +821,10 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         voice: voice.api,
         wakeWord: createWakeWordApi({
             getStellaDataDir: lifecycle.getStellaDataDir,
+            onActionChanged: (action) => {
+                wakeWordDictates = action === "dictate";
+                syncVoiceRuntimeOverlay();
+            },
             setListening: (enabled) => {
                 wakewordEnabledForRuntime = Boolean(enabled);
                 if (enabled) {

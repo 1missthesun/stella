@@ -27,6 +27,7 @@ import { PhononModel, type ModelState } from "./local-dictation-model.js";
 
 const IDLE_UNLOAD_MS = 3 * 60_000;
 const FINISH_TIMEOUT_MS = 120_000;
+const PEEK_TIMEOUT_MS = 5_000;
 /** How long a dictation's transcript may wait for the model to download. */
 const SETUP_WAIT_MS = 15 * 60_000;
 /** Audio held while the model is on its way: 15 minutes of 16 kHz s16le. */
@@ -337,6 +338,24 @@ export class LocalDictation {
   cancelOwnedBy(owner: number): void {
     for (const [id, session] of this.sessions) {
       if (session.owner === owner) this.cancel(id);
+    }
+  }
+
+  /**
+   * A hands-free dictation listening for its closing phrase: transcribes `pcm` (its last seconds)
+   * beside the running session, which the engine's worker keeps as it is. Null until the session
+   * is live in the engine (the model is loaded then).
+   */
+  async peek(owner: number, sessionId: string, pcm: ArrayBuffer | Uint8Array): Promise<{ text: string } | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.owner !== owner || !session.live || session.closed || pcm.byteLength === 0) return null;
+    const api = engine();
+    if (!api) return null;
+    try {
+      const result = await withTimeout(api.dictation.transcribePcm(toBase64(pcm)), PEEK_TIMEOUT_MS, "Dictation on this computer took too long.");
+      return { text: (result.text ?? "").trim() };
+    } catch {
+      return null;
     }
   }
 

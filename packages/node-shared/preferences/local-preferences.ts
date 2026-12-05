@@ -5,6 +5,7 @@ import {
   writePrivateFileSync,
 } from "../shared/private-fs.js";
 import { telemetryOptInRequiredHere } from "./telemetry-opt-in-region.js";
+import type { WakeWordAction } from "@stella/contracts/desktop/desktop-types";
 import {
   coerceRealtimeVoiceProvider,
   type RealtimeVoicePreferences,
@@ -48,6 +49,8 @@ export type ImageGenerationPreferences = {
   provider: ImageGenerationProvider;
   model?: string;
 };
+
+export type { WakeWordAction };
 
 export type {
   RealtimeVoiceUnderlyingProvider,
@@ -103,6 +106,8 @@ export type LocalPreferences = {
   chronicleEnabled: boolean;
   chroniclePendingEnable: boolean;
   wakeWordEnabled: boolean;
+  /** What "Hey Stella" starts: a voice conversation, or a hands-free dictation that sends itself. */
+  wakeWordAction: WakeWordAction;
   onboardingCompleted: boolean;
   wakeWordThreshold: number;
   promptPresetSelections: Record<string, string>;
@@ -174,6 +179,7 @@ const DEFAULT_PREFERENCES: LocalPreferences = {
   telemetryOptIn: null,
   telemetryAccountHeld: false,
   wakeWordEnabled: false,
+  wakeWordAction: "voice",
   onboardingCompleted: false,
   wakeWordThreshold: 0.6,
   readAloudEnabled: false,
@@ -326,6 +332,7 @@ const normalizeCurrentPreferences = (
     typeof parsed.wakeWordEnabled === "boolean"
       ? parsed.wakeWordEnabled
       : DEFAULT_PREFERENCES.wakeWordEnabled,
+  wakeWordAction: parsed.wakeWordAction === "dictate" ? "dictate" : DEFAULT_PREFERENCES.wakeWordAction,
   onboardingCompleted: parsed.onboardingCompleted === true,
   wakeWordThreshold:
     typeof parsed.wakeWordThreshold === "number" &&

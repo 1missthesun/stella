@@ -26,7 +26,7 @@ import type { ViewerWindowClosed } from "@stella/contracts/desktop/viewer-window
 import type { MemorySyncStatus } from "@stella/contracts/desktop/memory-sync";
 import type { UiState } from "@stella/contracts/desktop/ui";
 import type { MeetingLevels, MeetingsChanged } from "@stella/contracts/desktop/meetings";
-import type { IpcRect, WindowHighlightTone, VoiceOrchestratorActivity, DictationCaptureEvent, DictationToggle, RuntimeAvailabilitySnapshot, ConnectorConnectRequest, ConnectorConnectUpdate } from "@stella/contracts/desktop/desktop-types";
+import type { IpcRect, WindowHighlightTone, VoiceOrchestratorActivity, DictationCaptureEvent, DictationToggle, RuntimeAvailabilitySnapshot, ConnectorConnectRequest, ConnectorConnectUpdate, WakeWordAction } from "@stella/contracts/desktop/desktop-types";
 
 export const backendLiveEvent = uiEvent<BackendLiveEvent>("backendLiveEvent");
 export const memorySyncStatus = uiEvent<MemorySyncStatus>("memorySyncStatus");
@@ -74,6 +74,7 @@ export const authSessionInvalidated = uiEvent<void>("authSessionInvalidated");
 export const browserSignInResult = uiEvent<BrowserSignInResult>("browserSignInResult");
 export const preferencesReadAloudChanged = uiEvent<boolean>("preferencesReadAloudChanged");
 export const preferencesWakeWordChanged = uiEvent<boolean>("preferencesWakeWordChanged");
+export const preferencesWakeWordActionChanged = uiEvent<WakeWordAction>("preferencesWakeWordActionChanged");
 export const preferencesModelsUpdated = uiEvent<RuntimeModelCatalogSnapshot>("preferencesModelsUpdated");
 export const preferencesLocalModelsChanged = uiEvent<void>("preferencesLocalModelsChanged");
 export const telemetryOptInChanged = uiEvent<void>("telemetryOptInChanged");

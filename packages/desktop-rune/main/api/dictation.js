@@ -246,18 +246,26 @@ export const createDictationApi = (options) => {
             return focused;
         return null;
     };
-    const toggleDictation = () => {
+    /** The dictation shortcut, or "Hey Stella" (`handsFree`: only ever starts, and the dictation sends itself). */
+    const toggleDictation = (/** @type {{ handsFree?: boolean }} */ request = {}) => {
+        const handsFree = request.handsFree === true;
         const target = pickFocusedStellaWindow();
         const startId = randomUUID();
+        /** @type {import("@stella/contracts/desktop/desktop-types").DictationToggle} */
+        const payload = handsFree ? { startId, action: "start", handsFree: true } : { startId };
         const openOrPlayStop = (window) => {
-            if (isRendererRecording(window))
-                playEnabledDictationSound("stopRecording");
+            if (isRendererRecording(window)) {
+                if (!handsFree)
+                    playEnabledDictationSound("stopRecording");
+            }
             else if (captureReady)
                 capture.open(startId, SHORTCUT_CAPTURE_UNCLAIMED_MS);
         };
         if (target) {
+            if (handsFree && isRendererRecording(target))
+                return;
             openOrPlayStop(target);
-            dictationToggle.send(target.webContents, { startId });
+            dictationToggle.send(target.webContents, payload);
             return;
         }
         const companion = options.getCompanionController();
@@ -272,7 +280,7 @@ export const createDictationApi = (options) => {
                 return;
             }
             companion.sendToPanel(dictationToggle, {
-                startId,
+                ...payload,
                 source: "companion",
             });
         })
@@ -489,6 +497,15 @@ export const createDictationApi = (options) => {
                     /** @type {(payload: { sessionId: string }) => unknown} */ ((payload) => {
                         if (typeof payload?.sessionId === "string")
                             onDevice.cancel(payload.sessionId);
+                    }),
+                ),
+                /** A hands-free dictation listening for its closing phrase: the words at the end of what was said so far (`pcm`: its last seconds). */
+                onDevicePeek: fromWindow(
+                    /** @type {(caller: Caller, payload: { sessionId: string; pcm: ArrayBuffer }) => { text: string } | null | Promise<{ text: string } | null>} */ ((caller, payload) => {
+                        const pcm = /** @type {unknown} */ (payload?.pcm);
+                        if (typeof payload?.sessionId !== "string" || !(pcm instanceof ArrayBuffer || pcm instanceof Uint8Array))
+                            return null;
+                        return onDevice.peek(caller.sender.id, payload.sessionId, pcm);
                     }),
                 ),
                 /** @type {(payload: { wav: ArrayBuffer; locales: string[] }) => OnDeviceTranscript | Promise<OnDeviceTranscript>} */

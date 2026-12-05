@@ -110,6 +110,8 @@ type Session = {
   owner: number;
   done: Promise<OnDeviceTranscript>;
   ready: Promise<void>;
+  /** The helper's latest live transcript. */
+  partial: string;
 };
 
 type SpawnedHelper = {
@@ -159,7 +161,7 @@ export class OnDeviceDictation {
     return { available: true, engine: probe.engine, locale: probe.locale, locales: probe.locales ?? [] };
   }
 
-  private spawnHelper(args: string[]): SpawnedHelper {
+  private spawnHelper(args: string[], onPartial?: (text: string) => void): SpawnedHelper {
     const helper = resolveNativeHelperPath(HELPER);
     if (!helper) throw new TranscriptionFailure("On-device dictation isn't installed.", "missing-helper");
     const prompt = usesSpeechAnalyzer() || appHasSpeechUsageDescription() ? ["--prompt"] : [];
@@ -186,6 +188,8 @@ export class OnDeviceDictation {
           newline = buffered.indexOf("\n");
           if (event?.type === "ready") {
             markReady();
+          } else if (event?.type === "partial") {
+            if (typeof event.text === "string") onPartial?.(event.text);
           } else if (event?.type === "final") {
             settle(() => resolve({ text: event.text.trim(), words: event.words ?? [] }));
           } else if (event?.type === "error") {
@@ -213,8 +217,10 @@ export class OnDeviceDictation {
 
   start(owner: number, sessionId: string, locales: readonly string[]): void {
     this.cancel(sessionId);
-    const { child, done, ready } = this.spawnHelper(["stream", ...localeArgs(locales)]);
-    const session: Session = { child, owner, done, ready };
+    const { child, done, ready } = this.spawnHelper(["stream", ...localeArgs(locales)], (text) => {
+      session.partial = text;
+    });
+    const session: Session = { child, owner, done, ready, partial: "" };
     this.sessions.set(sessionId, session);
     void done.finally(() => {
       if (this.sessions.get(sessionId) === session) this.sessions.delete(sessionId);
@@ -244,6 +250,13 @@ export class OnDeviceDictation {
     } finally {
       clearTimeout(timeout);
     }
+  }
+
+  /** The live transcript so far (a hands-free dictation listening for its closing phrase); the audio isn't needed here. */
+  peek(owner: number, sessionId: string, _pcm: ArrayBuffer | Uint8Array): { text: string } | null {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.owner !== owner) return null;
+    return { text: session.partial };
   }
 
   cancel(sessionId: string): void {

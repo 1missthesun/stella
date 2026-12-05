@@ -213,6 +213,7 @@ export const webEngine: Engine = {
     pushAcked: () => unsupported("dictation"),
     finish: () => unsupported("dictation"),
     cancel: async (gen) => ({ cancelled: false, gen }),
+    transcribePcm: () => unsupported("dictation"),
     transcribe: () => unsupported("dictation"),
   },
   inputHook: { start: () => unsupported("inputhook"), stop: async () => ({ stopped: true }) },

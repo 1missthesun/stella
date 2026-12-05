@@ -242,6 +242,8 @@ export function engineApi(request: <T = void>(cmd: string, args?: Record<string,
       pushAcked: (gen: number, pcm: string) => request<{ gen: number }>("dictation.push", { gen, pcm }),
       finish: (gen: number) => request<{ gen: number; text: string; words: Array<{ word: string; startS: number; endS: number }> }>("dictation.finish", { gen }),
       cancel: (gen: number) => request<{ cancelled: boolean; gen: number }>("dictation.cancel", { gen }),
+      /** Base64 16 kHz mono s16le audio, kept short (it goes over the message queue): a hands-free dictation's last seconds, heard for its closing phrase while its session runs. */
+      transcribePcm: (pcm: string) => request<{ text: string; words: Array<{ word: string; startS: number; endS: number }>; audioS: number; decodeMs: number }>("dictation.transcribe", { pcm }),
       /** A whole 16 kHz mono 16-bit WAV file. */
       transcribe: (wavPath: string) => request<{ text: string; words: Array<{ word: string; startS: number; endS: number }>; audioS: number; decodeMs: number }>("dictation.transcribe", { wavPath }),
     },

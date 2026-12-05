@@ -402,6 +402,10 @@ const launcherBun = (tree, work) => {
   if (process.platform === "win32") run(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-xf", zip, "-C", into]);
   else run("unzip", ["-q", zip, "-d", into]);
   const bin = path.join(into, ...asset.member.split("/"));
+  // The bun inside, where the pin names it (memberSha256): the build the launchers install and check.
+  if (asset.memberSha256 && sha256File(bin) !== asset.memberSha256.toLowerCase()) {
+    fail(`The launcher's Bun ${asset.url} holds a ${asset.member} with sha256 ${sha256File(bin)}, not the pinned ${asset.memberSha256}.`);
+  }
   if (process.platform !== "win32") fs.chmodSync(bin, 0o755);
   return bin;
 };

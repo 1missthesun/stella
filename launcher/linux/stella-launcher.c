@@ -90,15 +90,20 @@ typedef struct {
     const char *url;
     const char *sha256;
     const char *member;
+    /* The sha256 of <member> once unpacked (Bun's pins): the installed one is checked against it. */
+    const char *member_sha256;
 } Asset;
 
 static const Asset BUN_ASSETS[] = {
     {"linux-x64", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-linux-x64.zip",
-     "b577331df6125f0c18fee339cafb5acf877b6e82c599f9a1b51fd5c46217d608", "bun-linux-x64/bun"},
+     "b577331df6125f0c18fee339cafb5acf877b6e82c599f9a1b51fd5c46217d608", "bun-linux-x64/bun",
+     "b813d051a32ddfc78b2828ea56383e00b5302beb068167ef8c6c56fb7980de77"},
     {"linux-x64-baseline", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-linux-x64-baseline.zip",
-     "ab1e27f56a2e4a24a9320ec0bf316c020cabef072dcac8c6bcf8d389c6a4fd95", "bun-linux-x64-baseline/bun"},
+     "ab1e27f56a2e4a24a9320ec0bf316c020cabef072dcac8c6bcf8d389c6a4fd95", "bun-linux-x64-baseline/bun",
+     "b813d051a32ddfc78b2828ea56383e00b5302beb068167ef8c6c56fb7980de77"},
     {"linux-arm64", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-linux-aarch64.zip",
-     "68e2666982f28702d445157f031a7fcaebca568ddb35ce7418732461baf070e9", "bun-linux-aarch64/bun"},
+     "68e2666982f28702d445157f031a7fcaebca568ddb35ce7418732461baf070e9", "bun-linux-aarch64/bun",
+     "01907dd2348305064a23489b669847bb6cb4b2f5be708938bf70d1457217d1ca"},
 };
 
 /* The oldest git Stella runs on: its updater and this launcher's recovery merge with
@@ -112,9 +117,9 @@ static const Asset BUN_ASSETS[] = {
 #define GIT_VERSION "2.53.1"
 static const Asset GIT_ASSETS[] = {
     {"linux-x64", RELEASES_URL "/git-runtime/objects/eec1f96a182dca404a8b7e927530c58299633208e8f631ff8d3b8e7229202c4e.tar.gz",
-     "eec1f96a182dca404a8b7e927530c58299633208e8f631ff8d3b8e7229202c4e", NULL},
+     "eec1f96a182dca404a8b7e927530c58299633208e8f631ff8d3b8e7229202c4e", NULL, NULL},
     {"linux-arm64", RELEASES_URL "/git-runtime/objects/1072372d4286d9603b5e70fd2b7da995c614aa48e887d85cd571fedcf7b3eb03.tar.gz",
-     "1072372d4286d9603b5e70fd2b7da995c614aa48e887d85cd571fedcf7b3eb03", NULL},
+     "1072372d4286d9603b5e70fd2b7da995c614aa48e887d85cd571fedcf7b3eb03", NULL, NULL},
 };
 
 static const char *platform_key(void) {
@@ -3445,12 +3450,99 @@ static int extract_zip(const char *archive, const char *dir) {
     return ok ? 0 : -1;
 }
 
+/* Stella's Bun pin for this computer: the app source's launcher.json when it names one for this
+ * platform, else the launcher's own. member_sha256 (the bun inside the zip) is optional: a pin with
+ * it is checked against the installed runtimes/bun-<version>/bun, which is replaced when it is
+ * another build of the same version. */
+typedef struct {
+    char *version, *url, *sha, *member, *member_sha;
+} BunPin;
+
+static void bun_pin_free(BunPin *pin) {
+    free(pin->version); free(pin->url); free(pin->sha); free(pin->member); free(pin->member_sha);
+    memset(pin, 0, sizeof(*pin));
+}
+
+static char *xstrdup_or_null(const char *s) { return s ? xstrdup(s) : NULL; }
+
+static BunPin bun_pin(void) {
+    const char *key = platform_key();
+    BunPin pin = {0};
+    char *manifest_path = xasprintf("%s/packages/desktop/launcher.json", P.app);
+    char *manifest = read_file(manifest_path, NULL);
+    mj_value *json = manifest ? mj_parse(manifest, strlen(manifest)) : NULL;
+    const mj_value *bun = mj_get(json, "bun");
+    const mj_value *asset = mj_get(mj_get(bun, "assets"), key);
+    size_t i;
+    if (json && mj_get_string(bun, "version") && mj_get_string(asset, "url") && mj_get_string(asset, "sha256")) {
+        pin.version = xstrdup(mj_get_string(bun, "version"));
+        pin.url = xstrdup(mj_get_string(asset, "url"));
+        pin.sha = xstrdup(mj_get_string(asset, "sha256"));
+        pin.member = xstrdup_or_null(mj_get_string(asset, "member"));
+        pin.member_sha = xstrdup_or_null(mj_get_string(asset, "memberSha256"));
+    } else {
+        pin.version = xstrdup(BUN_VERSION);
+        for (i = 0; i < sizeof(BUN_ASSETS) / sizeof(BUN_ASSETS[0]); i++)
+            if (!strcmp(BUN_ASSETS[i].key, key)) {
+                pin.url = xstrdup(BUN_ASSETS[i].url);
+                pin.sha = xstrdup(BUN_ASSETS[i].sha256);
+                pin.member = xstrdup_or_null(BUN_ASSETS[i].member);
+                pin.member_sha = xstrdup_or_null(BUN_ASSETS[i].member_sha256);
+            }
+    }
+    mj_free(json);
+    free(manifest);
+    free(manifest_path);
+    return pin;
+}
+
+/* What a runtimes/bun-<version>/bun hashed to this run, so ~150 MB is read at most once per
+ * launcher run (the prefetch thread and every ensure_bun share it), and only for a pin with
+ * memberSha256. */
+static pthread_mutex_t g_bun_hash_lock = PTHREAD_MUTEX_INITIALIZER;
+static char *g_bun_hash_path;
+static char *g_bun_hash;
+
+static void note_bun_hash(const char *bin, const char *sha) {
+    pthread_mutex_lock(&g_bun_hash_lock);
+    free(g_bun_hash_path); free(g_bun_hash);
+    g_bun_hash_path = sha && *sha ? xstrdup(bin) : NULL;
+    g_bun_hash = sha && *sha ? xstrdup(sha) : NULL;
+    pthread_mutex_unlock(&g_bun_hash_lock);
+}
+
+/* Whether <bin> is the build the pin names (always, for a pin without memberSha256). *actual_out
+ * (when asked for) is what it hashed to; the caller frees it. */
+static int bun_matches_pin(const char *bin, const char *member_sha, char **actual_out) {
+    char *actual = NULL;
+    int match;
+    if (actual_out) *actual_out = NULL;
+    if (!member_sha || !*member_sha) return 1;
+    pthread_mutex_lock(&g_bun_hash_lock);
+    if (g_bun_hash_path && !strcmp(g_bun_hash_path, bin)) actual = xstrdup(g_bun_hash);
+    pthread_mutex_unlock(&g_bun_hash_lock);
+    if (!actual) {
+        double started = now_seconds();
+        actual = sha256_file(bin);
+        if (!actual) actual = xstrdup("unreadable");
+        LOG("install: %s sha256 %s (%.0f ms)", bin, actual, (now_seconds() - started) * 1000);
+        note_bun_hash(bin, actual);
+    }
+    match = !strcasecmp(actual, member_sha);
+    if (actual_out) *actual_out = actual;
+    else free(actual);
+    return match;
+}
+
 /* The Bun at <url> when the app's AOT builder already fetched that release:
  * runtimes/bun-aot-<release>/bun (done once .ok is there) came from the same
  * dl.stella.sh/runtimes/bun/<release>/ archive, checked against its sha256.
  * Baseline builds never had a compiler copy. It is linked (or copied) into
- * <dir> and kept when it reports <version>; NULL leaves it to the download. */
-static int reuse_aot_bun(const char *version, const char *url, const char *dir, const char *bin) {
+ * <dir> and kept when it reports <version> (and, for a pin with memberSha256,
+ * is that exact bun); -1 leaves it to the download. rename() puts it in place
+ * atomically, so a Bun running from the old one keeps running. */
+static int reuse_aot_bun(const BunPin *pin, const char *dir, const char *bin) {
+    const char *url = pin->url;
     const char *at = url ? strstr(url, "/runtimes/bun/") : NULL;
     const char *end;
     char *release, *src, *ok, *tmp;
@@ -3464,9 +3556,13 @@ static int reuse_aot_bun(const char *version, const char *url, const char *dir, 
     ok = xasprintf("%s/bun-aot-%s/.ok", P.runtimes, release);
     tmp = xasprintf("%s/.bun.reuse-%d", dir, (int)getpid());
     if (is_executable(src) && file_exists(ok)) {
+        char *actual = pin->member_sha ? sha256_file(src) : NULL;
         mkdirs(dir, 0755);
         unlink(tmp);
-        if (link(src, tmp) == 0 || copy_file(src, tmp, 0755) == 0) {
+        if (pin->member_sha && (!actual || strcasecmp(actual, pin->member_sha))) {
+            LOG("install: runtimes/bun-aot-%s/bun is not the pinned build (sha256 %s, pinned %s); downloading", release,
+                actual ? actual : "unreadable", pin->member_sha);
+        } else if (link(src, tmp) == 0 || copy_file(src, tmp, 0755) == 0) {
             char *argv[] = {tmp, "--version", NULL};
             StrList env = base_environment();
             CmdResult r;
@@ -3477,75 +3573,109 @@ static int reuse_aot_bun(const char *version, const char *url, const char *dir, 
                 cmd_free(&r);
             }
             sl_free(&env);
-            if (got && !strcmp(got, version) && rename(tmp, bin) == 0) {
-                LOG("install: bun %s taken from runtimes/bun-aot-%s (same archive)", version, release);
+            if (got && !strcmp(got, pin->version) && rename(tmp, bin) == 0) {
+                LOG("install: bun %s taken from runtimes/bun-aot-%s (same archive)", pin->version, release);
+                note_bun_hash(bin, actual);
                 rc = 0;
             }
             free(got);
         }
+        free(actual);
         unlink(tmp);
     }
     free(release); free(src); free(ok); free(tmp);
     return rc;
 }
 
-/* Downloads Bun <version> into runtimes/bun-<version>/bun. Also run on a
- * thread while the app source clones (bun_prefetch), so nothing here may
+/* Downloads Bun <version> into runtimes/bun-<version>/bun, or replaces the one
+ * there with the pinned build: the new one is checked against memberSha256 and
+ * renamed over the old one, so there is always a working bun at that path and a
+ * Bun still running from the old file (another Stella) keeps running. Also run
+ * on a thread while the app source clones (bun_prefetch), so nothing here may
  * touch the UI. */
-static int install_bun(const char *version, const char *url, const char *sha, const char *member) {
+static int install_bun(const BunPin *pin) {
+    const char *version = pin->version, *member = pin->member ? pin->member : "bun";
     char *dir = xasprintf("%s/bun-%s", P.runtimes, version);
     char *bin = xasprintf("%s/bun", dir);
     char *archive = xasprintf("%s/bun-%s.zip", P.runtimes, version);
     char *staging = xasprintf("%s/.bun-%s.partial", P.runtimes, version);
-    char *member_path = NULL;
+    char *member_path = NULL, *actual = NULL;
     int rc = -1;
     mkdirs(P.runtimes, 0755);
-    if (reuse_aot_bun(version, url, dir, bin) == 0) { rc = 0; goto out; }
-    LOG("install: downloading bun %s from %s", version, url);
-    if (download(url, archive, sha) != 0) goto out;
+    if (reuse_aot_bun(pin, dir, bin) == 0) { rc = 0; goto out; }
+    LOG("install: downloading bun %s from %s", version, pin->url);
+    if (download(pin->url, archive, pin->sha) != 0) goto out;
     remove_tree(staging);
     if (extract_zip(archive, staging) != 0) goto out;
-    member_path = xasprintf("%s/%s", staging, member ? member : "bun");
-    mkdirs(dir, 0755);
-    unlink(bin);
-    if (rename(member_path, bin) != 0) {
-        set_error("Bun's archive has no %s.", member ? member : "bun");
+    member_path = xasprintf("%s/%s", staging, member);
+    if (!file_exists(member_path)) {
+        set_error("Bun's archive has no %s.", member);
         goto out;
     }
-    chmod(bin, 0755);
-    remove_tree(staging);
-    LOG("install: bun %s ready", version);
+    if (pin->member_sha) {
+        actual = sha256_file(member_path);
+        if (!actual || strcasecmp(actual, pin->member_sha)) {
+            set_error("Bun's archive %s holds a %s with sha256 %s, not the pinned %s.", pin->url, member,
+                      actual ? actual : "unreadable", pin->member_sha);
+            goto out;
+        }
+    }
+    chmod(member_path, 0755);
+    mkdirs(dir, 0755);
+    if (rename(member_path, bin) != 0) {
+        set_error("Could not place Bun at %s: %s", bin, strerror(errno));
+        goto out;
+    }
+    note_bun_hash(bin, actual);
+    LOG("install: bun %s ready%s%s%s", version, actual ? " (sha256 " : "", actual ? actual : "", actual ? ")" : "");
     rc = 0;
 out:
+    remove_tree(staging);
     unlink(archive);
-    free(member_path); free(archive); free(staging); free(dir); free(bin);
+    free(member_path); free(actual); free(archive); free(staging); free(dir); free(bin);
     return rc;
 }
 
-/* The launcher's own Bun pin is almost always the one the app source asks
- * for, so a first install fetches it while git clones. */
+/* The Bun pin is almost always the launcher's own, so a first install fetches
+ * it while git clones. With memberSha256 it also checks the one already there
+ * (in the background, so ensure_bun finds it hashed) and replaces another build
+ * of it. */
 static pthread_t g_bun_prefetch;
 static int g_bun_prefetching;
 
 static void *bun_prefetch_main(void *arg) {
-    size_t i;
-    const char *key = platform_key();
-    (void)arg;
-    for (i = 0; i < sizeof(BUN_ASSETS) / sizeof(BUN_ASSETS[0]); i++)
-        if (!strcmp(BUN_ASSETS[i].key, key)) {
-            if (install_bun(BUN_VERSION, BUN_ASSETS[i].url, BUN_ASSETS[i].sha256, BUN_ASSETS[i].member) != 0)
-                LOG("install: early bun download failed (%s); trying again after the clone", last_error());
-            break;
-        }
+    BunPin *pin = arg;
+    char *bin = xasprintf("%s/bun-%s/bun", P.runtimes, pin->version);
+    char *actual = NULL;
+    if (!is_executable(bin)) {
+        if (install_bun(pin) != 0) LOG("install: early bun download failed (%s); trying again after the clone", last_error());
+    } else if (!bun_matches_pin(bin, pin->member_sha, &actual)) {
+        LOG("install: %s is not the pinned Bun %s build (sha256 %s, pinned %s); replacing it", bin, pin->version, actual,
+            pin->member_sha);
+        if (install_bun(pin) != 0) LOG("install: early bun replacement failed (%s); trying again after the clone", last_error());
+    }
+    free(actual);
+    free(bin);
+    bun_pin_free(pin);
+    free(pin);
     return NULL;
 }
 
 static void start_bun_prefetch(void) {
+    BunPin *pin;
     char *bin;
     if (O.local_bun || g_bun_prefetching) return;
-    bin = xasprintf("%s/bun-%s/bun", P.runtimes, BUN_VERSION);
-    if (!is_executable(bin) && pthread_create(&g_bun_prefetch, NULL, bun_prefetch_main, NULL) == 0)
+    pin = calloc(1, sizeof(*pin));
+    if (!pin) return;
+    *pin = bun_pin();
+    bin = xasprintf("%s/bun-%s/bun", P.runtimes, pin->version);
+    if (pin->url && pin->sha && (!is_executable(bin) || pin->member_sha) &&
+        pthread_create(&g_bun_prefetch, NULL, bun_prefetch_main, pin) == 0) {
         g_bun_prefetching = 1;
+    } else {
+        bun_pin_free(pin);
+        free(pin);
+    }
     free(bin);
 }
 
@@ -3557,29 +3687,9 @@ static void join_bun_prefetch(void) {
 
 static int ensure_bun(void) {
     const char *key = platform_key();
-    const char *version = BUN_VERSION, *url = NULL, *sha = NULL, *member = NULL;
-    char *manifest_path = xasprintf("%s/packages/desktop/launcher.json", P.app);
-    char *manifest = read_file(manifest_path, NULL);
-    mj_value *json = manifest ? mj_parse(manifest, strlen(manifest)) : NULL;
-    char *dir = NULL, *bin = NULL;
-    size_t i;
+    BunPin pin = bun_pin();
+    char *dir = NULL, *bin = NULL, *actual = NULL;
     int rc = -1;
-    free(manifest_path);
-    for (i = 0; i < sizeof(BUN_ASSETS) / sizeof(BUN_ASSETS[0]); i++)
-        if (!strcmp(BUN_ASSETS[i].key, key)) {
-            url = BUN_ASSETS[i].url; sha = BUN_ASSETS[i].sha256; member = BUN_ASSETS[i].member;
-        }
-    if (json) {
-        const mj_value *bun = mj_get(json, "bun");
-        const mj_value *asset = mj_get(mj_get(bun, "assets"), key);
-        const char *v = mj_get_string(bun, "version");
-        if (v && mj_get_string(asset, "url") && mj_get_string(asset, "sha256")) {
-            version = v;
-            url = mj_get_string(asset, "url");
-            sha = mj_get_string(asset, "sha256");
-            member = mj_get_string(asset, "member");
-        }
-    }
 
     if (O.local_bun) {
         char *argv[] = {O.local_bun, "--version", NULL};
@@ -3613,23 +3723,30 @@ static int ensure_bun(void) {
     }
 
     join_bun_prefetch();
-    dir = xasprintf("%s/bun-%s", P.runtimes, version);
+    dir = xasprintf("%s/bun-%s", P.runtimes, pin.version);
     bin = xasprintf("%s/bun", dir);
     if (!is_executable(bin)) {
-        if (!url || !sha) { set_error("No Bun %s for %s.", version, key); goto out; }
+        if (!pin.url || !pin.sha) { set_error("No Bun %s for %s.", pin.version, key); goto out; }
         progress_show("Getting things ready…", 0.30, 0.40);
-        if (install_bun(version, url, sha, member) != 0) goto out;
+        if (install_bun(&pin) != 0) goto out;
+    } else if (pin.url && pin.sha && !bun_matches_pin(bin, pin.member_sha, &actual)) {
+        LOG("install: %s is not the pinned Bun %s build (sha256 %s, pinned %s); replacing it from %s", bin, pin.version,
+            actual, pin.member_sha, pin.url);
+        progress_show("Getting things ready…", 0.30, 0.40);
+        /* The installed one may well still run; the next start tries again. */
+        if (install_bun(&pin) != 0)
+            LOG("install: could not replace Bun %s (%s); starting with the installed one", pin.version, last_error());
     }
     free(g_bun_bin); g_bun_bin = xstrdup(bin);
-    free(g_bun_version); g_bun_version = xstrdup(version);
+    free(g_bun_version); g_bun_version = xstrdup(pin.version);
     rc = 0;
 out:
-    mj_free(json);
+    bun_pin_free(&pin);
+    free(actual);
     free(dir);
     free(bin);
     return rc;
 }
-
 static char *g_engine_bin;
 static char *g_engine_version;
 

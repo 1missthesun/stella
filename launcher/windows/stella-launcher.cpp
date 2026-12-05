@@ -114,23 +114,28 @@ struct Asset {
     const char *url;
     const char *sha256;
     const char *member;
+    // The sha256 of <member> once unpacked (Bun's pins): the installed one is checked against it.
+    const char *memberSha256;
 };
 
 static const Asset kBunAssets[] = {
-    {"win-x64", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-windows-x64.zip",
-     "703418a663ed38f559ef9477729cb5ab5e41bac313b1ec3681a735534c077de0", "bun-windows-x64/bun.exe"},
-    {"win-x64-baseline", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-windows-x64-baseline.zip",
-     "f9752c62772642000e3959057b0fe025923c542e760a5d1a4fdb1c288fa13781", "bun-windows-x64-baseline/bun.exe"},
-    {"win-arm64", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1/bun-windows-aarch64.zip",
-     "2ef0f53285bafbc4137e2b1c7a61cf3c0055d0d1dfa4a30ed4ec2fed42a6926f", "bun-windows-aarch64/bun.exe"},
+    {"win-x64", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1-signed/bun-windows-x64.zip",
+     "5010f4bb4ff6aba78aafbe85e84b9b20ac0aa310f36d0824efbab2387a15abe9", "bun-windows-x64/bun.exe",
+     "a47d85d0f70de7c1a184d2cc1408a647c14d693459c29f8f28b9c9d458e6453d"},
+    {"win-x64-baseline", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1-signed/bun-windows-x64-baseline.zip",
+     "a739df7b6a3277edad408ff07153240ac5f6d97d203a8c55669310afe7773d34", "bun-windows-x64-baseline/bun.exe",
+     "55aa6b131e887f49c53e6a187715848533b171505f4e8fedf8671ee7c46ba917"},
+    {"win-arm64", "https://dl.stella.sh/runtimes/bun/1.4.6-canary.1-signed/bun-windows-aarch64.zip",
+     "ec5e462182030474e420c021cbe56df5ca63862edd1347f4738334f82d93c17d", "bun-windows-aarch64/bun.exe",
+     "6a2b03cae5f9b6891fd5cec84d91cbb644af07a1ec4fa31afe6a58b83fb8355b"},
 };
 
 static const char *kGitVersion = "2.53.0";
 static const Asset kGitAssets[] = {
     {"x64", "https://github.com/git-for-windows/git/releases/download/v2.53.0.windows.3/PortableGit-2.53.0.3-64-bit.7z.exe",
-     "b365da794b1d2225eb24d5f5e09ef7792cfd5fa26c3a3586210280c80dff3a2a", nullptr},
+     "b365da794b1d2225eb24d5f5e09ef7792cfd5fa26c3a3586210280c80dff3a2a", nullptr, nullptr},
     {"arm64", "https://github.com/git-for-windows/git/releases/download/v2.53.0.windows.3/PortableGit-2.53.0.3-arm64.7z.exe",
-     "0db54010054c01f35501cf69e1e32d3710138ecb934d188bd77093afed24300e", nullptr},
+     "0db54010054c01f35501cf69e1e32d3710138ecb934d188bd77093afed24300e", nullptr, nullptr},
 };
 // The same PortableGit repacked for Windows' tar.exe (scripts/publish-portable-git.mjs): what
 // tar.exe writes Defender scans when it is first read, not as it is written, so it unpacks in
@@ -138,9 +143,9 @@ static const Asset kGitAssets[] = {
 // it fails, the self-extractor above.
 static const Asset kGitArchives[] = {
     {"x64", "https://dl.stella.sh/runtimes/portable-git/2.53.0.3/PortableGit-2.53.0.3-x64-4f7d5782ec3bc44e.tar.zst",
-     "4f7d5782ec3bc44e1da44e51917132c50d5e56504ddd886645481228df8fbced", nullptr},
+     "4f7d5782ec3bc44e1da44e51917132c50d5e56504ddd886645481228df8fbced", nullptr, nullptr},
     {"arm64", "https://dl.stella.sh/runtimes/portable-git/2.53.0.3/PortableGit-2.53.0.3-arm64-ad01f93c1c7be213.tar.zst",
-     "ad01f93c1c7be21376925563c5bd7aa51bae437863e0704a8af912887e963a7c", nullptr},
+     "ad01f93c1c7be21376925563c5bd7aa51bae437863e0704a8af912887e963a7c", nullptr, nullptr},
 };
 
 static bool nativeArm64() {
@@ -3714,31 +3719,142 @@ static void ensureGit(bool showProgress = true) {
 }
 
 
-static void installBun(const string &version, const string &url, const string &sha, const string &member);
+// Stella's Bun pin for this computer: the app source's launcher.json when it names one for this
+// platform, else the launcher's own. memberSha256 (the bun.exe inside the zip) is optional: a pin
+// with it is checked against the installed runtimes\bun-<version>\bun.exe, which is replaced when
+// it is another build of the same version (Bun 1.4.6's unsigned canary, which Smart App Control
+// refuses to start, by the Authenticode-signed one).
+struct BunPin {
+    string version, url, sha, member, memberSha;
+    bool pinsAot = true;
+};
+
+static BunPin bunPin() {
+    string key = bunPlatformKey();
+    BunPin pin;
+    pin.version = kBunVersion;
+    for (auto &a : kBunAssets)
+        if (key == a.key) {
+            pin.url = a.url;
+            pin.sha = a.sha256;
+            pin.member = a.member;
+            pin.memberSha = a.memberSha256 ? a.memberSha256 : "";
+        }
+    string manifest;
+    if (readFile(P.app() + L"\\packages\\desktop\\launcher.json", manifest)) {
+        mj_value *json = mj_parse(manifest.data(), manifest.size());
+        pin.pinsAot = !json || mj_get(json, "bunAot") != nullptr;
+        const mj_value *bun = mj_get(json, "bun");
+        const mj_value *asset = mj_get(mj_get(bun, "assets"), key.c_str());
+        const char *v = mj_get_string(bun, "version");
+        if (v && mj_get_string(asset, "url") && mj_get_string(asset, "sha256")) {
+            pin.version = v;
+            pin.url = mj_get_string(asset, "url");
+            pin.sha = mj_get_string(asset, "sha256");
+            pin.member = mj_get_string(asset, "member") ? mj_get_string(asset, "member") : "bun.exe";
+            const char *memberSha = mj_get_string(asset, "memberSha256");
+            pin.memberSha = memberSha ? memberSha : "";
+        }
+        mj_free(json);
+    }
+    return pin;
+}
+
+// The sha256 of a Bun that may be running (another Stella keeps its bun.exe mapped): "" when it
+// can't be read.
+static string bunFileSha256(const wstring &path) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return "";
+    Sha256 sha;
+    vector<char> buf(1 << 20);
+    DWORD n = 0;
+    bool ok = true;
+    while ((ok = ReadFile(h, buf.data(), (DWORD)buf.size(), &n, nullptr) != FALSE) && n > 0) sha.update(buf.data(), n);
+    CloseHandle(h);
+    if (!ok) return "";
+    vector<unsigned char> digest = sha.finish();
+    return hexOf(digest.data(), digest.size());
+}
+
+// What each runtimes\bun-*\bun.exe hashed to this run, so ~150 MB is read at most once per launcher
+// run (the prefetch thread and every ensureBun share it), and only for a pin with memberSha256.
+static std::mutex gBunHashLock;
+static std::map<wstring, string> gBunHashes;
+
+static void noteBunHash(const wstring &bin, const string &sha) {
+    std::lock_guard<std::mutex> lock(gBunHashLock);
+    if (sha.empty()) gBunHashes.erase(bin);
+    else gBunHashes[bin] = sha;
+}
+
+// Whether <bin> is the build the pin names (always, for a pin without memberSha256).
+static bool bunMatchesPin(const wstring &bin, const string &memberSha, string *actualOut = nullptr) {
+    if (memberSha.empty()) return true;
+    string actual;
+    {
+        std::lock_guard<std::mutex> lock(gBunHashLock);
+        auto it = gBunHashes.find(bin);
+        if (it != gBunHashes.end()) actual = it->second;
+    }
+    if (actual.empty()) {
+        ULONGLONG started = GetTickCount64();
+        actual = bunFileSha256(bin);
+        if (actual.empty()) actual = "unreadable";
+        LOG("install: %s sha256 %s (%llu ms)", utf8(bin).c_str(), actual.c_str(), GetTickCount64() - started);
+        noteBunHash(bin, actual);
+    }
+    if (actualOut) *actualOut = actual;
+    return _stricmp(actual.c_str(), memberSha.c_str()) == 0;
+}
+
+// bun.exe files an earlier replacement set aside while a Bun still ran from them; each goes once
+// nothing runs it any more.
+static void removeSetAsideBuns(const wstring &dir) {
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileW((dir + L"\\.bun.old-*").c_str(), &fd);
+    if (find == INVALID_HANDLE_VALUE) return;
+    do {
+        wstring path = dir + L"\\" + fd.cFileName;
+        if (DeleteFileW(path.c_str())) LOG("install: removed %s (set aside by an earlier Bun replacement)", utf8(path).c_str());
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+}
+
+// Moves the new bun.exe at <from> to <bin> so that <bin> is never missing a working Bun: a
+// replace-rename when nothing runs the old one. A Bun still running from <bin> (another Stella, a
+// test copy) keeps it mapped, and Windows lets a running exe be renamed but not replaced or
+// deleted: it is renamed aside in the same folder, the new one takes its name, and the old one
+// goes at a later start (removeSetAsideBuns). Should the second rename fail, the old one is put
+// back.
+static void placeBun(const wstring &from, const wstring &bin) {
+    if (MoveFileExW(from.c_str(), bin.c_str(), MOVEFILE_REPLACE_EXISTING)) return;
+    DWORD replaceError = GetLastError();
+    if (!exists(bin)) fail(format("Could not place Bun at %s (error %lu).", utf8(bin).c_str(), replaceError));
+    wstring dir = bin.substr(0, bin.find_last_of(L'\\'));
+    wstring aside = dir + L"\\.bun.old-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                    std::to_wstring(GetTickCount64()) + L".exe";
+    if (!MoveFileExW(bin.c_str(), aside.c_str(), 0))
+        fail(format("Could not replace %s (error %lu; setting it aside: error %lu).", utf8(bin).c_str(), replaceError,
+                    GetLastError()));
+    if (!MoveFileExW(from.c_str(), bin.c_str(), 0)) {
+        DWORD error = GetLastError();
+        MoveFileExW(aside.c_str(), bin.c_str(), 0);
+        fail(format("Could not place Bun at %s (error %lu).", utf8(bin).c_str(), error));
+    }
+    if (DeleteFileW(aside.c_str())) LOG("install: replaced %s (the old one was not running after all)", utf8(bin).c_str());
+    else LOG("install: %s was running (error %lu); the old one is set aside as %s until nothing runs it", utf8(bin).c_str(),
+             replaceError, utf8(aside).c_str());
+}
+
+static void installBun(const BunPin &pin);
 static void joinBunPrefetch();
 static void pruneAotBun(const string &url, const wstring &bin);
 
 static void ensureBun() {
     string key = bunPlatformKey();
-    string version = kBunVersion, url, sha, member;
-    for (auto &a : kBunAssets)
-        if (key == a.key) { url = a.url; sha = a.sha256; member = a.member; }
-    string manifest;
-    bool pinsAot = true;
-    if (readFile(P.app() + L"\\packages\\desktop\\launcher.json", manifest)) {
-        mj_value *json = mj_parse(manifest.data(), manifest.size());
-        pinsAot = !json || mj_get(json, "bunAot") != nullptr;
-        const mj_value *bun = mj_get(json, "bun");
-        const mj_value *asset = mj_get(mj_get(bun, "assets"), key.c_str());
-        const char *v = mj_get_string(bun, "version");
-        if (v && mj_get_string(asset, "url") && mj_get_string(asset, "sha256")) {
-            version = v;
-            url = mj_get_string(asset, "url");
-            sha = mj_get_string(asset, "sha256");
-            member = mj_get_string(asset, "member") ? mj_get_string(asset, "member") : "bun.exe";
-        }
-        mj_free(json);
-    }
+    BunPin pin = bunPin();
+    const string &version = pin.version;
 
     if (!O.localBun.empty()) {
         CmdResult probe = runCmd({O.localBun, L"--version"}, L"", baseEnvironment(), L"", 60);
@@ -3759,12 +3875,28 @@ static void ensureBun() {
     joinBunPrefetch();
     wstring dir = P.runtimes() + L"\\bun-" + wide(version);
     wstring bin = dir + L"\\bun.exe";
+    removeSetAsideBuns(dir);
     if (!exists(bin)) {
-        if (url.empty()) fail("No Bun " + version + " for " + key + ".");
+        if (pin.url.empty()) fail("No Bun " + version + " for " + key + ".");
         progress("Getting things ready…", 0.30, 0.40);
-        installBun(version, url, sha, member);
+        installBun(pin);
+    } else {
+        string actual;
+        if (!pin.url.empty() && !bunMatchesPin(bin, pin.memberSha, &actual)) {
+            LOG("install: %s is not the pinned Bun %s build (sha256 %s, pinned %s); replacing it from %s",
+                utf8(bin).c_str(), version.c_str(), actual.c_str(), pin.memberSha.c_str(), pin.url.c_str());
+            progress("Getting things ready…", 0.30, 0.40);
+            try {
+                installBun(pin);
+            } catch (const LauncherError &e) {
+                // The installed one may well still run (only a policy that refuses unsigned
+                // programs stops it); the next start tries again.
+                LOG("install: could not replace Bun %s (%s); starting with the installed one", version.c_str(),
+                    e.message.c_str());
+            }
+        }
     }
-    if (!pinsAot) pruneAotBun(url, bin);
+    if (!pin.pinsAot) pruneAotBun(pin.url, bin);
     gBunBin = bin;
     gBunVersion = version;
 }
@@ -3798,8 +3930,9 @@ static void pruneAotBun(const string &url, const wstring &bin) {
     }
 }
 
-static bool reuseAotBun(const string &version, const string &url, const wstring &dir, const wstring &bin) {
-    wstring source = aotBunDir(url);
+// A pin with memberSha256 takes the compiler copy only when it is that exact bun.exe.
+static bool reuseAotBun(const BunPin &pin, const wstring &dir, const wstring &bin) {
+    wstring source = aotBunDir(pin.url);
     if (source.empty()) return false;
     string release = utf8(source.substr(source.rfind(L"bun-aot-") + 8));
     wstring from = source + L"\\bun.exe";
@@ -3809,73 +3942,103 @@ static bool reuseAotBun(const string &version, const string &url, const wstring 
     DeleteFileW(tmp.c_str());
     bool ok = false;
     if (CopyFileW(from.c_str(), tmp.c_str(), FALSE)) {
-        CmdResult probe = runCmd({tmp, L"--version"}, L"", baseEnvironment(), L"", 60);
-        ok = probe.code == 0 && trim(probe.out) == version && MoveFileExW(tmp.c_str(), bin.c_str(), MOVEFILE_REPLACE_EXISTING);
+        string actual = pin.memberSha.empty() ? "" : bunFileSha256(tmp);
+        if (!pin.memberSha.empty() && _stricmp(actual.c_str(), pin.memberSha.c_str()) != 0) {
+            LOG("install: runtimes\\bun-aot-%s\\bun.exe is not the pinned build (sha256 %s, pinned %s); downloading",
+                release.c_str(), actual.c_str(), pin.memberSha.c_str());
+        } else {
+            CmdResult probe = runCmd({tmp, L"--version"}, L"", baseEnvironment(), L"", 60);
+            if (probe.code == 0 && trim(probe.out) == pin.version) {
+                try {
+                    placeBun(tmp, bin);
+                    noteBunHash(bin, actual);
+                    ok = true;
+                } catch (const LauncherError &e) {
+                    LOG("install: %s", e.message.c_str());
+                }
+            }
+        }
     }
     DeleteFileW(tmp.c_str());
-    if (ok) LOG("install: bun %s taken from runtimes\\bun-aot-%s (same archive)", version.c_str(), release.c_str());
+    if (ok) LOG("install: bun %s taken from runtimes\\bun-aot-%s (same archive)", pin.version.c_str(), release.c_str());
     return ok;
 }
 
-// Downloads Bun <version> into runtimes\bun-<version>\bun.exe. Also runs on
-// a thread while git and the app source download (startBunPrefetch), so
-// nothing here may touch the UI.
-static void installBun(const string &version, const string &url, const string &sha, const string &member) {
+// Downloads Bun <version> into runtimes\bun-<version>\bun.exe, or replaces the
+// one there with the pinned build. Also runs on a thread while git and the app
+// source download (startBunPrefetch), so nothing here may touch the UI.
+static void installBun(const BunPin &pin) {
+    const string &version = pin.version;
     wstring dir = P.runtimes() + L"\\bun-" + wide(version);
     wstring bin = dir + L"\\bun.exe";
     {
         mkdirs(P.runtimes());
-        if (reuseAotBun(version, url, dir, bin)) return;
-        LOG("install: downloading bun %s from %s", version.c_str(), url.c_str());
+        if (reuseAotBun(pin, dir, bin)) return;
+        LOG("install: downloading bun %s from %s", version.c_str(), pin.url.c_str());
         wstring archive = P.runtimes() + L"\\bun-" + wide(version) + L".zip";
-        download(url, archive, sha);
+        download(pin.url, archive, pin.sha);
         wstring staging = P.runtimes() + L"\\.bun-" + wide(version) + L".partial";
         removeTree(staging);
         extractArchive(archive, staging);
-        wstring memberPath = staging + L"\\" + wide(member);
+        wstring memberPath = staging + L"\\" + wide(pin.member);
         std::replace(memberPath.begin(), memberPath.end(), L'/', L'\\');
+        if (!exists(memberPath)) fail("Bun's archive has no " + pin.member + ".");
+        string actual;
+        if (!pin.memberSha.empty()) {
+            actual = bunFileSha256(memberPath);
+            if (_stricmp(actual.c_str(), pin.memberSha.c_str()) != 0) {
+                removeTree(staging);
+                DeleteFileW(archive.c_str());
+                fail(format("Bun's archive %s holds a %s with sha256 %s, not the pinned %s.", pin.url.c_str(),
+                            pin.member.c_str(), actual.c_str(), pin.memberSha.c_str()));
+            }
+        }
         mkdirs(dir);
-        DeleteFileW(bin.c_str());
-        if (!MoveFileExW(memberPath.c_str(), bin.c_str(), MOVEFILE_REPLACE_EXISTING)) fail("Bun's archive has no " + member + ".");
+        placeBun(memberPath, bin);
+        noteBunHash(bin, actual);
         removeTree(staging);
         DeleteFileW(archive.c_str());
-        LOG("install: bun %s ready", version.c_str());
+        LOG("install: bun %s ready%s", version.c_str(), actual.empty() ? "" : (" (sha256 " + actual + ")").c_str());
     }
 }
 
-// The launcher's own Bun pin is almost always the one the app source asks
-// for, so a first install fetches it while PortableGit and the source come.
-// Detached, so a launcher that quits mid-download never waits on it.
+// The Bun pin is almost always the launcher's own, so a first install fetches
+// it while PortableGit and the source come. Detached, so a launcher that quits
+// mid-download never waits on it. With memberSha256 it also checks one already
+// there (an install whose app folder went) and replaces another build of it.
 static std::shared_future<void> gBunPrefetch;
 
 static void startBunPrefetch() {
     if (!O.localBun.empty() || gBunPrefetch.valid()) return;
-    if (exists(P.runtimes() + L"\\bun-" + wide(kBunVersion) + L"\\bun.exe")) return;
-    string key = bunPlatformKey();
-    for (auto &a : kBunAssets) {
-        if (key != a.key) continue;
-        string url = a.url, sha = a.sha256, member = a.member;
-        auto done = std::make_shared<std::promise<void>>();
-        gBunPrefetch = done->get_future().share();
-        std::thread([url, sha, member, done]() {
-            SetupConnectionScope connection(SetupConnection::Prefetch);
-            try {
-                installBun(kBunVersion, url, sha, member);
-            } catch (const LauncherError &e) {
-                LOG("install: early bun download failed (%s); trying again after the clone", e.message.c_str());
-            } catch (...) {
-                LOG("install: early bun download failed; trying again after the clone");
+    BunPin pin = bunPin();
+    if (pin.url.empty()) return;
+    wstring bin = P.runtimes() + L"\\bun-" + wide(pin.version) + L"\\bun.exe";
+    if (exists(bin) && pin.memberSha.empty()) return;
+    auto done = std::make_shared<std::promise<void>>();
+    gBunPrefetch = done->get_future().share();
+    std::thread([pin, bin, done]() {
+        SetupConnectionScope connection(SetupConnection::Prefetch);
+        try {
+            string actual;
+            if (!exists(bin)) {
+                installBun(pin);
+            } else if (!bunMatchesPin(bin, pin.memberSha, &actual)) {
+                LOG("install: %s is not the pinned Bun %s build (sha256 %s, pinned %s); replacing it", utf8(bin).c_str(),
+                    pin.version.c_str(), actual.c_str(), pin.memberSha.c_str());
+                installBun(pin);
             }
-            done->set_value();
-        }).detach();
-        return;
-    }
+        } catch (const LauncherError &e) {
+            LOG("install: early bun download failed (%s); trying again after the clone", e.message.c_str());
+        } catch (...) {
+            LOG("install: early bun download failed; trying again after the clone");
+        }
+        done->set_value();
+    }).detach();
 }
 
 static void joinBunPrefetch() {
     if (gBunPrefetch.valid()) gBunPrefetch.wait();
 }
-
 static wstring gEngineBin;
 static string gEngineVersion;
 

@@ -1050,6 +1050,7 @@
       "browserOpenFailed": "Stella couldn't open your browser.",
       "browserStale": "This sign-in expired or was started somewhere else. Sign in again from here.",
       "browserBadCode": "That code didn't work. Check it and try again.",
+      "draftCopy": "This draft copy of Stella can't sign in. It runs on the AI of the Stella that started it.",
       "magicLinkFailed": "Failed to send magic link.",
       "magicLinkSentDesktop": "We sent a sign-in link. Open it on this device to finish.",
       "nicknameDescription": "Pick a name for Stella to use across the app.",

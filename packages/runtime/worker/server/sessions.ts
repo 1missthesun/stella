@@ -489,6 +489,20 @@ export const make = (deps: {
           .catch(() => undefined)
           .finally(runnerGate.open);
       });
+      // Draft copies this Stella's tasks start use its AI (lent-ai-server.ts).
+      forkDelayed(0, () => {
+        void import("./lent-ai-server.js")
+          .then(({ startLentAi }) => {
+            if (sessionClosed) return;
+            startLentAi({
+              dataDir: init.stellaDataDirPath,
+              hostBus,
+              gateway: async () => (await (await loadPiChats()).piChatsFor(session, hostBus)).lentGateway(),
+              addFinalizer,
+            });
+          })
+          .catch((error: unknown) => console.warn("[lent-ai] not lending:", error instanceof Error ? error.message : error));
+      });
       session.storage.maintenance.start({
         isIdle: () => currentSession === session && !hasSessionWork(),
         attachedClientCount: () => hostBus.attachedClientCount(),

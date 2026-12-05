@@ -34,6 +34,7 @@ import {
 import type { DeviceSigner } from "@stella/node-shared/home/device.js";
 import { sleep } from "@stella/node-shared/shared/effect-timers.js";
 import { trialMachineId } from "./trial-machine.js";
+import { isLentAi, LENT_AI_CAPABILITY } from "./lent-ai.js";
 
 export const GATEWAY_SESSION_CAPABILITY_REFRESH_SKEW_MS = 60_000;
 const GATEWAY_SESSION_EXCHANGE_TIMEOUT_MS = 15_000;
@@ -229,6 +230,7 @@ export const dpopHeadersForSessionCapability = async (args: {
   requestId: string;
   now: number;
 }): Promise<Record<string, string>> => {
+  if (args.capability === LENT_AI_CAPABILITY) return {};
   const jti = sessionCapabilityJti(args.capability);
   if (!jti) {
     throw new Error("Stella model gateway returned an invalid session capability.");
@@ -493,6 +495,16 @@ export type GatewaySessionClient = {
 export const createGatewaySessionClient = (
   args: GatewaySessionClientArgs,
 ): GatewaySessionClient => {
+  // A draft copy holds no capability of its own: the Stella that started it adds its own (lent-ai.ts).
+  if (isLentAi()) {
+    let lentSigner: Promise<DeviceSigner> | null = null;
+    return {
+      getCapability: async () => LENT_AI_CAPABILITY,
+      refreshCapability: async () => undefined,
+      invalidate: async () => {},
+      getDeviceSigner: () => (lentSigner ??= Promise.resolve(args.getDeviceSigner())),
+    };
+  }
   const clock = (gatewayOrigin: string): number =>
     args.now ? args.now() : gatewayNow(gatewayOrigin);
   const fetchImpl = args.fetch ?? globalThis.fetch;

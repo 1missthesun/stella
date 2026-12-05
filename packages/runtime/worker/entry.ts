@@ -1,4 +1,5 @@
 import "@stella/node-shared/shared/http-proxy.js";
+import { installLentAiFetch } from "../kernel/lent-ai.js";
 import path from "node:path";
 import {
   getFileLogger,
@@ -38,6 +39,9 @@ import {
   startWorkerTransport,
 } from "./transport.js";
 import { WORKER_EXIT } from "./exit-codes.js";
+
+// A draft copy: its gateway calls go to the Stella that started it (kernel/lent-ai.ts).
+installLentAiFetch();
 
 type ParsedArgs = {
   listenUrl: string;

@@ -3787,6 +3787,11 @@ export function desktopChats(options: DesktopChatsOptions) {
     submit,
     withdraw,
     automation,
+    /** This Stella's own gateway, for the draft copies its tasks start (runtime lent-ai-server.ts). */
+    async lentGateway(): Promise<{ gatewayOrigin: string; fetch: (input: string, init?: RequestInit) => Promise<Response> }> {
+      const { access, gatewayOrigin } = await ensureGateway();
+      return { gatewayOrigin, fetch: (input, init) => access.fetch(input, init) };
+    },
     resumeUsageLimit,
     startAgent,
     ownPlanProblem,

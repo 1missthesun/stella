@@ -4,7 +4,7 @@
 // account, on the engine build users run. Never touches the user's ~/.stella or account.
 //
 // Lifecycle
-//   bun scripts/session.ts start [--account signed-in|plus|pro|max|signed-out] [--email <test account>] [--engine pinned|build|<path>]
+//   bun scripts/session.ts start [--account signed-in|plus|pro|max|signed-out|lent] [--email <test account>] [--engine pinned|build|<path>]
 //       [--headless] [--show] [--installed] [--first-run] [--keep-data] [--claude-login host] [--audible] [--speakers] [--default-size] [--real-desktop] [--name <run>]
 //       [--open-url <stella://…>]   start it the way the system does for a link
 //   bun scripts/session.ts restart          stop, then start again on the same data, home and account (a real app restart)
@@ -39,6 +39,16 @@
 // --claude-login host lends the run this computer's Claude Code login (access token only, in the run's own
 // CLAUDE_CONFIG_DIR, deleted on stop) and picks Claude Code on Haiku, so a run gets real replies.
 // --installed lets app-source updates move this checkout, as in an installed app (prove those from a clone).
+// --account lent: no test account; the copy is signed out and its AI is lent by the running Stella whose agent starts it
+// (packages/contracts/lent-ai.ts; STELLA_LENT_AI_FILE in that agent's shell): its plan or Starter AI, its model keys, its
+// Claude Code and Antigravity logins, its model choices (seeded into the copy's preferences) and its backend.
+// Draft copies: run from a draft of an installed Stella (a worktree of its app, e.g. $STELLA_DRAFTS_DIR/<name>), start
+// runs the draft as a Stella of its own on lent AI (always --account lent; never --installed): STELLA_DRAFT_COPY=1 keeps
+// its app-source off the shared git data, which the jail hands in read-only with the installed packages, and the UI runs
+// in production mode. On Linux without bwrap it runs unjailed (warned); a bwrap that fails refuses; without pactl, muted
+// and silent. It never takes --real-desktop, and its run is d<hash>, apart from developer test-account runs (c<hash>).
+// A lent copy sets STELLA_DRAFT_COPY too (auth-service.ts refuses any session), keeps only a lent run's data
+// (--keep-data), and when the lender's Claude Code is on its default login, its home holds your ~/.claude and ~/.claude.json.
 // --audible plays sound; test copies are muted otherwise (STELLA_RUNE_MUTE_AUDIO). On Linux every run's sound,
 // audible or not, goes to the run's own null sink (`sink` in the run record; record `<sink>.monitor`), never a real
 // output: Pulse clients (the media page, Chromium, web views) through PULSE_SINK, ALSA/PipeWire ones (the engine's
@@ -59,6 +69,7 @@
 // paths (`homeShared` in the run record); the checkout's secrets (.dev.vars, .env) are closed to a Windows copy.
 // A real file a proof needs goes in on purpose: `cp <file> "$(bun scripts/session.ts dir)/home/Downloads/"`.
 // STELLA_VERIFY_HOME_JAIL=0 turns it off. `<run>/home-jail.json` is the jail's command, to run anything where the copy runs.
+// STELLA_VERIFY_PRINT_JAIL=1 start …: a dry run that prints the jail's command and the copy's env names, and launches nothing.
 // Linux runs the engine on a private headless Wayland display (sway on wlroots' headless backend,
 // software rendering; SCALE=<n> sets its output scale). macOS runs windows unseen (RUNE_UNSEEN: invisible, click-through, never activated, still
 // presenting for shot/record/input); --show puts a real window on screen under a shared window slot
@@ -75,11 +86,12 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { borrowClaudeLogin, ensureSway, installedAppSharingGit, isolatedXdgEnv, realUserHome, removeBorrowedClaudeLogin } from "../../../.agents/skills/verify-stella/cli/isolation.mjs";
+import { LENT_AI_CREDENTIALS_PATH, LENT_AI_FILE_ENV, LENT_AI_TOKEN_HEADER, parseLentAiEndpoint } from "../../contracts/lent-ai";
 import { launcherRoot, pinnedBunVersion, stellaBun } from "../host/services/stella-bun";
+import { borrowClaudeLogin, ensureSway, installedAppSharingGit, isolatedXdgEnv, realUserHome, removeBorrowedClaudeLogin } from "./isolation.mjs";
 import { carrying, descendants, installedStellaPaths, mentions, type Proc, processTable, protectedFrom, same } from "./process-table";
 import { forceRemove, markRunDir, runDirFor, runsRoot, sweepDeadRuns } from "./run-dirs";
 import { noteSinkSurvivors, openRunSink, releaseRunSink } from "./run-sink";
@@ -92,8 +104,21 @@ const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? (
 const has = (name: string) => args.includes(name);
 const MAC = process.platform === "darwin";
 const WIN = process.platform === "win32";
-/** One run per checkout unless named: two agents in two checkouts never share (and wipe) a run folder. */
-const defaultRunName = () => `c${createHash("sha256").update(REPO).digest("hex").slice(0, 7)}`;
+/** One run per checkout unless named: two agents in two checkouts never share (and wipe) a run folder. A draft's run
+ * (always on lent AI, never signed in) is named apart from developer test-account runs: d<hash>, not c<hash>. */
+const defaultRunName = () => `${isDraftCheckout() ? "d" : "c"}${createHash("sha256").update(REPO).digest("hex").slice(0, 7)}`;
+/** A draft: a linked worktree of the installed Stella's own git data, where its tasks change Stella (start runs it as a
+ * draft copy). A function so the run name can use it before the helpers below exist. */
+function isDraftCheckout(): boolean {
+  const installed = installedAppSharingGit(REPO);
+  if (!installed) return false;
+  const gitPath = (which: string) => {
+    const out = spawnSync("git", ["rev-parse", "--path-format=absolute", which], { cwd: REPO, encoding: "utf8" }).stdout?.trim() ?? "";
+    try { return realpathSync(out); } catch { return out; }
+  };
+  const real = (entry: string) => { try { return realpathSync(entry); } catch { return path.resolve(entry); } };
+  return gitPath("--absolute-git-dir") !== gitPath("--git-common-dir") && real(installed) !== real(REPO);
+}
 const runName = flag("--name") ?? process.env.STELLA_RUNE_RUN ?? defaultRunName();
 /** On disk, with short paths (runtime and bridge sockets live under it): see run-dirs.ts. */
 const RUN_DIR = runDirFor(runName);
@@ -109,7 +134,7 @@ type Run = {
   runDir: string; dataDir: string; userDataDir: string; homeDir: string; evidenceDir: string; ctlPort: number;
   display?: string; slot?: string; unseen?: boolean; homeJail?: string; homeShared?: string[]; winJail?: { job: string; spec: string; account: string; granted: string[] }; runMark?: string; muted?: boolean; engine?: EngineChoice;
   /** Linux: the null sink all of the run's sound plays into, and its pactl module. */ sink?: { name: string; module: number };
-  pids: Record<string, number>; /** each pid's birth (ms), so a reused id is never taken for it */ born?: Record<string, number>; account?: { email: string; plan?: string }; headless: boolean; startedAt: string; startArgs?: string[];
+  pids: Record<string, number>; /** each pid's birth (ms), so a reused id is never taken for it */ born?: Record<string, number>; account?: { email?: string; plan?: string; mode?: "lent" }; headless: boolean; startedAt: string; startArgs?: string[];
 };
 
 const fail = (message: string): never => {
@@ -247,7 +272,10 @@ const pinnedEngine = async (): Promise<EngineChoice> => {
   if (!pin.version || !asset) return fail(`launcher.json pins no stella-engine for ${platformAsset()}; start with --engine build (cargo build --release in packages/desktop-rune/engine).`);
   const dir = path.join(ENGINE_CACHE, pin.version);
   const exe = asset.app ? path.join(dir, asset.app, "Contents/MacOS/stella-engine") : path.join(dir, asset.member ?? ENGINE_EXE);
-  if (!existsSync(path.join(dir, ".complete")) || !existsSync(exe)) {
+  // The same build where the launchers install it (an installed app's draft has it there already).
+  const installed = path.join(launcherRoot(), "runtimes", `stella-engine-${pin.version}`, asset.app ? path.join(asset.app, "Contents/MacOS/stella-engine") : ENGINE_EXE);
+  const fromLauncher = !existsSync(path.join(dir, ".complete")) && existsSync(installed);
+  if (!fromLauncher && (!existsSync(path.join(dir, ".complete")) || !existsSync(exe))) {
     const response = await fetch(asset.url);
     if (!response.ok) return fail(`engine download ${asset.url}: HTTP ${response.status}`);
     const zip = Buffer.from(await response.arrayBuffer());
@@ -271,7 +299,7 @@ const pinnedEngine = async (): Promise<EngineChoice> => {
   const note = src.tree !== pin.version || src.edited
     ? `This checkout's packages/desktop-rune/engine (${src.tree}${src.edited ? ", with uncommitted edits" : ""}) is not the pinned build ${pin.version}: users get this source's host and UI on engine ${pin.version}, so this is what they run. If your change touches engine/, build it and start with --engine build.`
     : undefined;
-  return { path: exe, source: "pinned", version: pin.version, note };
+  return { path: fromLauncher ? installed : exe, source: "pinned", version: pin.version, note };
 };
 
 /** Your cargo build of this checkout's engine; refuses one older than the engine sources. */
@@ -311,8 +339,10 @@ const resolveEngine = async (): Promise<EngineChoice> => {
 const evidenceRoot = () => {
   const configured = process.env.STELLA_VERIFY_EVIDENCE_DIR?.trim();
   if (configured) return configured;
-  const outputs = path.join(os.homedir(), ".stella/outputs");
-  return existsSync(outputs) ? path.join(outputs, "verify-stella") : path.join(REPO, ".agents/skills/verify-stella/artifacts");
+  // Never inside the checkout: a draft's proof would be committed with it.
+  const root = path.join(os.homedir(), ".stella/outputs/verify-stella");
+  mkdirSync(root, { recursive: true });
+  return root;
 };
 
 /** The folders of a home where people keep their own files. A run's home has its own, empty: in a test copy "my
@@ -328,6 +358,38 @@ const unlinkPlanted = (runDir: string, rels: string[]) => {
     const entry = path.join(runDir, rel);
     try { if (lstatSync(entry).isSymbolicLink()) rmSync(entry); } catch {}
   }
+};
+
+/** An entry of the real home (`source`) that a run's home holds as it is, under `name`. */
+type HomeEntry = { name: string; source: string };
+
+/**
+ * Makes the run home's `name` ready for its HomeEntry: with `mount` (the Linux home jail binds the real one there) an
+ * empty folder or file to mount on, else a link to the real one (a junction, or a file link, else a hard link, on
+ * Windows). A link a previous run left goes first; a real folder or file with something in it is never replaced:
+ * the message says why it isn't shared.
+ */
+const placeHomeEntry = (homeDir: string, { name, source }: HomeEntry, mount: boolean): string | undefined => {
+  const dest = path.join(homeDir, name);
+  const folder = statSync(source).isDirectory();
+  const found = lstatSync(dest, { throwIfNoEntry: false });
+  if (found?.isSymbolicLink()) rmSync(dest);
+  else if (found && mount) return undefined;
+  else if (found?.isDirectory()) { try { rmdirSync(dest); } catch { return `${dest} already holds files`; } }
+  else if (found) { if (found.size) return `${dest} already holds something`; rmSync(dest); }
+  if (mount) {
+    if (folder) mkdirSync(dest, { recursive: true });
+    else writeFileSync(dest, "");
+    return undefined;
+  }
+  try {
+    symlinkSync(source, dest, WIN ? (folder ? "junction" : "file") : folder ? "dir" : "file");
+  } catch (error) {
+    // Windows without the right to make file links (no Developer Mode): a hard link on the same disk.
+    if (!WIN || folder) return `${dest}: ${(error as Error).message}`;
+    try { linkSync(source, dest); } catch (again) { return `${dest}: ${(again as Error).message}`; }
+  }
+  return undefined;
 };
 
 const seedRunHome = (homeDir: string) => {
@@ -430,11 +492,11 @@ const homeToolFolders = (realHome: string, pathList: string, { guarded = [], nam
  * run shares (sound, systemd, the display with --show). The boundary is the account's home (canonical), not an
  * inherited HOME. Without a jail, `start` refuses to run on Linux (`prefix` undefined).
  */
-const homeJail = (runDir: string, homeDir: string, dataDir: string, { writable, readable, overlays, runtimeShares }: { writable: string[]; readable: string[]; overlays: string[]; runtimeShares?: string[] }): { prefix?: string[]; status: string; shared?: string[]; plainPrefix?: string[] } => {
+const homeJail = (runDir: string, homeDir: string, dataDir: string, { writable, readable, overlays, runtimeShares, hidden, homeEntries = [] }: { writable: string[]; readable: string[]; overlays: string[]; runtimeShares?: string[]; hidden?: { readable: string[]; writable: string[] }; homeEntries?: HomeEntry[] }): { prefix?: string[]; status: string; shared?: string[]; plainPrefix?: string[]; noBwrap?: boolean } => {
   if (WIN || MAC) return { prefix: [], status: "unavailable on this platform" };
   if (process.env.STELLA_VERIFY_HOME_JAIL === "0") return { prefix: [], status: "off (STELLA_VERIFY_HOME_JAIL=0)" };
   const bwrap = ["/usr/bin/bwrap", "/bin/bwrap"].find(existsSync);
-  if (!bwrap) return { status: "missing bwrap (install bubblewrap)" };
+  if (!bwrap) return { status: "missing bwrap (install bubblewrap)", noBwrap: true };
   const realHome = canonicalPath(realUserHome());
   const run = canonicalPath(runDir);
   if (isUnder(realHome)(run)) return { status: `the run folder ${run} is inside the home; set STELLA_RUNE_RUNS_DIR outside it` };
@@ -477,6 +539,9 @@ const homeJail = (runDir: string, homeDir: string, dataDir: string, { writable, 
     "--bind", homeDir, realHome,
     // The real ~/.stella, and the run home's own, are the run's data: a mount, so paths through it stay as given.
     "--bind", dataDir, path.join(realHome, ".stella"), "--bind", dataDir, path.join(homeDir, ".stella"),
+    // Entries of the real home the run's home holds as they are (the lending Stella's default Claude Code login), at
+    // the same place in both of the run's names for its home (placeHomeEntry made the mount points).
+    ...homeEntries.filter((entry) => existsSync(entry.source)).flatMap((entry) => ["--bind", entry.source, path.join(homeDir, entry.name), "--bind", entry.source, path.join(realHome, entry.name)]),
   ];
   // Overlays only for the shared caches inside the home; everything named is bound by its own path wherever it is
   // (a checkout in /var/tmp or on another disk would be hidden otherwise), after the masks above.
@@ -491,21 +556,33 @@ const homeJail = (runDir: string, homeDir: string, dataDir: string, { writable, 
     return ["--overlay-src", entry, "--overlay", path.join(layer, "upper"), path.join(layer, "work"), entry];
   });
   const layers = overlayArgs(path.join(runDir, "home-jail"));
-  const probe = (args: string[]) => spawnSync(bwrap, [...args, "true"], { encoding: "utf8", timeout: 10_000 });
+  // `hidden` (a draft's git data and packages in the installed Stella, the lending Stella's files) is shared by an args
+  // file, never on the command line: process-table.ts takes a process naming the installed Stella for it, and `stop`
+  // would leave the copy running. sh hands bwrap the file on JAIL_ARGS_FD and execs it (same pid, bwrap's own argv).
+  const hiddenArgs = hidden ? [...existing(hidden.readable).flatMap((entry) => ["--ro-bind", entry, entry]), ...existing(hidden.writable).flatMap((entry) => ["--bind", entry, entry])] : [];
+  const argsFile = path.join(runDir, "home-jail.args");
+  if (hiddenArgs.length) writeFileSync(argsFile, hiddenArgs.map((arg) => `${arg}\0`).join(""));
+  const lead = hiddenArgs.length ? ["/bin/sh", "-c", `exec "$@" ${JAIL_ARGS_FD}<"$0"`, argsFile, bwrap] : [bwrap];
+  const fromFile = hiddenArgs.length ? ["--args", String(JAIL_ARGS_FD)] : [];
+  const probe = (args: string[]) => spawnSync(lead[0]!, [...lead.slice(1), ...args, "true"], { encoding: "utf8", timeout: 10_000 });
   // Overlays after the binds: the checkout's node_modules sit inside the writable checkout.
-  const full = [...base, ...binds, ...layers];
+  const full = [...base, ...binds, ...fromFile, ...layers];
   // Without overlay support (older kernels or bwrap) the same folders are read-only instead. The compositor always
   // runs that way: two overlay mounts can't share one upper or work folder ("Device or resource busy"), which is also
   // why the probe has layers of its own: its namespace (a PID namespace's) goes away after `true` returns, not with it.
-  const plain = [...base, ...binds, ...layered.flatMap((entry) => ["--ro-bind", entry, entry])];
+  const plain = [...base, ...binds, ...fromFile, ...layered.flatMap((entry) => ["--ro-bind", entry, entry])];
   const probeRoot = path.join(runDir, "home-jail-probe");
-  const overlaysWork = probe([...base, ...binds, ...overlayArgs(probeRoot)]).status === 0;
+  const overlaysWork = probe([...base, ...binds, ...fromFile, ...overlayArgs(probeRoot)]).status === 0;
   try { forceRemove(probeRoot); } catch {}
-  if (overlaysWork) return { prefix: [bwrap, ...full], status: "on", shared, plainPrefix: [bwrap, ...plain] };
+  const sharedAll = [...shared, ...existing([...(hidden?.readable ?? []), ...(hidden?.writable ?? []), ...homeEntries.map((entry) => entry.source)])];
+  if (overlaysWork) return { prefix: [...lead, ...full], status: "on", shared: sharedAll, plainPrefix: [...lead, ...plain] };
   const result = probe(plain);
   if (result.status !== 0) return { status: `bwrap failed: ${(result.stderr || result.error?.message || "").trim()}` };
-  return { prefix: [bwrap, ...plain], status: layers.length ? "on (caches and node_modules read-only: overlay unavailable)" : "on", shared, plainPrefix: [bwrap, ...plain] };
+  return { prefix: [...lead, ...plain], status: layers.length ? "on (caches and node_modules read-only: overlay unavailable)" : "on", shared: sharedAll, plainPrefix: [...lead, ...plain] };
 };
+
+/** The descriptor bwrap reads the hidden half of its arguments from (homeJail). */
+const JAIL_ARGS_FD = 9;
 
 /**
  * What of the real home a macOS test copy reads, found from the Seatbelt denials of a copy that starts, chats, runs
@@ -733,12 +810,14 @@ const macUnsandboxedChromium = (runDir: string, binary: string): string => {
   return launcher;
 };
 
-/** Every node_modules tree in the checkout (the root's and each workspace's), not the ones nested inside them. */
-const nodeModulesTrees = (root: string): string[] => {
+/** Every node_modules tree in the checkout (the root's and each workspace's), not the ones nested inside them. With
+ * `linked`, a node_modules that is a link (a draft's, into the installed Stella or its package sets) adds its target there. */
+const nodeModulesTrees = (root: string, linked?: string[]): string[] => {
   const found: string[] = [];
   const walk = (dir: string, depth: number) => {
     const entries = (() => { try { return readdirSync(dir, { withFileTypes: true }); } catch { return []; } })();
     for (const entry of entries) {
+      if (linked && entry.isSymbolicLink() && entry.name === "node_modules") { try { linked.push(realpathSync(path.join(dir, entry.name))); } catch {} continue; }
       if (!entry.isDirectory() || entry.name === ".git" || entry.name === "target" || entry.name === ".cache") continue;
       const full = path.join(dir, entry.name);
       if (entry.name === "node_modules") found.push(full);
@@ -774,11 +853,11 @@ const showOnHyprland = async (env: Record<string, string>, command: string[], w:
  * the home jail binds them back): sound and, with --show, the real display's Wayland socket. Never a socket that
  * starts programs outside the copy: the systemd user manager (so task containment is off in a copy) or Hyprland's
  * control socket (the harness places a --show window from outside). */
-const sharedRuntime = (show: boolean): string[] => {
+const sharedRuntime = (show: boolean, sound = true): string[] => {
   const real = process.env.XDG_RUNTIME_DIR;
   if (!real) return [];
   const wayland = process.env.WAYLAND_DISPLAY ?? "";
-  const names = ["pipewire-0", "pipewire-0-manager", "pulse/native", ...(show && wayland && !wayland.includes("/") ? [wayland, `${wayland}.lock`] : [])];
+  const names = [...(sound ? ["pipewire-0", "pipewire-0-manager", "pulse/native"] : []), ...(show && wayland && !wayland.includes("/") ? [wayland, `${wayland}.lock`] : [])];
   return names.map((name) => path.join(real, name)).filter(existsSync);
 };
 
@@ -789,7 +868,7 @@ const sharedRuntime = (show: boolean): string[] => {
  * registry and browser-bridge sockets stay in the run folder. Only sound (PipeWire, Pulse) and, with --show,
  * the real display are shared. --real-desktop skips it.
  */
-const privateDesktop = async (env: Record<string, string>, show: boolean) => {
+const privateDesktop = async (env: Record<string, string>, show: boolean, sound = true) => {
   const real = process.env.XDG_RUNTIME_DIR;
   const runtime = path.join(RUN_DIR, "xdg");
   rmSync(runtime, { recursive: true, force: true });
@@ -797,7 +876,7 @@ const privateDesktop = async (env: Record<string, string>, show: boolean) => {
   const wayland = process.env.WAYLAND_DISPLAY ?? "";
   // libpulse refuses a symlinked `pulse` folder ("Failed to create secure directory") and the copy then
   // has no sound devices at all; a real folder with only the server's socket linked in works.
-  if (real) for (const entry of sharedRuntime(show)) {
+  if (real) for (const entry of sharedRuntime(show, sound)) {
     const link = path.join(runtime, path.relative(real, entry));
     mkdirSync(path.dirname(link), { recursive: true, mode: 0o700 });
     symlinkSync(entry, link);
@@ -810,9 +889,15 @@ const privateDesktop = async (env: Record<string, string>, show: boolean) => {
 <policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
 `);
   const log = openSync(path.join(RUN_DIR, "desktop.log"), "a");
-  const daemon = spawn("dbus-daemon", [`--config-file=${conf}`, "--nofork", "--nopidfile"], { stdio: ["ignore", log, log], detached: true });
+  // Without dbus-daemon (Fedora ships dbus-broker alone): dbus-broker-launch, which takes its socket by socket activation
+  // and needs the user's own bus for systemd (its launcher's only, outside the jail; nothing on this bus is activatable).
+  const onPath = (name: string) => !!spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout?.trim();
+  const broker = !onPath("dbus-daemon") && onPath("dbus-broker-launch") && onPath("systemd-socket-activate");
+  const daemon = broker
+    ? spawn("systemd-socket-activate", ["-l", socket, ...["PATH", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].filter((key) => process.env[key]).flatMap((key) => ["-E", key]), "dbus-broker-launch", "--scope", "user", `--config-file=${conf}`], { stdio: ["ignore", log, log], detached: true })
+    : spawn("dbus-daemon", [`--config-file=${conf}`, "--nofork", "--nopidfile"], { stdio: ["ignore", log, log], detached: true });
   let failed: string | undefined;
-  daemon.on("error", (error) => { failed = `dbus-daemon: ${error.message} (install dbus, or start with --real-desktop)`; });
+  daemon.on("error", (error) => { failed = `${broker ? "dbus-broker-launch" : "dbus-daemon"}: ${error.message} (install dbus-daemon, or start with --real-desktop)`; });
   daemon.unref();
   for (let i = 0; i < 100 && !failed && !existsSync(socket); i++) await Bun.sleep(30);
   if (failed || !existsSync(socket)) { closeSync(log); try { process.kill(daemon.pid!); } catch {} throw new Error(failed ?? `The run's session bus did not start; see ${path.join(RUN_DIR, "desktop.log")}.`); }
@@ -826,6 +911,7 @@ const privateDesktop = async (env: Record<string, string>, show: boolean) => {
   for (let i = 0; i < 200 && alive(desktop.pid!) && !existsSync(path.join(stateDir, "control.sock")); i++) await Bun.sleep(25);
   if (!existsSync(path.join(stateDir, "control.sock"))) {
     for (const pid of [desktop.pid, daemon.pid]) { try { process.kill(pid!); } catch {} }
+    if (broker) try { process.kill(-daemon.pid!); } catch {}
     throw new Error(`The run's stand-in desktop did not start; see ${path.join(RUN_DIR, "desktop.log")}.`);
   }
   // The host starts on the light/dark the stand-in portal will report (the real desktop's, or THEME).
@@ -880,9 +966,73 @@ const logTail = (lines = 25) => {
   } catch { return ""; }
 };
 
+/**
+ * VITE_STELLA_BACKEND_URL as this process was started with. Bun fills process.env from the working folder's .env files
+ * too, and packages/desktop-rune/.env names the dev backend, which must never stand in for the lender's: a value one of
+ * them holds counts only when the process's own starting environment had it (Linux), else it is unknown.
+ */
+const inheritedBackend = (): string | undefined => {
+  const value = process.env.VITE_STELLA_BACKEND_URL?.trim();
+  if (!value) return undefined;
+  const line = (entry: string) => entry.replace(/^\s*(export\s+)?/, "").replace(/\s*=\s*/, "=").replace(/=(["'])(.*)\1\s*$/, "=$2").trim() === `VITE_STELLA_BACKEND_URL=${value}`;
+  const envFiles = [".env", ".env.local", `.env.${process.env.NODE_ENV || "development"}`, `.env.${process.env.NODE_ENV || "development"}.local`];
+  if (!envFiles.some((name) => { try { return readFileSync(path.join(process.cwd(), name), "utf8").split("\n").some(line); } catch { return false; } })) return value;
+  try { return readFileSync("/proc/self/environ", "utf8").split("\0").some((entry) => entry === `VITE_STELLA_BACKEND_URL=${value}`) ? value : undefined; } catch { return undefined; }
+};
+
+/** What a lent copy takes from the lending Stella's preferences: its model, engine and reasoning choices. */
+const LENT_PREFERENCES = ["defaultModels", "modelOverrides", "reasoningEfforts", "agentRuntimeEngine", "useNativeClaudeCodeRuntime", "codexModel", "codexModelExplicit", "modelRevision", "chatGptModelGeneration", "codexReasoningEffort", "codexServiceTier", "claudeCodeModel", "claudeCodeReasoningEffort", "maxAgentConcurrency", "imageGeneration", "realtimeVoice"];
+
+/**
+ * --account lent (always for a draft copy): the copy is never signed in; the Stella whose agent runs this lends it its
+ * AI (contracts/lent-ai.ts) through the endpoint file its agents' shells name in STELLA_LENT_AI_FILE, which the copy
+ * reads by that same path. Its Claude Code login folder and Antigravity home are shared by their own paths too.
+ */
+const lentAi = async () => {
+  const given = process.env[LENT_AI_FILE_ENV]?.trim();
+  const text = (() => { try { return given ? readFileSync(given, "utf8") : undefined; } catch { return undefined; } })();
+  const endpoint = text === undefined ? null : parseLentAiEndpoint(text);
+  if (!given || !endpoint) fail(`--account lent: ${!given ? `${LENT_AI_FILE_ENV} is unset` : text === undefined ? `${given} can't be read` : `${given} holds no endpoint (that Stella isn't running)`}; run this from a task of the Stella whose AI the copy should use.`);
+  const file = canonicalPath(given!);
+  const lenderDataDir = path.dirname(path.dirname(file));
+  const claude = await fetch(`${endpoint!.url}${LENT_AI_CREDENTIALS_PATH}`, {
+    method: "POST",
+    headers: { [LENT_AI_TOKEN_HEADER]: endpoint!.token, "content-type": "application/json" },
+    body: JSON.stringify({ operation: "claude-config" }),
+    signal: AbortSignal.timeout(20_000),
+  }).then(async (response) => (response.ok ? await response.json() as { configDir?: unknown; signedIn?: unknown } : null)).catch(() => null);
+  const claudeConfigDir = typeof claude?.configDir === "string" && existsSync(claude.configDir) ? canonicalPath(claude.configDir) : undefined;
+  // Signed in on Claude Code's default login (no config folder of its own): the copy's Claude Code finds it where the
+  // CLI looks by default, ~/.claude and ~/.claude.json of its HOME, which hold the real ones (start, placeHomeEntry).
+  const claudeHome: HomeEntry[] = claude?.configDir === null && claude?.signedIn === true
+    ? [".claude", ".claude.json"].map((name) => ({ name, source: path.join(realUserHome(), name) })).filter((entry) => existsSync(entry.source)).map((entry) => ({ ...entry, source: canonicalPath(entry.source) }))
+    : [];
+  const agy = path.join(lenderDataDir, "antigravity-cli", "default");
+  const lenderPrefs = (() => { try { return JSON.parse(readFileSync(path.join(lenderDataDir, "preferences.json"), "utf8")) as Record<string, unknown>; } catch { return {}; } })();
+  const preferences = Object.fromEntries(LENT_PREFERENCES.filter((key) => lenderPrefs[key] !== undefined).map((key) => [key, lenderPrefs[key]]));
+  return { file, claudeConfigDir, claudeHome, antigravityHome: existsSync(agy) ? canonicalPath(agy) : undefined, preferences, claudeAnswered: !!claude };
+};
+
 async function start() {
-  const shared = installedAppSharingGit(REPO);
-  if (shared) fail(`INSTALLED_APP_CHECKOUT: this checkout shares its git data with the installed Stella at ${shared}; a test copy here would rewrite its update refs. Run from the stella-v2 clone, a worktree of it, or a separate clone.`);
+  // A draft: a worktree of the installed Stella (where its tasks change Stella). It runs as a draft copy: app-source
+  // inert (STELLA_DRAFT_COPY), the shared git data and the installed packages read-only, never signed in, AI lent.
+  const installedApp = installedAppSharingGit(REPO);
+  const linkedWorktree = !!installedApp && canonicalPath(git("rev-parse", "--absolute-git-dir")) !== canonicalPath(git("rev-parse", "--path-format=absolute", "--git-common-dir"));
+  if (installedApp && (!linkedWorktree || canonicalPath(installedApp) === canonicalPath(REPO))) fail(`INSTALLED_APP_CHECKOUT: this is the installed Stella's own checkout (${installedApp}); a test copy here would rewrite its update refs. Run from a draft (a worktree of it), the stella-v2 clone, or a separate clone.`);
+  const draft = !!installedApp;
+  const accountFlag = flag("--account");
+  if (draft && accountFlag !== undefined && accountFlag !== "lent") fail(`--account ${accountFlag}: a draft copy is never signed in; it uses the AI of the Stella whose task starts it (--account lent).`);
+  const accountMode = accountFlag ?? (draft ? "lent" : "pro");
+  if (!["signed-in", "plus", "pro", "max", "signed-out", "lent"].includes(accountMode)) fail(`--account takes signed-in, plus, pro, max, signed-out or lent, not ${accountMode}.`);
+  if (draft && has("--installed")) fail("--installed: a draft copy never moves the installed Stella's git data.");
+  if (draft && process.env.STELLA_VERIFY_HOME_JAIL === "0") fail("STELLA_VERIFY_HOME_JAIL=0: a draft copy always runs in the home jail where this computer has one.");
+  // Nothing that lets the copy's programs start outside the jail: your session bus and runtime folder (systemd, portals).
+  if (draft && has("--real-desktop")) fail("--real-desktop: a draft copy never gets your session bus or runtime folder; programs it asked them to start would run outside the home jail.");
+  if (accountMode === "lent" && flag("--claude-login")) fail("--claude-login: a copy on lent AI uses the lending Stella's own Claude Code login.");
+  // In a lent copy the backend is the lender's (its gateway answers only its own): the one this shell inherited from it.
+  const backendUrl = process.env.STELLA_BACKEND_URL?.trim() || (accountMode === "lent" ? inheritedBackend() : undefined);
+  if (draft && !backendUrl) fail("no backend address (VITE_STELLA_BACKEND_URL or STELLA_BACKEND_URL): run this from a task of the Stella whose AI the copy should use.");
+  const lent = accountMode === "lent" ? await lentAi() : undefined;
   const BUN = stellaBunOrExit();
   if (existsSync(POINTER)) {
     const old = readRun();
@@ -896,6 +1046,8 @@ async function start() {
   const lastRun = path.join(RUN_DIR, "last-run.json");
   const previous: Run | null = existsSync(POINTER) ? readRun() : existsSync(lastRun) ? JSON.parse(readFileSync(lastRun, "utf8")) : null;
   const keepData = has("--keep-data") && existsSync(path.join(RUN_DIR, "data"));
+  // A copy on lent AI is never signed in: it keeps only a store that was a lent copy's, never a test account's session.
+  if (keepData && accountMode === "lent" && previous?.account?.mode !== "lent") fail(`--keep-data: run ${runName}'s data isn't a lent copy's (it may hold a signed-in session); start it without --keep-data, or use another --name.`);
   if (!keepData) removeRunDir();
   try { markRunDir(RUN_DIR); } catch (error) { fail((error as Error).message); }
   const sweptRuns = sweepDeadRuns(RUN_DIR);
@@ -925,24 +1077,22 @@ async function start() {
   writeFileSync(path.join(homeDir, ".gitconfig"), "[user]\n\tname = Stella Rune Verify\n\temail = verify@test.stella.local\n");
   const keyFile = path.join(RUN_DIR, "protected-storage.key");
   if (!keepData || !existsSync(keyFile)) writeFileSync(keyFile, randomBytes(32).toString("base64url"), { mode: 0o600 });
-  const accountMode = flag("--account") ?? "pro";
-  if (!["signed-in", "plus", "pro", "max", "signed-out"].includes(accountMode)) fail(`--account takes signed-in, plus, pro, max or signed-out, not ${accountMode}.`);
   const firstRun = has("--first-run");
   const claudeLogin = flag("--claude-login");
   if (claudeLogin && claudeLogin !== "host") fail("--claude-login takes host.");
   const claudeConfigDir = path.join(RUN_DIR, "provider-homes", "claude");
   if (!keepData) {
     writeFileSync(path.join(dataDir, "ui-state.json"), JSON.stringify(firstRun ? {} : { "stella-onboarding-complete": "true" }));
-    const prefs = { ...(firstRun ? {} : { onboardingCompleted: true }), ...(claudeLogin ? { agentRuntimeEngine: "claude_code_local", claudeCodeModel: "haiku" } : {}) };
+    const prefs = { ...(lent?.preferences ?? {}), ...(firstRun ? {} : { onboardingCompleted: true }), ...(claudeLogin ? { agentRuntimeEngine: "claude_code_local", claudeCodeModel: "haiku" } : {}) };
     writeFileSync(path.join(dataDir, "preferences.json"), JSON.stringify(prefs));
   }
   const headless = has("--headless");
   const engineChoice = headless ? undefined : await resolveEngine();
-  const muted = !has("--audible");
+  let muted = !has("--audible");
   const speakers = has("--speakers");
   if (!MAC && !WIN && !speakers && flag("--mic") === "real" && !muted) fail("--mic real with --audible needs --speakers on Linux: the run's sink would take the microphone's place.");
   if (claudeLogin) borrowClaudeLogin({ claudeConfigDir, oauthToken: process.env.STELLA_VERIFY_CLAUDE_OAUTH_TOKEN });
-  const minted = accountMode === "signed-out" ? null : await mint(accountMode);
+  const minted = accountMode === "signed-out" || accountMode === "lent" ? null : await mint(accountMode);
   const ctlPort = await freePort();
 
   const env: Record<string, string> = {};
@@ -963,12 +1113,16 @@ async function start() {
   const launcherChannel = (() => { try { return process.env.STELLA_LAUNCHER === "1" && fstatSync(3).isSocket(); } catch { return false; } })();
   if (launcherChannel) env.STELLA_LAUNCHER = "1";
   if (has("--installed")) env.STELLA_APP_SOURCE_INSTALLED = "1";
-  if (muted) env.STELLA_RUNE_MUTE_AUDIO = "1";
   env.RUNE_TEST_MIC = testMic();
   const pids: Record<string, number> = {};
-  const opened = !MAC && !WIN && !speakers ? openRunSink(RUN_DIR, runName) : undefined;
-  if (typeof opened === "string") fail(`no private audio sink (${opened}). A test copy never plays to this computer's speakers; start with --speakers only when a person is testing by hand.`);
-  const sink = opened as Exclude<typeof opened, string>;
+  // No pactl (or, for a draft copy, no sound server it reaches): no sink, muted, and no sound sockets shared.
+  const noPactl = !MAC && !WIN && !speakers && !!spawnSync("pactl", ["--version"]).error;
+  const opened = !MAC && !WIN && !speakers && !noPactl ? openRunSink(RUN_DIR, runName) : undefined;
+  const soundless = noPactl || (draft && typeof opened === "string");
+  if (typeof opened === "string" && !soundless) fail(`no private audio sink (${opened}). A test copy never plays to this computer's speakers; start with --speakers only when a person is testing by hand.`);
+  if (soundless) muted = true;
+  if (muted) env.STELLA_RUNE_MUTE_AUDIO = "1";
+  const sink = typeof opened === "string" ? undefined : opened;
   // Until the run record holds it, a start that fails unloads the sink itself, unless something it launched still
   // runs: then the sink and its record stay (a leftover sink is harmless, a stream moved to the speakers isn't)
   // for the next start or the sweep of dead runs.
@@ -1019,14 +1173,35 @@ async function start() {
     ...(process.env.STELLA_P2P_NAME?.trim() ? { STELLA_P2P_NAME: process.env.STELLA_P2P_NAME.trim() } : {}),
     ...(process.env.STELLA_P2P_RELAY?.trim() ? { STELLA_P2P_RELAY: process.env.STELLA_P2P_RELAY.trim() } : {}),
     ...(process.env.STELLA_P2P_RENDEZVOUS?.trim() ? { STELLA_P2P_RENDEZVOUS: process.env.STELLA_P2P_RENDEZVOUS.trim() } : {}),
-    ...(process.env.STELLA_BACKEND_URL?.trim() ? { VITE_STELLA_BACKEND_URL: process.env.STELLA_BACKEND_URL.trim() } : {}),
+    ...(backendUrl ? { VITE_STELLA_BACKEND_URL: backendUrl } : {}),
     // A local stella.sh build (`next start` in packages/website) for pages the app loads from the site: What's New demos, map embeds.
     ...(process.env.STELLA_WEB_URL?.trim() ? { VITE_STELLA_WEB_URL: process.env.STELLA_WEB_URL.trim() } : {}),
     ...(minted ? { STELLA_DEV_HARNESS_SESSION_TOKEN: minted.sessionToken } : {}),
   });
+  // A copy on lent AI (every draft copy) never signs in: auth-service.ts refuses a stored session and any sign-in.
+  if (lent) env.STELLA_DRAFT_COPY = "1";
+  // As installed Stella runs it.
+  if (draft) env.STELLA_RUNE_UI_MODE ??= "production";
+  if (lent) {
+    env[LENT_AI_FILE_ENV] = lent.file;
+    if (lent.antigravityHome && !env.STELLA_ANTIGRAVITY_CLI_HOME) env.STELLA_ANTIGRAVITY_CLI_HOME = lent.antigravityHome;
+  }
   const privateBus = !MAC && !WIN && !has("--real-desktop");
   // What of the real home the run is handed by path (read-only): its tools, the engine, Bun and the checkout's git folder.
   const gitCommon = (() => { const dir = git("rev-parse", "--path-format=absolute", "--git-common-dir"); return dir && !dir.startsWith(REPO + path.sep) ? dir : ""; })();
+  // A draft's git data and packages are the installed Stella's: read-only, and on Linux off bwrap's command line (homeJail).
+  const linkedModules: string[] = [];
+  const modulesTrees = MAC && !draft ? [] : nodeModulesTrees(REPO, draft ? linkedModules : undefined);
+  const hidden = {
+    readable: [...(draft ? [gitCommon, ...linkedModules] : []), ...(lent ? [lent.file] : [])].filter(Boolean),
+    writable: [...(lent ? [lent.claudeConfigDir, lent.antigravityHome].filter((dir): dir is string => !!dir) : []), ...((MAC || WIN) ? (lent?.claudeHome ?? []).map((entry) => entry.source) : [])],
+  };
+  // The lender's default Claude Code login, where the copy's HOME has it: mounted by the Linux home jail (on mount points
+  // made here), linked into the run's home anywhere else (below, once the jail is known) and opened to it by path.
+  const claudeHome = lent?.claudeHome ?? [];
+  const mountHome = !MAC && !WIN && jailed;
+  const homeEntryNotes: string[] = [];
+  if (mountHome) for (const entry of claudeHome) { const note = placeHomeEntry(homeDir, entry, true); if (note) homeEntryNotes.push(note); }
   // The engine's own folder (on macOS the folder holding its .app bundle).
   const engineFolder = engineChoice ? (engineChoice.path.match(/^(.*)\/[^/]+\.app\/Contents\/MacOS\//)?.[1] ?? path.dirname(engineChoice.path)) : "";
   const chromium = MAC ? macChromium(env.STELLA_RUNE_CHROMIUM) : {};
@@ -1036,18 +1211,37 @@ async function start() {
   const tools = WIN && (process.env.STELLA_VERIFY_HOME_JAIL === "0" || !existsSync(TEST_ACCOUNT_RECORD)) ? { shared: [] as string[], refused: [] as string[] } : homeToolFolders(realUserHome(), env.PATH ?? "", {
     guarded: WIN ? [] : (process.env.XCURSOR_PATH ?? "").split(path.delimiter),
     // Windows: Bun by its folder (the account runs it from there), the engine's folder and Stella's runtimes.
-    named: [engineFolder, WIN ? path.dirname(BUN) : BUN, gitCommon, chromium.bundle ?? "", ...(WIN ? [path.join(launcherRoot(), "runtimes")] : []), ...(swayChoice?.path ? [swayChoice.path] : []), ...(swayChoice?.libDir ? [swayChoice.libDir] : [])],
+    named: [engineFolder, WIN ? path.dirname(BUN) : BUN, draft ? "" : gitCommon, chromium.bundle ?? "", ...(WIN ? [path.join(launcherRoot(), "runtimes")] : []), ...(swayChoice?.path ? [swayChoice.path] : []), ...(swayChoice?.libDir ? [swayChoice.libDir] : [])],
   });
   const jailPaths = {
     writable: [REPO, evidenceDir],
     readable: tools.shared,
-    overlays: [...[env.BUN_INSTALL_CACHE_DIR, env.MISE_DATA_DIR].filter((dir): dir is string => !!dir), ...(MAC ? [] : nodeModulesTrees(REPO))],
+    overlays: [...[env.BUN_INSTALL_CACHE_DIR, env.MISE_DATA_DIR].filter((dir): dir is string => !!dir), ...(MAC ? [] : modulesTrees)],
   };
-  const jail: WinJail & { plainPrefix?: string[] } = WIN
-    ? winHomeJail(RUN_DIR, homeDir, BUN, { writable: jailPaths.writable, readable: jailPaths.readable, secrets: checkoutSecrets(REPO) })
-    : MAC ? macHomeJail(RUN_DIR, jailPaths) : homeJail(RUN_DIR, homeDir, dataDir, { ...jailPaths, runtimeShares: privateBus ? sharedRuntime(has("--show") && !headless) : undefined });
+  // macOS (a profile file) and Windows (ACLs) take the hidden paths as any other.
+  const withHidden = { ...jailPaths, readable: [...jailPaths.readable, ...hidden.readable], writable: [...jailPaths.writable, ...hidden.writable] };
+  let jail: WinJail & { plainPrefix?: string[]; noBwrap?: boolean } = WIN
+    ? winHomeJail(RUN_DIR, homeDir, BUN, { writable: withHidden.writable, readable: withHidden.readable, secrets: checkoutSecrets(REPO) })
+    : MAC ? macHomeJail(RUN_DIR, withHidden) : homeJail(RUN_DIR, homeDir, dataDir, { ...jailPaths, hidden, homeEntries: mountHome ? claudeHome : [], runtimeShares: privateBus ? sharedRuntime(has("--show") && !headless, !soundless) : undefined });
+  // A draft copy on a computer without bwrap runs as a Windows copy without its account does: warned, HOME and XDG
+  // still the run's, its home's ~/.stella a link to its data (there is no mount for it). A bwrap that is there but
+  // fails is something to fix: the draft copy doesn't start.
+  if (!jail.prefix && draft && !MAC && !WIN && !jail.noBwrap) fail(`the home jail can't start (${jail.status}), so the draft copy won't run outside it; fix that and start again.`);
+  if (!jail.prefix && draft && !MAC && !WIN) {
+    console.error(`session: no home jail (${jail.status}); the draft copy runs without one.`);
+    jail = { prefix: [], status: `off (${jail.status})` };
+    try { rmdirSync(homeStella); symlinkSync(dataDir, homeStella, "dir"); } catch {}
+  }
   if (!jail.prefix) fail(`no home jail (${jail.status}), so agents in the test copy could read your personal files and write anywhere in your real home. Fix that, or start with STELLA_VERIFY_HOME_JAIL=0 to run without one.`);
   const jailPrefix = jail.prefix ?? [];
+  // Unjailed, or a macOS or Windows jail: the run's home links to the real entries (the jail opened them by path).
+  if (!(mountHome && jailPrefix.length)) for (const entry of claudeHome) { const note = placeHomeEntry(homeDir, entry, false); if (note) homeEntryNotes.push(note); }
+  if (process.env.STELLA_VERIFY_PRINT_JAIL === "1") {
+    const argsFile = path.join(RUN_DIR, "home-jail.args");
+    const hiddenArgs = !MAC && !WIN && jailPrefix.includes(argsFile) && existsSync(argsFile) ? readFileSync(argsFile, "utf8").split("\0").filter(Boolean) : null;
+    console.log(JSON.stringify({ status: jail.status, prefix: jailPrefix, plainPrefix: jail.plainPrefix ?? null, hiddenArgs, writable: jailPaths.writable, readable: jailPaths.readable, overlays: jailPaths.overlays, hidden, homeEntries: claudeHome, homeEntryNotes, envKeys: Object.keys(env).sort() }, null, 1));
+    process.exit(0);
+  }
   if (WIN && jailPrefix.length) {
     // The run's home is the copy's whole profile: what Windows programs read for "the user's folders" points there.
     const local = path.join(homeDir, "AppData", "Local");
@@ -1088,6 +1282,7 @@ async function start() {
 
   const log = openSync(path.join(RUN_DIR, "host.log"), "a");
   let display: string | undefined;
+  let softwareVulkan: string | undefined;
   let slot: string | undefined;
   let spawnError: string | undefined;
   const unseen = MAC && !headless && !has("--show");
@@ -1103,7 +1298,7 @@ async function start() {
     child.unref();
     return child.pid ?? 0;
   };
-  if (privateBus) Object.assign(pids, await privateDesktop(env, has("--show") && !headless));
+  if (privateBus) Object.assign(pids, await privateDesktop(env, has("--show") && !headless, !soundless));
   if (headless) {
     const stdoutLog = openSync(path.join(RUN_DIR, "host.stdout"), "a");
     pids.host = launch([BUN, path.join(ROOT, "host/services/headless.ts"), ...openUrlArgs], ["ignore", stdoutLog, log, ...(launcherChannel ? [3] : [])]);
@@ -1133,7 +1328,7 @@ async function start() {
       }
     } else {
       const sway = swayChoice ?? ensureSway();
-      if (!sway.path) fail(`no sway for the run's private display (system sway, STELLA_VERIFY_SWAY=<path>, or .agents/skills/verify-stella/scripts/fetch-sway.sh): ${sway.output ?? ""}`);
+      if (!sway.path) fail(`no sway for the run's private display: install sway (apt install sway, dnf install sway, pacman -S sway…), or set STELLA_VERIFY_SWAY=<path to a sway>${process.env.HYPRLAND_INSTANCE_SIGNATURE ? ", or start with --show" : ""}. ${sway.output ?? ""}`.trim());
       const [sw, sh] = process.env.SCREEN?.split("x").map(Number) ?? [w + 40, h + 40];
       const scale = Number(process.env.SCALE ?? 1) || 1;
       // The compositor's own runtime folder: the socket, and nothing of the user's session (the app
@@ -1172,6 +1367,7 @@ async function start() {
       pids.compositor = compositor.pid!;
       compositor.unref();
       display = path.join(runtime, "wayland-1");
+      softwareVulkan = process.env.STELLA_RUNE_VK_ICD || [`lvp_icd.json`, `lvp_icd.${os.machine()}.json`].map((name) => path.join("/usr/share/vulkan/icd.d", name)).find(existsSync);
       for (let i = 0; i < 100 && alive(compositor.pid!) && !existsSync(display); i++) await Bun.sleep(50);
       if (!alive(compositor.pid!) || !existsSync(display)) throw new Error(`The run's private display (sway) could not start; see ${path.join(RUN_DIR, "host.log")}.`);
       Object.assign(env, {
@@ -1179,7 +1375,7 @@ async function start() {
         WAYLAND_DISPLAY: display,
         XDG_SESSION_TYPE: "wayland",
         // Software Vulkan (lavapipe) unless the caller names a driver (e.g. NVIDIA's ICD, to measure real GPU memory).
-        VK_ICD_FILENAMES: process.env.STELLA_RUNE_VK_ICD || "/usr/share/vulkan/icd.d/lvp_icd.json",
+        ...(softwareVulkan ? { VK_ICD_FILENAMES: softwareVulkan } : {}),
         STELLA_RUNE_SCREEN_W: String(sw),
         STELLA_RUNE_SCREEN_H: String(sh),
       });
@@ -1200,14 +1396,14 @@ async function start() {
     // frame needs it) gave a loaded machine "no GPU gave a device" on the hand-over, and after 3 tries a window that
     // never showed a GPU frame is given up mid-proof ("window not open"). The window starts on the GPU instead, as on
     // a machine with a real one; RUNE_CPU_FIRST=auto in this shell tests the hand-over itself.
-    if (display && !process.env.RUNE_CPU_FIRST) env.RUNE_CPU_FIRST = "0";
+    if (display && softwareVulkan && !process.env.RUNE_CPU_FIRST) env.RUNE_CPU_FIRST = "0";
     if (!MAC && !WIN && has("--show")) pids.engine = await showOnHyprland(env, [...jailPrefix, engineChoice!.path], w, h);
     else pids.engine = launch([engineChoice!.path, ...openUrlArgs], ["ignore", log, log, ...(launcherChannel ? [3] : [])]);
   }
   closeSync(log);
   const born = (() => { try { const table = processTable(); return Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, table.get(pid)?.born ?? 0])); } catch { return {}; } })();
   const startArgs = args.filter((a, i) => !["--keep-data"].includes(a) && args[i - 1] !== "--email" && a !== "--email");
-  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, ...(jail.shared?.length ? { homeShared: jail.shared } : {}), ...(jail.job && jail.spec && jail.account ? { winJail: { job: jail.job, spec: jail.spec, account: jail.account.sid, granted: [RUN_DIR, evidenceDir] } } : {}), runMark, muted, engine: engineChoice, sink, pids, born, headless, account: minted ? { email: minted.email, plan: minted.plan } : undefined, startedAt: new Date().toISOString(), startArgs };
+  const run: Run = { runDir: RUN_DIR, dataDir, userDataDir, homeDir, evidenceDir, ctlPort, display, slot, unseen: unseen || undefined, homeJail: jail.status, ...(jail.shared?.length ? { homeShared: jail.shared } : {}), ...(jail.job && jail.spec && jail.account ? { winJail: { job: jail.job, spec: jail.spec, account: jail.account.sid, granted: [RUN_DIR, evidenceDir, ...[...hidden.readable, ...hidden.writable].filter(existsSync).map(canonicalPath)] } } : {}), runMark, muted, engine: engineChoice, sink, pids, born, headless, account: minted ? { email: minted.email, plan: minted.plan } : lent ? { mode: "lent" } : undefined, startedAt: new Date().toISOString(), startArgs };
   writeFileSync(POINTER, JSON.stringify(run, null, 1));
   sinkRecorded = true;
   const deadline = Date.now() + 90_000;
@@ -1223,6 +1419,10 @@ async function start() {
     ...(!jail.status.startsWith("on") && jail.status !== WIN_NO_ACCOUNT ? [`Agents in the test copy can still read your personal files and write the real home (~/.stella included) by absolute path: home jail ${jail.status}`] : []),
     ...(tools.refused.length ? [`Not shared into the run (personal folders): ${tools.refused.join(", ")}`] : []),
     ...(chromiumNote ? [chromiumNote] : []),
+    ...(lent && !lent.claudeAnswered ? ["The lending Stella didn't answer for its Claude Code login; on Claude Code the copy may not reply."] : []),
+    ...(claudeHome.length ? [`The copy's Claude Code uses your default login: its home holds your ${claudeHome.map((entry) => `~/${entry.name}`).join(" and ")}.`] : []),
+    ...homeEntryNotes.map((note) => `Not shared into the run's home: ${note}.`),
+    ...(soundless ? ["No private audio sink (pactl is missing or reaches no sound server): the copy is muted and has no sound."] : []),
     ...(WIN && jailPrefix.length ? [`The copy runs as ${jail.account!.user} on a desktop of its own: it can't open your files, registry, processes or windows.`] : []),
     ...(!MAC && !WIN && has("--real-desktop") ? ["--real-desktop gives the copy your session bus and runtime folder (systemd, keyring, portals): programs it asks them to start run outside the home jail."] : []),
   ];
@@ -1330,7 +1530,7 @@ async function tap() {
 async function typeText() {
   const text = flag("--text");
   if (text === undefined) fail("type needs --text.");
-  if (has("--paste") || text!.length > 40) await play([{ paste: text }]);
+  if (has("--paste") || text!.length > 40) await play([{ type: "paste", text }]);
   else await play([{ type: "type", text, every: 0.02 }]);
   // Enter goes in its own request: in the same batch it can fire before the text lands.
   if (has("--enter")) await play([{ type: "key", name: "Enter" }]);
@@ -1543,7 +1743,7 @@ async function restart() {
   const run = await stop(true);
   if (!run) fail(`no run named ${runName} to restart.`);
   writeFileSync(POINTER, JSON.stringify({ ...run, pids: {}, born: {} }, null, 1));
-  args = ["start", ...(run!.startArgs ?? []).filter((a) => a !== "start"), "--keep-data", ...(run!.account ? ["--email", run!.account.email] : [])];
+  args = ["start", ...(run!.startArgs ?? []).filter((a) => a !== "start"), "--keep-data", ...(run!.account?.email ? ["--email", run!.account.email] : [])];
   await start();
 }
 

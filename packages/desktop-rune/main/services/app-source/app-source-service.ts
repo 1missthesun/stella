@@ -933,13 +933,15 @@ export class AppSourceService {
     void this.checkLinkedCheckout().then(() => {
       this.followBackend();
       this.watchGit();
+      // A linked worktree's hooks are its main checkout's (a draft run as its own copy): never this one's to write.
+      if (this.linkedCheckout !== false || process.env.STELLA_DRAFT_COPY === "1") return;
+      void installCheckoutGuard(this.options.stellaAppDir, this.options.log).catch(
+        (error: unknown) =>
+          this.options.log("app-source.checkout-guard-failed", {
+            error: error instanceof Error ? error.message : String(error),
+          }),
+      );
     });
-    void installCheckoutGuard(this.options.stellaAppDir, this.options.log).catch(
-      (error: unknown) =>
-        this.options.log("app-source.checkout-guard-failed", {
-          error: error instanceof Error ? error.message : String(error),
-        }),
-    );
     void this.rememberResolutions();
     void this.refresh();
   }
@@ -6217,6 +6219,9 @@ export class AppSourceService {
   }
 
   async skip(key: string): Promise<AppSourceActionResult> {
+    if (!this.options.installed) {
+      return { ok: false, error: checkoutRefusal().message, reason: "unavailable" };
+    }
     if (!SKIP_KEY.test(key)) return { ok: false, error: "Unknown update." };
     const cwd = this.options.stellaAppDir;
     try {

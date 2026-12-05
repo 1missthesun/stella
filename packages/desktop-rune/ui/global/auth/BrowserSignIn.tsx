@@ -16,6 +16,7 @@ const FAILURE_KEYS: Record<BrowserSignInFailure, string> = {
   unknown_request: "global.auth.browserStale",
   bad_code: "global.auth.browserBadCode",
   save_failed: "global.auth.finishFailed",
+  draft_copy: "global.auth.draftCopy",
 };
 
 // One automatic browser open per time the sign-in dialog is shown, however often it redraws.

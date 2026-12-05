@@ -492,7 +492,8 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
         const systemIdle = createSystemIdle((event, data) => getMainLogger()?.process(event, data));
         const appSourceService = new AppSourceService({
             stellaAppDir: state.stellaAppDir ?? config.stellaAppDir,
-            installed: isInstalledProduct() || process.env.STELLA_APP_SOURCE_INSTALLED === "1",
+            // A draft run as its own copy shares the installed app's git data: it never updates it.
+            installed: process.env.STELLA_DRAFT_COPY !== "1" && (isInstalledProduct() || process.env.STELLA_APP_SOURCE_INSTALLED === "1"),
             handoverPending: Boolean(state.handover?.appSource?.pendingCommit),
             initialState: state.handover?.appSource?.lastPublishedState,
             broadcast: (next) => {
@@ -614,7 +615,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
             appSourceService.dispose();
         });
         // The anonymous update counts: only an installed Stella takes published versions (a developer checkout doesn't).
-        if (isInstalledProduct() || process.env.STELLA_APP_SOURCE_INSTALLED === "1") {
+        if (process.env.STELLA_DRAFT_COPY !== "1" && (isInstalledProduct() || process.env.STELLA_APP_SOURCE_INSTALLED === "1")) {
             const updateOutcomes = new UpdateOutcomes({
                 stellaDataDirPath: state.stellaDataDirPath ?? config.stellaDataDirPath,
                 stellaAppDir: state.stellaAppDir ?? config.stellaAppDir,

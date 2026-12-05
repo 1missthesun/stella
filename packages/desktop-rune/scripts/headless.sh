@@ -16,7 +16,7 @@ mkdir -p "$RUN"
 case "${1:-}" in
   start)
     # The system's sway, or one unpacked into ~/.cache/stella-verify/sway.
-    SWAY="$("$ROOT/../../.agents/skills/verify-stella/scripts/fetch-sway.sh" | tail -n 1)"
+    SWAY="$("$ROOT/scripts/fetch-sway.sh" | tail -n 1)"
     LIBS=""; case "$SWAY" in */stella-verify/sway/usr/bin/sway) LIBS="${SWAY%/bin/sway}/lib" ;; esac
     rm -rf "$RUN/wl"; mkdir -p -m 700 "$RUN/wl"
     printf '%s\n' 'xwayland disable' "output HEADLESS-1 mode --custom $((W + 40))x$((H + 40))@60Hz position 0 0" \

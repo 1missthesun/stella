@@ -4,6 +4,7 @@ import {
   type HostLlmCredentialsResult,
 } from "@stella/contracts/protocol";
 import { setLocalLlmCredentialAccessBroker } from "../../../kernel/storage/local-llm-credential-access.js";
+import { isLentAi, lentLlmCredentials } from "../../../kernel/lent-ai.js";
 import type * as HostBus from "../host-bus.js";
 import type { SessionFinalizer } from "./storage.js";
 
@@ -23,9 +24,12 @@ export const make = async (args: {
   const requestHostLlmCredentials = async (
     request: HostLlmCredentialsRequest,
   ): Promise<HostLlmCredentialsResult> =>
-    await hostBus.request(METHOD_NAMES.HOST_LLM_CREDENTIALS_REQUEST, request, {
-      retryOnDisconnect: true,
-    });
+    // A draft copy uses the model keys and logins of the Stella that started it.
+    isLentAi()
+      ? await lentLlmCredentials(request)
+      : await hostBus.request(METHOD_NAMES.HOST_LLM_CREDENTIALS_REQUEST, request, {
+          retryOnDisconnect: true,
+        });
 
   const refreshLocalLlmCredentialAccess = async (): Promise<void> => {
     const result = await requestHostLlmCredentials({ operation: "list" });

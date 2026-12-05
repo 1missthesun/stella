@@ -50,6 +50,8 @@ The preview runs the draft's `ui/` in an off-screen engine window of its own, at
 
 **Host and main changes:** check they build, then build the host bundle: `bun packages/desktop-rune/host/services/host-bundle-build.ts`.
 
+**The draft as its own Stella:** `bun packages/desktop-rune/scripts/session.ts start` in the draft runs a separate copy built from it (interface, runtime, host and main) with its own chats and data, on the user's AI lent by this Stella, so its turns spend their real usage. Drive it with `type --text … --enter`, `wait --text …`, `elements` and `shot <file>`, and `stop` it when done (`--help` lists the rest).
+
 ## Finish
 
 Finish only after the check above passed (for UI changes, after you saw the change in the preview).

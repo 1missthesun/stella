@@ -4,7 +4,7 @@ import { app, powerMonitor, shell } from "../../host/platform/index.ts";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { isDevHarness } from "../app-identity.js";
+import { DRAFT_COPY_SIGN_IN_REFUSED, isDevHarness, isDraftCopy } from "../app-identity.js";
 import type { PiRunnerTarget } from "@stella/node-shared/lifecycle-targets";
 import { readConfiguredBackendUrl } from "@stella/contracts/stella-api";
 import { parsePairingLink } from "@stella/contracts/self-host";
@@ -78,6 +78,8 @@ const BETTER_AUTH_TOKEN_STORAGE_KEY = "better-auth_session_token";
 const AUTH_IDENTITY_INTENT_STORAGE_KEY = "auth_identity_intent";
 const BACKEND_URL_STORAGE_KEY = "backend_url";
 const AUTH_BASE_PATH = "/api/auth";
+/** What a draft copy (isDraftCopy) never stores: it is never signed in, its AI is lent by the Stella that started it. */
+const SESSION_STORAGE_KEYS = new Set([BETTER_AUTH_TOKEN_STORAGE_KEY, BETTER_AUTH_SESSION_DATA_STORAGE_KEY]);
 const SERVER_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export const launcherServerId = (): string | null => {
@@ -331,6 +333,7 @@ export class AuthService {
   constructor(private readonly options: AuthServiceOptions) {
     this.browserSignIn = new BrowserSignIn({
       protocol: options.authProtocol.toLowerCase(),
+      refused: isDraftCopy(),
       request: (url, init) => this.appFetch(url, init),
       backendUrl: () => this.getBackendUrl(),
       openExternal: (url) => shell.openExternal(url),
@@ -342,6 +345,10 @@ export class AuthService {
     // getBearerToken() for normal runs: reading an encrypted session here
     // poisons the OS storage cache and caches the saved bearer as missing.
     if (!isDevHarness({ isPackaged: app.isPackaged })) {
+      return;
+    }
+    if (isDraftCopy()) {
+      delete process.env.STELLA_DEV_HARNESS_SESSION_TOKEN;
       return;
     }
     const harnessSessionToken = resolveDevHarnessSessionToken({
@@ -375,6 +382,11 @@ export class AuthService {
     if (this.authStorageCache) {
       return this.authStorageCache;
     }
+    // A draft copy keeps what it learns (its backend address) in memory only, and never reads a stored session.
+    if (isDraftCopy()) {
+      this.authStorageCache = {};
+      return this.authStorageCache;
+    }
     try {
       const raw = fs.readFileSync(this.getAuthStoragePath(), "utf8");
       const parsed = JSON.parse(raw) as Record<string, unknown>;
@@ -401,6 +413,7 @@ export class AuthService {
   }
 
   private readEncodedAuthStorage(): Record<string, string> {
+    if (isDraftCopy()) return {};
     try {
       const raw = fs.readFileSync(this.getAuthStoragePath(), "utf8");
       const parsed = JSON.parse(raw) as Record<string, unknown>;
@@ -417,6 +430,12 @@ export class AuthService {
   }
 
   private writeAuthStorage(values: Record<string, string | null>) {
+    if (isDraftCopy()) {
+      this.authStorageCache = Object.fromEntries(
+        Object.entries(values).filter(([key]) => !SESSION_STORAGE_KEYS.has(key)),
+      );
+      return;
+    }
     const previousEncoded = this.readEncodedAuthStorage();
     const encoded: Record<string, string> = {};
     for (const [key, value] of Object.entries(values)) {
@@ -559,6 +578,8 @@ export class AuthService {
   }
 
   readAccountHint(): AccountHint | null {
+    // A draft copy has no account: not one remembered from its data folder either.
+    if (isDraftCopy()) return null;
     try {
       const parsed = JSON.parse(
         fs.readFileSync(this.getAccountHintPath(), "utf8"),
@@ -579,6 +600,7 @@ export class AuthService {
   }
 
   private writeAccountHint(hint: AccountHint | null) {
+    if (isDraftCopy()) return;
     const target = this.getAccountHintPath();
     if (!hint) {
       fs.rmSync(target, { force: true });
@@ -1185,6 +1207,9 @@ export class AuthService {
     if (!normalized) {
       throw new Error("Missing session token.");
     }
+    if (isDraftCopy()) {
+      throw new Error(DRAFT_COPY_SIGN_IN_REFUSED);
+    }
     this.setIdentityIntent("connected");
     this.setAuthStorageItem(BETTER_AUTH_TOKEN_STORAGE_KEY, normalized);
     this.lastSessionSnapshot = {
@@ -1329,6 +1354,12 @@ export class AuthService {
     }
     if (this.browserSignIn.handleLink(url)) {
       return "auth";
+    }
+    // A draft copy takes no link that would sign it in or act for an account (pairing, connect claims); its
+    // `stella://sign-in` links are refused by browserSignIn above.
+    if (isDraftCopy() && (parsePairingLink(url) || parseConnectClaimLink(url))) {
+      console.warn(`[auth] ${DRAFT_COPY_SIGN_IN_REFUSED}`);
+      return "rejected";
     }
     if (this.options.onPairingLink && parsePairingLink(url)) {
       this.options.onPairingLink(url);

@@ -29,6 +29,8 @@ export type BrowserSignInDeps = {
   applySessionToken: (token: string) => Promise<unknown>;
   /** Every sign-in that finished or failed here, wherever it was started from (a link, a typed code). */
   onResult: (result: BrowserSignInResult) => void;
+  /** No sign-in at all (a draft copy, which runs on the AI of the Stella that started it): every attempt is refused. */
+  refused?: boolean;
 };
 
 const base64Url = (bytes: Buffer) => bytes.toString("base64url");
@@ -59,6 +61,7 @@ export class BrowserSignIn {
   constructor(private readonly deps: BrowserSignInDeps) {}
 
   async start(): Promise<BrowserSignInResult> {
+    if (this.deps.refused) return { ok: false, reason: "draft_copy" };
     const claimSecret = base64Url(randomBytes(32));
     // Only the browser opened here learns it (the address's fragment), so only that browser can approve.
     const launch = base64Url(randomBytes(32));
@@ -117,6 +120,11 @@ export class BrowserSignIn {
   }
 
   private async finish(handback: { requestId: string | null; code: string }): Promise<BrowserSignInResult> {
+    if (this.deps.refused) {
+      const refused: BrowserSignInResult = { ok: false, reason: "draft_copy" };
+      this.deps.onResult(refused);
+      return refused;
+    }
     if (this.finishing) return await this.finishing;
     this.finishing = this.claim(handback).finally(() => {
       this.finishing = null;

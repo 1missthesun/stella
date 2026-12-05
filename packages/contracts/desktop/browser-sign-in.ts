@@ -11,7 +11,9 @@ export type BrowserSignInFailure =
   /** What was typed isn't a code, or the code doesn't match the request. */
   | "bad_code"
   /** The session couldn't be stored on this computer. */
-  | "save_failed";
+  | "save_failed"
+  /** This is a draft copy, which never signs in: it runs on the AI of the Stella that started it. */
+  | "draft_copy";
 
 /** How a sign-in finished in the person's own browser ended, as the desktop app reports it to its UI. */
 export type BrowserSignInResult = { ok: true } | { ok: false; reason: BrowserSignInFailure };

@@ -146,7 +146,7 @@ const commandWords = (command: string): string[] => {
 };
 
 /** A shell command as a few words: "Building", "Pushing", "Reading notes.md". */
-export const shellLine = (command: string): string | undefined => {
+export const shellLine = (command: string, depth = 0): string | undefined => {
   const words = commandWords(command);
   const program = words[0] ? baseName(words[0].replace(/^["'(]+|["')]+$/gu, "")) : undefined;
   if (!program || !/^[\w.+-]+$/u.test(program)) return "Running a command";
@@ -156,10 +156,14 @@ export const shellLine = (command: string): string | undefined => {
     return GIT_WORDS[sub] ?? "Working in git";
   }
   if (program === "ssh") {
-    const host = args[0]?.replace(/^.*@/u, "");
-    const rest = words.slice(words.indexOf(args[0] ?? "") + 1).join(" ").replace(/^["']|["']$/gu, "");
-    const inner = rest ? shellLine(rest) : undefined;
-    return host ? (inner ? `${inner} on ${host}` : `On ${host}`) : "On another computer";
+    // The first word that is neither an option nor an option's value (`-i key`, `-p 22`).
+    let at = 1;
+    while (at < words.length && words[at]!.startsWith("-")) at += /^-[iplFJLRDbcEeOoQSWwBm]$/u.test(words[at]!) ? 2 : 1;
+    const host = words[at]?.replace(/^.*@/u, "");
+    if (!host) return "On another computer";
+    const rest = words.slice(at + 1).join(" ").replace(/^["']|["']$/gu, "");
+    const inner = rest && depth < 2 ? shellLine(rest, depth + 1) : undefined;
+    return inner ? `${inner} on ${host}` : `On ${host}`;
   }
   if (READ_COMMANDS.has(program) || (program === "sed" && words.includes("-n"))) {
     const file = [...args].reverse().find((word) => /[./]/u.test(word) && !/^['"]/u.test(word));
@@ -412,14 +416,14 @@ const NAMED_HOLD_MS = 60_000;
 export const createTaskTracer = (send: (update: TraceUpdate) => void, sendEveryMs = TRACE_SEND_MS) => {
   let line: TaskLine | undefined;
   let lineAt = 0;
-  let unsent: string | undefined;
+  let unsent: { text: string; at: number } | undefined;
   let times: number[] = [];
   let lastSent = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const flush = () => {
     timer = undefined;
     if (times.length === 0 && unsent === undefined) return;
-    const update: TraceUpdate = { ...(unsent !== undefined ? { line: unsent } : {}), times };
+    const update: TraceUpdate = { ...(unsent !== undefined ? { line: unsent.text, lineAt: unsent.at } : {}), times };
     unsent = undefined;
     times = [];
     lastSent = Date.now();
@@ -434,7 +438,7 @@ export const createTaskTracer = (send: (update: TraceUpdate) => void, sendEveryM
       if (next && (next.named || !line?.named || now - lineAt > NAMED_HOLD_MS) && next.text !== line?.text) {
         line = next;
         lineAt = now;
-        unsent = next.text;
+        unsent = { text: next.text, at: now };
       } else if (next?.named) lineAt = now;
       if (timer) return;
       const wait = lastSent + sendEveryMs - Date.now();

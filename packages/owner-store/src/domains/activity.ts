@@ -1,7 +1,7 @@
 // A conversation's activity (`@stella/contracts/backend/activity`): what each running task is doing
 // (`activity.trace`, sent by the host it runs on from the task's own calls). Devices watch
-// `activity.get`. Shared by the account's cloud store, which also says what it knows of those
-// tasks, and a computer's own store when no one is signed in, whose UI overlays its own tasks.
+// `activity.get`. Shared by the account's cloud store and a computer's own store when no one is
+// signed in; each UI overlays the tasks it knows.
 // The board and the step checklists this domain also kept are gone: `activity.board` and
 // `activity.steps` answer apps from before their removal and store nothing, and their rows were cleared.
 import {
@@ -71,6 +71,7 @@ export const ACTIVITY_TRACE_MIGRATION = {
        PRIMARY KEY (conversation_id, agent_id)
      )`,
     "CREATE INDEX activity_trace_recent ON activity_trace (conversation_id, updated_at DESC)",
+    "CREATE INDEX activity_trace_age ON activity_trace (updated_at)",
   ],
 };
 
@@ -108,22 +109,13 @@ const readTrace = (db: OwnerDbReader, conversationId: string, now: number): Acti
   return trace;
 };
 
-/** What a store knows of the tasks with traces: their status. */
-export type ActivityTaskSource = {
-  tasks(db: OwnerDbReader, conversationId: string, wanted: ReadonlySet<string>): ActivitySnapshot["tasks"];
-};
-
-const NO_TASKS: ActivityTaskSource = { tasks: () => ({}) };
-
-export const readActivity = (
-  db: OwnerDbReader,
-  conversationId: string,
-  now: number,
-  source: ActivityTaskSource = NO_TASKS,
-): ActivitySnapshot => {
-  const trace = readTrace(db, conversationId, now);
-  return { items: [], steps: {}, trace, tasks: source.tasks(db, conversationId, new Set(Object.keys(trace))) };
-};
+/** `items`, `steps` and `tasks` stay empty for apps from before the board and checklists were removed. */
+export const readActivity = (db: OwnerDbReader, conversationId: string, now: number): ActivitySnapshot => ({
+  items: [],
+  steps: {},
+  trace: readTrace(db, conversationId, now),
+  tasks: {},
+});
 
 /** An old app's `board` call (its orchestrator's tool, a person's Dismiss): nothing is kept. */
 export const legacyBoard = (args: { ops: unknown[] }): { results: LegacyBoardOpResult[]; items: readonly never[] } => ({
@@ -137,7 +129,7 @@ export const legacyBoard = (args: { ops: unknown[] }): { results: LegacyBoardOpR
 /** A task's trace with a host's update counted in. */
 export const applyTrace = (
   ctx: OwnerCoreContext,
-  args: { conversationId: string; agentId: string; line?: string; times: number[] },
+  args: { conversationId: string; agentId: string; line?: string; lineAt?: number; times: number[] },
 ): { ok: true } => {
   const current = parseJson<TaskTrace | null>(
     ctx.db.one<{ trace_json: string }>(
@@ -148,8 +140,11 @@ export const applyTrace = (
     null,
   );
   const line = args.line === undefined ? undefined : plainLine(args.line).slice(0, TRACE_LIMITS.maxLineChars);
+  // Hosts send without waiting, so updates can land out of order: a line read before the one kept loses.
+  const lineAt = Math.min(args.lineAt ?? ctx.now, ctx.now);
+  const newer = line !== undefined && line !== "" && !(current?.lineAt !== undefined && lineAt < current.lineAt);
   const next: TaskTrace = {
-    ...(line ? { line, lineAt: ctx.now } : current?.line ? { line: current.line, ...(current.lineAt ? { lineAt: current.lineAt } : {}) } : {}),
+    ...(newer ? { line, lineAt } : current?.line ? { line: current.line, ...(current.lineAt ? { lineAt: current.lineAt } : {}) } : {}),
     ...addTraceTimes(current ?? undefined, args.times, ctx.now),
   };
   ctx.db.run(
@@ -180,10 +175,11 @@ const traceArgs = object({
   conversationId: conversationArg,
   agentId: string({ min: 1, max: 200 }),
   line: optional(string({ min: 0, max: 400 })),
+  lineAt: optional(number({ min: 0 })),
   times: array(number({ min: 0 }), { max: TRACE_LIMITS.maxTimesPerCall }),
 });
 
-type TraceArgs = { conversationId: string; agentId: string; line?: string; times: number[] };
+type TraceArgs = { conversationId: string; agentId: string; line?: string; lineAt?: number; times: number[] };
 
 const traceLimited = (ctx: OwnerCoreContext, args: TraceArgs) => {
   enforceOwnerRateLimit(ctx.db, ctx.now, "activity.trace", TRACE_RATE, "Activity was updated too often. Please wait a moment.");
@@ -199,9 +195,7 @@ export const deleteConversationActivity = (db: OwnerDb, conversationId: string):
 };
 
 /** The activity domain, with what this store knows of the tasks. */
-export const createActivityDomain = <C extends OwnerCoreContext = OwnerCoreContext, V extends OwnerCoreViewContext = OwnerCoreViewContext>(
-  source: ActivityTaskSource = NO_TASKS,
-) =>
+export const createActivityDomain = <C extends OwnerCoreContext = OwnerCoreContext, V extends OwnerCoreViewContext = OwnerCoreViewContext>() =>
   ({
     name: "activity",
     migrations: [ACTIVITY_MIGRATION, ACTIVITY_BOARD_IDS_MIGRATION, ACTIVITY_STEPS_RECENT_MIGRATION, ACTIVITY_BOARD_REMOVED_MIGRATION, ACTIVITY_TRACE_MIGRATION],
@@ -225,7 +219,7 @@ export const createActivityDomain = <C extends OwnerCoreContext = OwnerCoreConte
     views: {
       "activity.get": {
         parse: object({ conversationId: conversationArg }),
-        read: (ctx, args) => readActivity(ctx.db, args.conversationId, ctx.now, source),
+        read: (ctx, args) => readActivity(ctx.db, args.conversationId, ctx.now),
       },
     },
     internal: {

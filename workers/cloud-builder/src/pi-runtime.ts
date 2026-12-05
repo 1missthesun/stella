@@ -671,6 +671,8 @@ export class PiConversationRuntime {
   readonly #threadAgents = new Map<string, ThreadAgent>();
   #modelKey: string | undefined;
   readonly #runs = new Map<string, ActiveRun[]>();
+  /** Whom each task's trace goes to: kept past its run, so an update sent after the run ends (a throttled one) still lands. */
+  readonly #traceAuthority = new Map<string, PiAuthority>();
   readonly #leases = new Map<number, Promise<AgentLease>>();
   /** The turn each agent conversation last found its sandbox without the Drive in. */
   readonly #driveMissing = new Map<number, string>();
@@ -977,9 +979,12 @@ export class PiConversationRuntime {
       specs: (role) => (role === "orchestrator" ? this.#state?.tools : this.#state?.agentTools) ?? [],
       // What a running task is doing goes to its chat's activity (`activity.trace`); never in its way.
       trace: (threadId, update) => {
-        const active = this.#runOf(threadId);
-        if (!active) return;
-        void this.#ownerCall(active.authority, "activity.trace", { conversationId: active.authority.conversationId, agentId: threadId, ...update }).catch(() => undefined);
+        const authority = this.#runOf(threadId)?.authority ?? this.#traceAuthority.get(threadId);
+        if (!authority) return;
+        this.#traceAuthority.delete(threadId);
+        this.#traceAuthority.set(threadId, authority);
+        while (this.#traceAuthority.size > 200) this.#traceAuthority.delete(this.#traceAuthority.keys().next().value!);
+        void this.#ownerCall(authority, "activity.trace", { conversationId: authority.conversationId, agentId: threadId, ...update }).catch(() => undefined);
       },
       run: async (call, context) => {
         // A worker's `code` runs in its thread's code keeper, in its workspace container.

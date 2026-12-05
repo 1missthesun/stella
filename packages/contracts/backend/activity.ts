@@ -50,8 +50,11 @@ export type ActivitySnapshot = {
 /** What the removed board's call answers apps from before its removal: nothing is kept. */
 export type LegacyBoardOpResult = { id?: string; ok: false; error: string };
 
-/** What a host sends after a task's model responses: its newest line, and when each new action began. */
-export type TraceUpdate = { line?: string; times: number[] };
+/**
+ * What a host sends after a task's model responses: its newest line and when the line was read
+ * (an older line arriving late never replaces a newer one), and when each new action began.
+ */
+export type TraceUpdate = { line?: string; lineAt?: number; times: number[] };
 
 export type ActivityCalls = {
   /** Kept only so apps from before the board's removal get an answer; it stores nothing. */
@@ -121,18 +124,6 @@ export const plainLine = (text: string): string => {
     .replace(/\s+/gu, " ")
     .trim();
 };
-
-/** Whether a task has ended (done, failed or stopped). */
-export const taskFinished = (task: ActivityTaskStatus | undefined): boolean => task !== undefined && TERMINAL.has(task.status);
-
-const TERMINAL: ReadonlySet<ActivityTaskStatus["status"]> = new Set(["completed", "failed", "canceled"]);
-
-/**
- * A task as the account knows it, overlaid with this device's own view. A finish heard from either
- * side stands: a device that missed the end still holds the task as running.
- */
-export const mergeTaskStatus = (account: ActivityTaskStatus | undefined, local: ActivityTaskStatus): ActivityTaskStatus =>
-  account && TERMINAL.has(account.status) && !TERMINAL.has(local.status) ? { ...local, ...account } : { ...account, ...local };
 
 /**
  * A trace with `times` (when each new action began) counted in. Times ahead of `now` count as now;

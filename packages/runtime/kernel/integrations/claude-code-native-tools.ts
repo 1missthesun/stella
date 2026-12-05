@@ -139,7 +139,7 @@ export const claudeStreamTracer = (send: (update: TraceUpdate) => void) => {
   // The words of the response each event belongs to: the CLI streams one block per event.
   let messageId: string | undefined;
   let words = "";
-  return (event: { type?: unknown; message?: unknown }): void => {
+  const follow = (event: { type?: unknown; message?: unknown }): void => {
     if (event.type === "result") {
       tracer.flush();
       return;
@@ -158,5 +158,11 @@ export const claudeStreamTracer = (send: (update: TraceUpdate) => void) => {
       if (block.type === "text" && typeof block.text === "string") words += `${words ? "\n" : ""}${block.text}`;
       if (block.type === "tool_use" && typeof block.name === "string") tracer.response(words, [{ name: block.name, args: block.input }]);
     }
+  };
+  // Never in the way of the stream it reads.
+  return (event: { type?: unknown; message?: unknown }): void => {
+    try {
+      follow(event);
+    } catch {}
   };
 };

@@ -6,4 +6,5 @@ export const CLOUD_ACTIVITY_PATH = "/api/cloud/activity";
 
 export type CloudTraceRequest = { turnId: string; trace: TraceUpdate };
 
-export type CloudTraceResponse = { ok: true } | { ok: false; error: string };
+/** `steps` answers executors from before the checklist's removal, which read it. */
+export type CloudTraceResponse = { ok: true; steps?: readonly never[] } | { ok: false; error: string };

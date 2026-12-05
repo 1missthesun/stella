@@ -15,12 +15,12 @@ export const serveAgentActivityRequest = async (
   const conversationId = turn.conversationId ?? turn.originConversationId;
   if (!conversationId) return reply({ ok: false, error: "This task has no chat to show its activity in." });
   // Executors from before the checklist's removal still send step ops: they are answered and kept nowhere.
-  if (Array.isArray(body.ops)) return reply({ ok: true });
-  const trace = body.trace as { line?: unknown; times?: unknown } | undefined;
+  if (Array.isArray(body.ops)) return reply({ ok: true, steps: [] });
+  const trace = body.trace as { line?: unknown; lineAt?: unknown; times?: unknown } | undefined;
   if (!trace || !Array.isArray(trace.times)) return reply({ ok: false, error: "trace.times is a list." });
   const response = (await ownerGateStub(env.OWNER_GATES, turn.ownerId).ownerInternal({
     name: "activity.trace",
-    args: { conversationId, agentId: turn.threadId, times: trace.times, ...(typeof trace.line === "string" ? { line: trace.line } : {}) },
+    args: { conversationId, agentId: turn.threadId, times: trace.times, ...(typeof trace.line === "string" ? { line: trace.line } : {}), ...(typeof trace.lineAt === "number" ? { lineAt: trace.lineAt } : {}) },
     ownerGeneration: turn.ownerGeneration,
   })) as RpcResponse<{ ok: true }>;
   if (!response.ok) return reply({ ok: false, error: response.error.message });

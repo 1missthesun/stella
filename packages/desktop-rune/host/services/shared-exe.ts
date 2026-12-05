@@ -206,7 +206,9 @@ let building = false;
  * runs them compiled. The builder skips a build that is already current and takes a lock.
  */
 export function requestSharedExeBuild(reason: string): void {
-  if (process.env.STELLA_RUNTIME_AOT === "0" || process.env.STELLA_RUNTIME_BYTECODE === "0" || process.env.STELLA_AOT_HOST === "0") return;
+  if (process.env.STELLA_RUNTIME_AOT === "0" || process.env.STELLA_RUNTIME_BYTECODE === "0") return;
+  // No host part on Windows unless asked for (build-worker-aot.mjs): the worker's own builds keep its part current.
+  if ((process.env.STELLA_AOT_HOST ?? (process.platform === "win32" ? "0" : "1")) === "0") return;
   if (buildTimer) clearTimeout(buildTimer);
   buildTimer = setTimeout(() => {
     buildTimer = null;

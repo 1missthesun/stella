@@ -12,8 +12,8 @@ export function solidEdge(t: Tokens) {
 
 
 /**
- * The phone app's `regular` + `legible` glass (`tintColor = fadeHex(surface, 0.78)`, packages/mobile
- * glass.tsx) for surfaces that hold text over any content: menus, popovers, dialogs and toasts. It
+ * The phone app's `regular` + `legible` glass (`tintColor = fadeHex(surface, 0.78)`, the React
+ * Native app's glass.tsx) for surfaces that hold text over any content: menus, popovers, dialogs and toasts. It
  * is the composer's material under a denser surface veil. The glass carries no shadow of its own (a
  * clip would cut it), so `shadows` lift the element. Under Reduce Transparency it is the veil's
  * colour, opaque, with a stronger edge.

@@ -100,7 +100,7 @@ export const ACTIVITY_SCALE = {
   },
   // The phone's menu (mobile-rune StatusPill), still a floating glass menu: the screen's width less
   // 8 pt a side, 10% taller than before at most, with the React Native activity sheet's row and text
-  // sizes (packages/mobile StellaActivityMenu), a little more room per row and a bigger target for the
+  // sizes (its StellaActivityMenu), a little more room per row and a bigger target for the
   // unfold chevron, for a finger.
   phone: {
     menu: { w: Number.POSITIVE_INFINITY, margin: 16, maxH: 564, vh: 0.66 },

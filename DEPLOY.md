@@ -26,8 +26,7 @@ and prod moves when someone runs `promote-stella-browser.yml`.
 **Logins differ per machine and change; check instead of assuming.**
 `env -u CLOUDFLARE_API_TOKEN bunx wrangler whoami` lists the scopes
 (`artifacts (write)` for app-source publish; stored Workers Logs are read
-with a separate token, see "Reading Worker logs"), and `bunx eas-cli whoami`
-shows the EAS account. When a login is
+with a separate token, see "Reading Worker logs"). When a login is
 missing, hand the step to the computer that has it or ask the user to sign in
 there; never copy credentials between machines. A secret only the user has
 (a provider key such as dev's `COMPOSIO_API_KEY`) is collected with
@@ -140,8 +139,7 @@ secrets only reach Previews created afterwards.
 | Desktop app (interface, host, main services) and runtime (`packages/desktop*`, `packages/runtime`, …) | `app-source:publish` to `stella-app-dev` / `stella-app-prod` | Update pill; applies itself (restarts only while Stella is unfocused) or on Update |
 | Backend, including prompts (`workers/cloud-builder`) | cloud-builder deploy | Immediately (desktops refetch prompts on their next turn) |
 | Other workers | That worker's deploy | Immediately |
-| Mobile JS/TS | OTA (`publish-ota.sh`) | Downloaded on launch, applied on the next cold start |
-| Mobile native (`app.json`, native modules, plugins, `patches/`) | EAS store build + submit | Store update |
+| Phone app (`packages/mobile-rune`, on `rune/mobile-p2p`) | JS: OTA (`scripts/ota.ts`); native: a store build (see its README) | JS on the next launch; native by store update |
 | First-install app bundles (after each app-source publish) | `scripts/publish-app-bundle.mjs` / `publish-app-bundles.yml` | New installs open from them instead of cloning first |
 | `launcher/` | `build-launchers.yml` with `publish=true` | Installed launchers self-update; new downloads |
 | `packages/native/` | Push to master (workflow publishes to R2) | Next launcher prepare (see below) |
@@ -164,7 +162,7 @@ a git checkout run from source by the native launchers.
 | D1 counts ledger (telemetry worker; anonymous counts only, never joined to accounts) | `stella-v2-counts-dev` | `stella-v2-counts` |
 | App source (Artifacts) | `stella-app-dev` | `stella-app-prod` |
 | Website + web chat | Worker `stella-website-dev` (`stella-website-dev.fromyou.workers.dev`) | Worker `stella-website-prod` on `stella.sh` (Vercel kept as fallback, see the cutover below) |
-| Mobile OTA channel | `preview` | `production` |
+| Phone OTA channel (`dl.stella.sh/mobile-ota/<channel>/`) | `development` | `production` |
 | Desktop | Source checkout / verify harness; dev-backend launchers read `stella-app-dev` | `stella-app-prod` upstream via launchers from R2 `launcher/stable/` |
 
 Other workers: `app-compiler`, `telemetry`, `browser-gateway`, `apps-host` (dev and prod envs),
@@ -1036,138 +1034,25 @@ fallback until the switch is confirmed.
 
 ## Mobile
 
-**OTA is the default.** Run per platform, from `packages/mobile`, with a clean tree:
+The phone app is the Rune app (`packages/mobile-rune`, on `rune/mobile-p2p`); its
+builds, store packages and OTAs are described in that package's README. The
+React Native app it replaced is no longer in this repo: its last store build is
+1.0.49 (iOS build 180, Android 30, from `0b9d71b19`), and its last OTA was built
+from `release-only/ota-61`.
 
-```bash
-STELLA_OTA_PIN_STORE_RUNTIME=1 scripts/publish-ota.sh production ios
-STELLA_OTA_PIN_STORE_RUNTIME=1 scripts/publish-ota.sh production android
-```
-
-(`preview` instead of `production` for dev builds.) The script targets the build
-the stores actually serve. `STELLA_OTA_PIN_STORE_RUNTIME=1` is needed because the
-fingerprint drifts with bun's store paths; it refuses if any native package or
-native input changed since the store build, and then only a store build can ship it.
-**The bundle's `EXPO_PUBLIC_*` come from the EAS environment, not from this repo.**
-`eas.json`'s per-profile `env` applies to EAS *builds*; `eas update` reads the named
-environment on the server (`eas env:list --environment production`). So editing a
-hostname in the tree changes nothing an OTA ships. Changing a backend URL means
-`eas env:set --name EXPO_PUBLIC_STELLA_BACKEND_URL --value <url> --environment
-production` (and `preview`/`development`), then a republish; read the exported
-bundle back (`strings dist/_expo/static/js/ios/*.hbc | rg workers.dev`) before
-believing it. Missing this on the 2026-10-07 `fromyou.workers.dev` move left every
-production bundle pointed at a hostname that no longer resolved, and the phone
-could not sign in.
-
-`--native-match`, which `STELLA_OTA_PIN_STORE_RUNTIME=1` runs, compares this tree's
-native inputs against the *store build's commit*: `packages/mobile/app.json`,
-`plugins`, `modules`, `widgets`, `targets`, `patches/`, plus native package versions
-in `bun.lock`. **Deletions count exactly like additions** — the diff has no status
-filter — so removing a native module trips it; patches of non-native packages are
-ignored. When master has moved natively but its JS is what you want to ship, publish
-from a release-only commit, never pushed to master, whose native inputs match the
-target build exactly: revert the native-only patch, restore files the target still
-has, and put `app.json` back to the target's version. Prove two things before
-publishing — the exported bundle really carries the change, and an export differing
-only by the restored files is byte-identical.
-
-A *new native dependency* is the harder version of this, because its JS is in
-the bundle: master's JS imports a module the store binary cannot load. Removing
-the dependency is not enough — the call site has to go too, and the release-only
-commit stands or falls on how contained it is. Check with
-`rg "<package>|<ExportName>"` before assuming the whole feature is stranded:
-one call site behind an existing failure path is a two-line change, while a
-module used across screens means waiting for the store build. On 2026-10-08
-`expo-video-thumbnails` (added by `b7a12c812` for the reply attachment strip)
-had exactly one call, in `src/lib/chat-evidence-previews.ts`, whose caller
-already turns a thrown preview into a pill row — the same fallback an
-unreadable codec takes. Replacing that call with the throw, dropping the
-dependency from `packages/mobile/package.json`, re-resolving `bun.lock`, and
-restoring the store build's CarPlay plugin let **all** of the day's mobile JS
-ride the OTA, costing only video poster frames. Confirm `bun install` reports
-`Removed: 1` and nothing else moved, and re-run `--native-match`: it is the
-only thing that actually proves the tree is publishable.
-
-
-**Runtimes, not versions, decide who receives an update.** A binary asks for its
-channel and its own fingerprint runtime, so every live build needs its own group. The
-script pins to the build the stores serve, so once a newer build goes live the older
-runtime can no longer be targeted through it: those stragglers keep the last group they
-got and catch up when the store updates them. `STELLA_OTA_IOS_TESTFLIGHT_BUILD=<n>`
-targets an iOS build that exists in App Store Connect but is not live yet, so a binary
-in review already has its update waiting the moment it is approved.
-
-**`eas.json` pins bun** (`"bun"` in each build profile). The fingerprint hashes bun's
-store paths, so if the builders' bun differs from the one that resolved `bun.lock`,
-every build dies in `CONFIGURE_EXPO_UPDATES` with a local-vs-EAS runtime mismatch. Keep
-the pin equal to the bun that owns the lockfile, and install and build with exactly
-that bun: `bun run eas:check-bun` in `packages/mobile` checks it (`publish-ota.sh`
-runs it) and prints the fix. The pin stays 1.4.0 (the store builds' bun) while the rest
-of Stella runs 1.4.4; 1.4.0 installs the 1.4.4-written `bun.lock` with the same store
-paths. A copy is at `~/.local/share/stella/runtimes/bun-1.4.0/bun` on machines that ran it.
-
-`publish-ota.sh` invokes `bunx`, which Stella's bundled bun does not ship; put a shim
-on `PATH` rather than editing the script.
-
-**App Store / Play release: only when explicitly asked.** `eas build --profile
-production` then `eas submit`, per platform. Apple rejects a submission that reuses
-`expo.version`, so bump it in `app.json` first; build numbers come from EAS
-(`appVersionSource: remote`). Confirm the Android submit prints
-`Release track: production` — it falls back to internal when the profile says nothing.
 ASC app id `6761148311`, Apple team `7UVYHQ763X`, Android package `com.fromyou.stella`.
-
-### App Store review contact
-
-The App Store listing is pushed with `eas metadata:push` (iOS only). The listing
-text lives in `packages/mobile/store.config.json`; `eas.json` points the submit
-profiles' `metadataPath` at `packages/mobile/store.config.js`, which adds the App
-Review contact (first name, last name, phone, optionally email) at push time. That
-contact is a person, so it is **not in the repo**. It comes from, field by field:
-
-1. `STELLA_ASC_REVIEW_FIRST_NAME`, `STELLA_ASC_REVIEW_LAST_NAME`,
-   `STELLA_ASC_REVIEW_PHONE`, `STELLA_ASC_REVIEW_EMAIL` (email defaults to the
-   one in `store.config.json`), then
-2. a JSON file `{ "firstName", "lastName", "phone", "email"? }` at
-   `$STELLA_ASC_REVIEW_CONTACT_FILE`, default
-   `~/.config/stella-dev/app-store-review-contact.json` (mode 600, outside the repo).
-
-Each machine that pushes the listing needs that file (or the env vars); one without gets a clear error from
-`eas metadata:push` / `eas metadata:lint`, never a blank contact. `eas metadata:pull`
-writes the live contact back into `store.config.json`: delete
-`apple.review.{firstName,lastName,phone}` from it before committing — `store.config.js`
-refuses to push while they are there. Check the merged config with
-`bunx eas-cli metadata:lint --profile production` from `packages/mobile`.
 
 Whether a submission happened is the **App Store version's** review state, not the
 build's: a build row can read "Ready to Submit" in TestFlight while the version itself
 is "Waiting for Review", and the public-build resolver only ever reports what is already
 live. Read the version.
 
-`eas submit` only uploads the binary. Creating the App Store version, attaching
-the build, setting "What's New" and actually submitting for review are App Store
-Connect API calls, and the Play release notes are a Play API call — `eas submit`
-leaves them empty, so a Play release otherwise goes live with no "What's new" at
-all. Both private keys can be read back out of EAS through Expo's GraphQL
-(`appStoreConnectApiKey { keyP8 issuerIdentifier }`,
-`googleServiceAccountKey { keyJson }`), so neither needs a key on disk.
-`~/.stella/outputs/mobile-release-tools/{asc,play}.mjs` drive the rest and are
-the fastest way to run or re-read a submission.
-
-Two traps there. **The ASC key EAS submits with is not allowed to create a
-version**: the `stella-ai` key (`V5TBYBR59A`) can read, but `POST
-/v1/appStoreVersions` answers 403 `the API key in use does not allow this
-request`. The ADMIN key lives on the owner's personal Expo account (`3K28358BZB`) on the
-same issuer, so pick the key whose `roles` contain `ADMIN` rather than the one
-the submit profile uses. And review submission is the modern three-call flow —
-`reviewSubmissions`, then `reviewSubmissionItems`, then PATCH `submitted: true` —
-not the retired `appStoreVersionSubmissions`.
-
-**Keep the `expo.version` bump off `master` until the store build is live.**
-`app.json` is an OTA native input, so bumping master to 1.0.44 makes
-`--native-match` refuse every OTA aimed at the 1.0.43 builds the stores are
-still serving. Carry the bump on a release branch, build both platforms from
-that one commit so the stores agree, and merge it to master only once the new
-build is the one being served. Android needs its own build and submit; an iOS
-release covers nothing on Play.
+**The `stella-ai` ASC key (`V5TBYBR59A`) is not allowed to create a version**: it can
+read, but `POST /v1/appStoreVersions` answers 403 `the API key in use does not allow
+this request`. The ADMIN key lives on the owner's personal Expo account (`3K28358BZB`)
+on the same issuer, so pick the key whose `roles` contain `ADMIN`. Review submission
+is the three-call flow (`reviewSubmissions`, then `reviewSubmissionItems`, then PATCH
+`submitted: true`), not the retired `appStoreVersionSubmissions`.
 
 
 ## Smoke check after a prod deploy

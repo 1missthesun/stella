@@ -1079,8 +1079,8 @@ export const useConversation = (
 /**
  * A model that runs only on a computer (Antigravity) can't be a cloud turn's execution override:
  * the outbox refuses to store one (its provider isn't an account provider), which left every send
- * "Not sent" before it reached the network. The turn goes without it, as packages/mobile's
- * `parseCloudModelSelection` does, and runs on the account's cloud selection.
+ * "Not sent" before it reached the network. The turn goes without it, as the React Native phone
+ * app's `parseCloudModelSelection` did, and runs on the account's cloud selection.
  */
 export const isComputerOnlyExecution = (execution: { engine: string; provider: string }): boolean =>
   execution.engine === "provider" && isComputerOnlyProviderId(execution.provider);

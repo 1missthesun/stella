@@ -10,10 +10,6 @@ const CATALOG_ROOTS = [
     name: "desktop",
     dir: join(repoRoot, "packages/desktop-rune/ui/shared/i18n/locales"),
   },
-  {
-    name: "mobile (generated)",
-    dir: join(repoRoot, "packages/mobile/src/i18n/locales"),
-  },
 ];
 
 const PLURAL_CATEGORIES = new Set([

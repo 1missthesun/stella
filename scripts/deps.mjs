@@ -15,7 +15,6 @@ const KINDS = {
   runtime: { filters: ["@stella/runtime", "@stella/agent"] },
   backend: { filters: ["./workers/*", "@stella/executor-cloud", "@stella/model-catalog", "@stella/owner-store"] },
   desktop: { filters: desktop },
-  mobile: { filters: ["stella-mobile"] },
   website: { filters: [...desktop, "stella-website"] },
   full: { filters: null },
 };

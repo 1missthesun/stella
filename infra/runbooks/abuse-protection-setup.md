@@ -12,11 +12,11 @@ Design background lives in the maintainer's `~/Documents/stella-abuse-protection
 | --- | --- | --- |
 | Backend (cloud-builder Worker, `workers/cloud-builder/wrangler.jsonc`; auth and integrity routes under `/api/auth/*`) | `https://stella-v2-cloud-builder-dev.fromyou.workers.dev` (default env); a second dev env `bn118` = `stella-v2-cloud-builder-basic-nightingale-118` | `https://stella-v2-cloud-builder-prod.fromyou.workers.dev` (`--env production`) |
 | Model gateway Worker (`workers/model-gateway/wrangler.jsonc`) | `stella-v2-model-gateway-dev` (default env) | `stella-v2-model-gateway` (`--env production`) |
-| iOS app | bundle id `com.stella.mobile` (Expo 57, `packages/mobile/app.json`) | same |
+| iOS app | bundle id `com.stella.mobile` (the Rune phone app, `packages/mobile-rune` on `rune/mobile-p2p`) | same |
 | Android app | package `com.fromyou.stella` | same |
 | Website (Next) | `packages/website`, deployed at the Stella site (default `https://stella.sh`) | same |
 
-Tools: `bunx wrangler` (Cloudflare), `eas`/Xcode for the mobile app.
+Tools: `bunx wrangler` (Cloudflare), Xcode for the phone app.
 
 To see what is currently set: `bunx wrangler secret list` and `bunx wrangler secret list --env production` inside each worker directory. Plain (non-secret) settings are `vars` in each worker's `wrangler.jsonc`.
 
@@ -106,12 +106,12 @@ Production: `TURNSTILE_SECRET_KEY` is set (widget "Stella web and desktop", site
 
 ## 6. Mobile app integrity (Apple App Attest, Google Play Integrity)
 
-The mobile app never uses Turnstile. It proves it is Stella's unmodified app on a real device when it asks for a magic link. Server code: `workers/cloud-builder/src/auth/integrity.ts`. Client: `packages/mobile/src/lib/app-integrity.ts` using `@expo/app-integrity` 57.0.1.
+The mobile app never uses Turnstile. It proves it is Stella's unmodified app on a real device when it asks for a magic link. Server code: `workers/cloud-builder/src/auth/integrity.ts`. Client: `packages/mobile-rune/ui/native/app-integrity.ts` (on `rune/mobile-p2p`).
 
 ### 6.1 Apple
 
-1. Apple Developer portal → Certificates, Identifiers & Profiles → Identifiers → App ID `com.stella.mobile` → enable the **App Attest** capability. Regenerate provisioning profiles if they are managed manually (EAS managed credentials regenerate on the next build).
-2. The entitlement `com.apple.developer.devicecheck.appattest-environment = production` is already in `packages/mobile/app.json` under `ios.entitlements`.
+1. Apple Developer portal → Certificates, Identifiers & Profiles → Identifiers → App ID `com.stella.mobile` → enable the **App Attest** capability. Regenerate the provisioning profiles.
+2. The entitlement `com.apple.developer.devicecheck.appattest-environment = production` is already in `packages/mobile-rune/ios/StellaRune/StellaRune.entitlements`.
 3. Cloud builder (prod, and dev if you test on real devices): `APPLE_APP_ATTEST_TEAM_ID=<10-character Team ID>`. Find it in the developer portal membership page.
 4. Dev only: `STELLA_APP_ATTEST_ALLOW_DEVELOPMENT=1` so debug builds on real iPhones (which attest in Apple's development environment) are accepted.
 5. Nothing else is needed on Apple's side; App Attest has no server API. The backend verifies the attestation certificate chain against Apple's root and tracks the assertion counter itself.
@@ -122,7 +122,7 @@ The mobile app never uses Turnstile. It proves it is Stella's unmodified app on 
 2. Google Cloud console, that project → APIs & Services → enable **Google Play Integrity API**.
 3. IAM → **Create a service account** (any name, no roles are required for decoding tokens; the linked project is what authorizes it). Create a **JSON key** and download it.
 4. Cloud builder (prod, and dev if testing on real Android devices): `GOOGLE_PLAY_INTEGRITY_SERVICE_ACCOUNT_JSON=<the entire JSON key file contents>` (single line is fine; `\n` inside `private_key` is handled).
-5. Mobile build env: `EXPO_PUBLIC_PLAY_INTEGRITY_PROJECT_NUMBER=<project number>` (see `packages/mobile/.env.example`). Without it the Android client sends no proof.
+5. The Rune phone app does not send a Play Integrity proof on Android yet, so Android sign-in carries no proof until it does.
 6. Only builds installed through Google Play (internal testing track is enough) get the `PLAY_RECOGNIZED` verdict. For sideloaded dev builds set `STELLA_PLAY_INTEGRITY_ALLOW_UNRECOGNIZED=1` on the dev deployment.
 
 ### 6.3 Behaviour to expect

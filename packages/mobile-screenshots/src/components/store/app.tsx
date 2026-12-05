@@ -1,5 +1,5 @@
 // The mobile app's own pieces, at its real sizes and colours
-// (packages/mobile/src/components, packages/theme default light theme).
+// (the React Native app's components, packages/theme default light theme).
 import type { CSSProperties, ReactNode } from "react";
 import { BRAND_ICON_COLOR_MARKUP, BRAND_ICON_MARKUP } from "../../../../theme/brand-icons";
 import { BrandCharacter } from "../BrandCharacter";

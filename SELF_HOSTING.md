@@ -111,18 +111,14 @@ you don't use (no website, no mobile app) can be skipped.
 | **Backend** | desktop | `VITE_STELLA_BACKEND_URL` in `packages/desktop-rune/.env` (a launcher passes its own, 1.8) | `stella-v2-cloud-builder-dev.fromyou.workers.dev` | your cloud-builder URL |
 | | launchers | `STELLA_BACKEND_URL` at build (1.8) | `stella-v2-cloud-builder-prod.fromyou.workers.dev` | your prod cloud-builder URL |
 | | website | `NEXT_PUBLIC_STELLA_BACKEND_URL` | (none) | your prod cloud-builder URL |
-| | mobile | `EXPO_PUBLIC_STELLA_BACKEND_URL` per profile in `packages/mobile/eas.json` | Stella's dev / prod | yours |
 | **Website** (`stella.sh`) | cloud-builder | `vars.STELLA_WEBSITE_URL` (add it, both envs) | `https://stella.sh` | your website origin |
 | | desktop | `VITE_STELLA_WEB_URL` in `packages/desktop-rune/.env`; main and the runtime read it as `STELLA_WEB_URL` (a `STELLA_WEB_URL` in the process environment wins) | `https://stella.sh` | your website origin |
 | | web chat build | `VITE_STELLA_WEB_URL`, else `NEXT_PUBLIC_STELLA_SITE_URL` | `https://stella.sh` | your website origin |
 | | website | `NEXT_PUBLIC_STELLA_SITE_URL` | `https://stella.sh` | the site's own origin |
-| | mobile | `EXPO_PUBLIC_STELLA_SITE_URL` per profile in `eas.json` | `https://stella.sh` | your website origin |
 | **Auth domain** (`auth.stella.sh`) | cloud-builder | `routes` and `vars.STELLA_AUTH_URL` (dev `auth-dev.stella.sh`) | `auth.stella.sh` / `auth-dev.stella.sh` | a domain on a zone you own, or delete both (auth then runs on `CLOUD_BUILDER_PUBLIC_URL`) |
-| | mobile | `EXPO_PUBLIC_STELLA_AUTH_URL` per profile in `eas.json` | (unset: only Stella's two auth domains) | the same value as `STELLA_AUTH_URL`, if you set one |
 | **Canvas share** (`stellashare.app`) | canvas-share | `routes` in `workers/canvas-share/wrangler.jsonc` | `stellashare.app` | your domain, or delete it and set `"workers_dev": true` |
 | | cloud-builder | `vars.CANVAS_SHARE_BASE_URL` | `https://stellashare.app` | your canvas-share URL |
 | | desktop | `VITE_CANVAS_SHARE_BASE_URL` in `packages/desktop-rune/.env` | `https://stellashare.app` | your canvas-share URL |
-| | mobile | `EXPO_PUBLIC_CANVAS_SHARE_BASE_URL` | `https://stellashare.app` | your canvas-share URL |
 | | canvas-share, cloud-builder | canvas-share `vars.OWNER_SITE_URL`; cloud-builder `vars.CANVAS_OWNER_SITE_URL` (dev points at the dev website) | `https://stella.sh` | your website origin: a private canvas's "private" page sends its owner to `<site>/canvas/open` to sign in |
 | **Releases bucket** (public R2) | launchers | `STELLA_RELEASES_URL` at build (1.8). The launcher also hands it to the app, so native helpers and the Stella browser download from it | `https://dl.stella.sh` | your releases bucket's public base |
 | | release workflows | repository variable `STELLA_RELEASES_URL` | 〃 | 〃 |
@@ -133,9 +129,7 @@ you don't use (no website, no mobile app) can be skipped.
 | **Linux update key** | Linux launcher, `build-launchers.yml` | `STELLA_LINUX_UPDATE_PUBLIC_KEY` (build env / repository variable); the publish signs with the `LINUX_LAUNCHER_SIGNING_KEY` secret | Stella's key, `UPDATE_PUBLIC_KEY` in `launcher/linux/stella-launcher.c` | the public half of your own Ed25519 key (see "With a launcher") |
 | **Native OAuth clients** (desktop connectors) | desktop | `STELLA_NATIVE_OAUTH_<ID>_CLIENT_ID` lines in `packages/desktop-rune/.env`, `<ID>` the upper-cased provider id; Google Workspace (and YouTube) use `WORKSPACE_CLIENT_ID`. Main adopts these into the runtime's environment | Stella's apps, in `packages/runtime/kernel/connectors/native-oauth-provider-config.ts` | your OAuth app's client id (see below) |
 | | cloud-builder | secret `NATIVE_OAUTH_CLIENTS_JSON` (Part 2) | (unset) | the same client ids with their secrets |
-| **Mobile app** | mobile | env read by `packages/mobile/app.config.ts` (see 1.10): `STELLA_MOBILE_OWNER`, `STELLA_MOBILE_SLUG`, `STELLA_MOBILE_EAS_PROJECT_ID` (also sets `updates.url`), `STELLA_MOBILE_APPLE_TEAM_ID`, `STELLA_MOBILE_IOS_BUNDLE_ID` (also the app group and the Live Activities target), `STELLA_MOBILE_ANDROID_PACKAGE`, `EXPO_PUBLIC_STELLA_MOBILE_SCHEME` | `stella-ai`, `stella-mobile`, `892d4162-…`, `7UVYHQ763X`, `com.stella.mobile`, `com.fromyou.stella`, `stella-mobile` | yours |
-| | mobile | `eas.json`: `EXPO_PUBLIC_PLAY_INTEGRITY_PROJECT_NUMBER` per profile, `submit.*.ios.ascAppId` | `450329171803`, `6761148311` | your Google Cloud project number and App Store Connect app id, or delete them |
-| | cloud-builder | `STELLA_MOBILE_SCHEME`, `APPLE_APP_BUNDLE_IDENTIFIER`, `APPLE_APP_ATTEST_TEAM_ID` | `stella-mobile`, (unset), (unset) | your scheme, bundle id and team |
+| **Mobile app** | cloud-builder | `STELLA_MOBILE_SCHEME`, `APPLE_APP_BUNDLE_IDENTIFIER`, `APPLE_APP_ATTEST_TEAM_ID` | `stella-mobile`, (unset), (unset) | your scheme, bundle id and team |
 
 Native OAuth: the desktop connectors in
 `native-oauth-provider-config.ts` that carry a Stella client id are `github`,
@@ -159,7 +153,7 @@ unused.
 What stays Stella's on purpose: the `HTTP-Referer: https://stella.sh` attribution
 sent to OpenRouter, docs links (`/docs/media` in cloud-builder's media errors),
 marketing and legal pages and their copy ("stella.sh" in translations), store
-listing text in `packages/mobile/store.config.json`, podspec homepages, the
+podspec homepages, the
 Stella browser extension's popup link, the `/du` URL in the Windows signature,
 the `release@stella.sh` author of app-source publish commits, and the macOS
 bundle ids `com.stella.app` / `com.stella.launcher` (Developer ID signing
@@ -551,52 +545,8 @@ and put your own domain in its `routes`. Don't run `deploy:dev` or
 `deploy:production`: those scripts build with Stella's values.
 
 Then set the other **Website** rows of the identities table (1.2) to the same
-origin: cloud-builder's `STELLA_WEBSITE_URL`, the desktop's `VITE_STELLA_WEB_URL`
-and mobile's `EXPO_PUBLIC_STELLA_SITE_URL`. cloud-builder trusts that origin
+origin: cloud-builder's `STELLA_WEBSITE_URL`, and the desktop's `VITE_STELLA_WEB_URL`. cloud-builder trusts that origin
 for browser sign-in and the web chat.
-
-### 1.10 Your own mobile app (optional)
-
-Needs an Expo account, an Apple Developer account (iOS) and a Google Play
-developer account (Android). `packages/mobile/app.json` stays Stella's: it is an
-OTA native input (`DEPLOY.md`, Mobile), so don't edit it. `app.config.ts` layers
-the **Mobile app** rows of the identities table (1.2) over it from the
-environment; with none of them set the resolved config is exactly `app.json`.
-
-1. `bunx eas init` (from `packages/mobile`) creates your EAS project; note its id.
-   Answer no if it offers to write the id into `app.json`.
-2. In `eas.json`, put the identity env in every build profile's `env`, next to
-   your backend:
-
-   ```json
-   "env": {
-     "EXPO_PUBLIC_STELLA_BACKEND_URL": "https://stella-v2-cloud-builder-prod.<sub>.workers.dev",
-     "EXPO_PUBLIC_STELLA_SITE_URL": "https://<your website>",
-     "EXPO_PUBLIC_STELLA_AUTH_URL": "https://<your STELLA_AUTH_URL, if any>",
-     "STELLA_MOBILE_OWNER": "<expo account>",
-     "STELLA_MOBILE_SLUG": "<slug>",
-     "STELLA_MOBILE_EAS_PROJECT_ID": "<project id>",
-     "STELLA_MOBILE_APPLE_TEAM_ID": "<team>",
-     "STELLA_MOBILE_IOS_BUNDLE_ID": "com.example.assistant",
-     "STELLA_MOBILE_ANDROID_PACKAGE": "com.example.assistant",
-     "EXPO_PUBLIC_STELLA_MOBILE_SCHEME": "example-assistant",
-     "EXPO_PUBLIC_PLAY_INTEGRITY_PROJECT_NUMBER": "<your project number, or delete>"
-   }
-   ```
-
-   Replace or delete `submit.*.ios.ascAppId`. Export the same `STELLA_MOBILE_*`
-   and `EXPO_PUBLIC_*` values in your shell (or `.env.local`) for `eas update`,
-   `expo` and `scripts/publish-ota.sh`, which read the config outside a build
-   profile. `STELLA_MOBILE_ANDROID_PACKAGE` also tells `publish-ota.sh` which
-   Play app to look up.
-3. Check it: `bunx expo config --type public --json` shows your owner, slug,
-   `updates.url`, bundle id, app group and package.
-4. On cloud-builder set `STELLA_MOBILE_SCHEME` to your scheme, and for Apple
-   sign-in and App Attest `APPLE_APP_BUNDLE_IDENTIFIER` and
-   `APPLE_APP_ATTEST_TEAM_ID`.
-5. Build with `bunx eas build --profile production`. Push notifications go
-   through Expo's push service with the APNs and FCM credentials in your EAS
-   project; the backend needs no key for them.
 
 ## Part 2: optional providers
 
@@ -626,7 +576,7 @@ Secrets go on **cloud-builder** unless noted.
 | Desktop OAuth connectors that exchange tokens on the server (Google Workspace, Box, Microsoft, Atlassian, ...) | `NATIVE_OAUTH_CLIENTS_JSON` (`{"<provider>": {"clientId": "...", "clientSecret": "..."}}`); desktop client ids can be overridden with `STELLA_NATIVE_OAUTH_<ID>_CLIENT_ID`. Providers that only allow https redirects use `<STELLA_WEB_URL>/oauth/<provider>/callback`, which `packages/website` doesn't serve (1.2) | each provider | Those connectors aren't offered |
 | Maps tool | `GOOGLE_MAPS_SERVER_API_KEY` (Places API (New) + Directions); the card's interactive view also needs `NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY` on the **website** | Google Maps Platform | The `map` tool says maps aren't set up |
 | Captcha on web magic-link sign-in | `TURNSTILE_SECRET_KEY`; site key in `VITE_TURNSTILE_SITE_KEY` (desktop web build), `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (website) and the cloud-builder var `TURNSTILE_SITE_KEY` (the check on held-back email links, `/api/auth/link/check`, whose widget hostnames must include your auth host) | Cloudflare Turnstile | No captcha |
-| Mobile app integrity | `APPLE_APP_ATTEST_TEAM_ID`, `GOOGLE_PLAY_INTEGRITY_SERVICE_ACCOUNT_JSON` (+ `EXPO_PUBLIC_PLAY_INTEGRITY_PROJECT_NUMBER`); `STELLA_APP_INTEGRITY_MODE` = `enforce` / `off` | Apple App Attest, Google Play Integrity | Off |
+| Mobile app integrity | `APPLE_APP_ATTEST_TEAM_ID`, `GOOGLE_PLAY_INTEGRITY_SERVICE_ACCOUNT_JSON`; `STELLA_APP_INTEGRITY_MODE` = `enforce` / `off` | Apple App Attest, Google Play Integrity | Off |
 | Admin API (test accounts, integrations catalog, billing tools) | `STELLA_ADMIN_API_SECRET`; test accounts also need var `STELLA_TEST_ACCOUNTS=1` (dev only). In `env.production`, `ADMIN_ACCESS_TEAM_DOMAIN` and `ADMIN_ACCESS_AUD` name the Cloudflare Access application whose JWT admin also requires: set them to your own Access app, or set both to `"off"` for bearer-only | none | Admin routes answer 503 |
 | Ops relay probe | `STELLA_RELAY_PROBE_SECRET` on **model-gateway** | none | No probe |
 | Gateway alerts | `STELLA_ALERT_WEBHOOK_URL` on **model-gateway** | any webhook | No alerts |

@@ -6825,7 +6825,9 @@ static const char *const kOptInTimeZones[] = {
     "Eire", "GB", "GB-Eire", "Iceland", "Poland", "Portugal", "CET", "EET", "MET", "WET",
     "Asia/Seoul", "ROK",
     "Asia/Shanghai", "Asia/Chongqing", "Asia/Chungking", "Asia/Harbin", "Asia/Urumqi", "Asia/Kashgar", "PRC",
-    "America/Montreal", "America/Toronto", "America/Blanc-Sablon", "America/Nipigon", "America/Thunder_Bay", NULL};
+    "America/Montreal", "America/Toronto", "America/Blanc-Sablon", "America/Nipigon", "America/Thunder_Bay",
+    /* Old names of the same zones (the app reads them resolved). */
+    "Canada/Eastern", "Atlantic/Jan_Mayen", NULL};
 
 static int setup_in_list(const char *const *list, const char *value) {
     for (; *list; list++) if (!strcmp(*list, value)) return 1;
@@ -6837,8 +6839,10 @@ static int setup_opt_in_region(void) {
     const char *tz = getenv("TZ"), *loc = NULL, *names[] = {"LC_ALL", "LC_MESSAGES", "LANG"};
     size_t i;
     if (tz && *tz == ':') tz++;
-    if (tz && *tz) snprintf(zone, sizeof zone, "%s", tz);
-    else {
+    if (tz && *tz) {
+        const char *at = strstr(tz, "zoneinfo/");
+        snprintf(zone, sizeof zone, "%s", at ? at + 9 : tz);
+    } else {
         ssize_t n = readlink("/etc/localtime", link, sizeof link - 1);
         if (n > 0) {
             const char *at;
@@ -6876,15 +6880,16 @@ static int setup_counts_noted(int state) { return state == SETUP_COUNTS_ON || st
  * while Stella has left telemetry/counts-off (ANONYMOUS_COUNTS_OFF_FILE: the opt-in question
  * unanswered, or signed out on the user's own AI after its first reply). While neither that
  * nor telemetry/counts-allowed is there (a new install before Stella's first start, or a Stella
- * from before counts-off) counts are on, as nothing is chosen yet, except in a place that asks
- * first (setup_opt_in_region): held there, counted and kept, sent once Stella leaves
- * counts-allowed (the user said yes), dropped once it leaves counts-off.
+ * from before counts-off) counts are on, as nothing is chosen yet. In a place that asks first
+ * (setup_opt_in_region) without the user's yes on record (preferences.json telemetryOptIn
+ * "granted"), they are held: counted and kept, sent once the yes is there, dropped once
+ * Stella leaves counts-off.
  * Unsure while preferences.json is there but can't be read or parsed (being written,
  * held by another program): nothing is sent or made then, and what waits is kept. */
 static int setup_counts_state(void) {
     char *dir, *path, *text;
     size_t len = 0;
-    int missing = 0, state = SETUP_COUNTS_ON, held = 0;
+    int missing = 0, state = SETUP_COUNTS_ON, granted = 0;
     struct stat marker;
     if (g_server && !O.backend) return SETUP_COUNTS_OFF;
     dir = setup_data_dir();
@@ -6904,7 +6909,6 @@ static int setup_counts_state(void) {
             free(path); free(dir);
             return SETUP_COUNTS_UNSURE;
         }
-        held = 1;
     }
     free(path);
     path = xasprintf("%s/preferences.json", dir);
@@ -6923,13 +6927,14 @@ static int setup_counts_state(void) {
             /* Waiting for the user's yes where telemetry needs one first (the app asks). */
             v = mj_get(prefs, "telemetryOptIn");
             if (v && v->type == MJ_STRING && strcmp(v->string, "granted")) state = SETUP_COUNTS_OFF;
+            granted = v && v->type == MJ_STRING && !strcmp(v->string, "granted");
         }
         mj_free(prefs);
     }
     free(text); free(path); free(dir);
-    /* Stella hasn't decided yet (it hasn't started on this computer, or it is a Stella from before
-     * counts-off): counted and sent at once, as nothing is chosen yet, except where a yes is needed first. */
-    return state == SETUP_COUNTS_ON && held && setup_opt_in_region() ? SETUP_COUNTS_HOLD : state;
+    /* Without the user's yes on record, a place that asks first holds: Stella hasn't decided yet (it hasn't
+     * started here, or it is a Stella from before counts-off), or the computer moved there since it decided. */
+    return state == SETUP_COUNTS_ON && !granted && setup_opt_in_region() ? SETUP_COUNTS_HOLD : state;
 }
 
 /* What a read of an id file found (setup_report.h has the rules). */
@@ -7320,7 +7325,7 @@ static long long setup_counts_round(void) {
     if (!*text || state != SETUP_COUNTS_ON || !known) {
         setup_queue_unlock(fd);
         if (*text && state == SETUP_COUNTS_HOLD && known)
-            LOG("counts: Stella hasn't decided whether anonymous counts may go yet; setup events wait");
+            LOG("counts: held until the user's yes is on record (this place asks first); setup events wait");
         else if (*text) LOG("counts: can't read whether anonymous counts are on%s; setup events wait",
                             known ? "" : " (or since when)");
         next = *text ? setup_queue_backoff(s, 0) : -1;

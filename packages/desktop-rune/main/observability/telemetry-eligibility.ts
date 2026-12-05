@@ -7,12 +7,20 @@ import {
 import { loadLocalPreferences } from "@stella/node-shared/preferences/local-preferences";
 
 /**
- * Written once this install's first message got its first answer (the `first_reply` count, on any AI). From then
- * on, signed out on the user's own AI, nothing is counted.
+ * The cutoff of an install signed out on its own AI, at its first answer (the `first_reply` count, on any AI):
+ * absent while open; {"state":"closing"} from the first answer until what was counted up to it has been sent
+ * (nothing new is counted meanwhile); {"state":"closed"} after. Signed out on the user's own AI, nothing is
+ * counted once closing, and nothing is sent once closed.
  */
 const FIRST_REPLY_SEEN_FILE = "first-reply-seen";
 /** Left by #87's "a message to Stella's model starts counting" rule; no longer read. */
 const RETIRED_STELLA_MODEL_IN_USE_FILE = "stella-model-in-use";
+/** The UI's own note that it saw this install's first answer (answered-sends.ts), in <data>/ui-state.json. */
+const UI_FIRST_REPLY_KEY = "stella:anonymous-counts:first-reply";
+/** A closing cutoff whose counts couldn't be sent in this long is closed anyway; they are dropped. */
+const CLOSING_MAX_MS = 3 * 24 * 60 * 60_000;
+
+export type FirstReplyCutoff = "open" | "closing" | "closed";
 
 /**
  * Whether this computer's assistant runs on Stella's own models (Starter AI while signed out, Stella's hosted
@@ -38,7 +46,7 @@ export const runsOnStellaModel = (stellaDataDir: string): boolean => {
  */
 export class TelemetryEligibility {
   private readonly telemetryDir: string;
-  private firstReplySeenCache = false;
+  private cutoffCache: { state: FirstReplyCutoff; atMs: number } | null = null;
 
   constructor(
     private readonly options: {
@@ -51,12 +59,45 @@ export class TelemetryEligibility {
     try {
       rmSync(path.join(this.telemetryDir, RETIRED_STELLA_MODEL_IN_USE_FILE), { force: true });
     } catch {}
-    if (!this.firstReplySeen() && this.firstReplyCountedEarlier()) this.noteFirstReply();
+    if (this.readCutoff() === null) {
+      const earlier = this.firstReplyBeforeCutoffFile();
+      if (earlier) this.writeCutoff(earlier);
+    }
   }
 
+  /** Counts may be sent now: signed in, on Stella's AI (or nothing chosen), or before the cutoff has closed. */
   eligible(): boolean {
+    return this.onAccountOrStella() || this.cutoff() !== "closed";
+  }
+
+  /** New counts may be made now: as eligible(), but not once the cutoff is closing. */
+  mayCount(): boolean {
+    return this.onAccountOrStella() || this.cutoff() === "open";
+  }
+
+  cutoff(): FirstReplyCutoff {
+    const read = this.cutoffCache ?? this.readCutoff();
+    if (!read) return "open";
+    this.cutoffCache = read;
+    if (read.state === "closing" && Date.now() - read.atMs > CLOSING_MAX_MS) {
+      this.writeCutoff("closed");
+      return "closed";
+    }
+    return read.state;
+  }
+
+  /** The first answer arrived: from now nothing new is counted; what was counted up to it still goes. */
+  beginCutoff(): void {
+    if (this.cutoff() === "open") this.writeCutoff("closing");
+  }
+
+  /** What was counted up to the first answer has been sent (or dropped). */
+  finishCutoff(): void {
+    if (this.cutoff() !== "closed") this.writeCutoff("closed");
+  }
+
+  private onAccountOrStella(): boolean {
     if (this.safeHasAccount()) return true;
-    if (!this.firstReplySeen()) return true;
     try {
       return runsOnStellaModel(this.options.stellaDataDirPath);
     } catch {
@@ -64,42 +105,60 @@ export class TelemetryEligibility {
     }
   }
 
-  /** This install's first message has had its first answer (see FIRST_REPLY_SEEN_FILE). */
-  firstReplySeen(): boolean {
-    if (this.firstReplySeenCache) return true;
-    if (existsSync(path.join(this.telemetryDir, FIRST_REPLY_SEEN_FILE))) {
-      this.firstReplySeenCache = true;
-      return true;
+  private readCutoff(): { state: FirstReplyCutoff; atMs: number } | null {
+    let text: string;
+    try {
+      text = readFileSync(path.join(this.telemetryDir, FIRST_REPLY_SEEN_FILE), "utf8").trim();
+    } catch {
+      return null;
     }
-    return false;
+    try {
+      const parsed = JSON.parse(text) as { state?: unknown; at?: unknown } | number | null;
+      if (parsed && typeof parsed === "object" && (parsed.state === "closing" || parsed.state === "closed")) {
+        return { state: parsed.state, atMs: typeof parsed.at === "number" ? parsed.at : 0 };
+      }
+    } catch {}
+    // Anything else there (unreadable, or a bare time from an earlier build of this rule) reads as closed.
+    return { state: "closed", atMs: 0 };
   }
 
-  /** The first answer arrived (after its count was written down and, where it could be, sent). */
-  noteFirstReply(): void {
-    this.firstReplySeenCache = true;
+  private writeCutoff(state: Exclude<FirstReplyCutoff, "open">): void {
+    const atMs = Date.now();
+    this.cutoffCache = { state, atMs };
     try {
       mkdirSync(this.telemetryDir, { recursive: true, mode: 0o700 });
-      writeFileSync(path.join(this.telemetryDir, FIRST_REPLY_SEEN_FILE), String(Date.now()), { mode: 0o600 });
+      writeFileSync(path.join(this.telemetryDir, FIRST_REPLY_SEEN_FILE), JSON.stringify({ state, at: atMs }), {
+        mode: 0o600,
+      });
     } catch {
-      // Held in memory for this run; the counts file's own record of first_reply is read on later runs.
+      // Held in memory for this run.
     }
   }
 
   /**
-   * At start, an install from before FIRST_REPLY_SEEN_FILE whose first reply was already counted and sent (not
-   * still waiting in the counts queue, which this run sends first).
+   * At start, an install from before FIRST_REPLY_SEEN_FILE that already had its first answer: its first_reply
+   * count still waiting to be sent (closing), or sent (closed); or one whose UI saw the answer while #87 counted
+   * nothing (closed: the UI never reports a first answer twice).
    */
-  private firstReplyCountedEarlier(): boolean {
+  private firstReplyBeforeCutoffFile(): Exclude<FirstReplyCutoff, "open"> | null {
     try {
       const parsed = JSON.parse(readFileSync(path.join(this.telemetryDir, "anonymous-counts.json"), "utf8")) as {
         recorded?: { first_reply?: unknown };
         queue?: Array<{ event?: { type?: unknown } }>;
       } | null;
-      if (parsed?.recorded?.first_reply !== true) return false;
-      return !(Array.isArray(parsed.queue) && parsed.queue.some((item) => item?.event?.type === "first_reply"));
-    } catch {
-      return false;
-    }
+      if (parsed?.recorded?.first_reply === true) {
+        const queued = Array.isArray(parsed.queue) && parsed.queue.some((item) => item?.event?.type === "first_reply");
+        return queued ? "closing" : "closed";
+      }
+    } catch {}
+    try {
+      const ui = JSON.parse(readFileSync(path.join(this.options.stellaDataDirPath, "ui-state.json"), "utf8")) as Record<
+        string,
+        unknown
+      > | null;
+      if (ui?.[UI_FIRST_REPLY_KEY] === "1") return "closed";
+    } catch {}
+    return null;
   }
 
   /**

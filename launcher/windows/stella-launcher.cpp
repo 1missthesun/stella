@@ -7269,7 +7269,9 @@ static bool setupOptInRegion() {
         return false;
     };
     wchar_t geo[16] = L"", locale[LOCALE_NAME_MAX_LENGTH] = L"";
-    if (GetUserDefaultGeoName(geo, 16) > 0 && in(countries, geo)) return true;
+    // GetGeoInfoW, not GetUserDefaultGeoName: that needs Windows 10 1709, and the launcher starts on older ones.
+    GEOID nation = GetUserGeoID(GEOCLASS_NATION);
+    if (nation != GEOID_NOT_AVAILABLE && GetGeoInfoW(nation, GEO_ISO2, geo, 16, 0) > 0 && in(countries, geo)) return true;
     DYNAMIC_TIME_ZONE_INFORMATION tz{};
     if (GetDynamicTimeZoneInformation(&tz) != TIME_ZONE_ID_INVALID && in(zones, tz.TimeZoneKeyName)) return true;
     if (GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH) > 0) {
@@ -7280,21 +7282,24 @@ static bool setupOptInRegion() {
             if (!_wcsnicmp(locale, L"fr-", 3) && !wcscmp(region, L"CA")) return true;
         }
     }
-    // Ontario and Québec (the app asks every zone they share).
-    return !_wcsicmp(geo, L"CA") && !_wcsicmp(tz.TimeZoneKeyName, L"Eastern Standard Time");
+    // Ontario and Québec (the app asks every zone they share), Blanc-Sablon included.
+    return !_wcsicmp(geo, L"CA") && (!_wcsicmp(tz.TimeZoneKeyName, L"Eastern Standard Time") ||
+                                     !_wcsicmp(tz.TimeZoneKeyName, L"SA Western Standard Time"));
 }
 
 // Off when the user turned Stella's anonymous counts off, for a self-hosted server, and
 // while Stella has left telemetry\counts-off (ANONYMOUS_COUNTS_OFF_FILE: the opt-in question
 // unanswered, or signed out on the user's own AI after its first reply). While neither that
 // nor telemetry\counts-allowed is there (a new install before Stella's first start, or a
-// Stella from before counts-off) counts are on, as nothing is chosen yet, except in a place
-// that asks first (setupOptInRegion): held there, counted and kept, sent once Stella leaves
-// counts-allowed (the user said yes), dropped once it leaves counts-off.
+// Stella from before counts-off) counts are on, as nothing is chosen yet. In a place that asks
+// first (setupOptInRegion) without the user's yes on record (preferences.json telemetryOptIn
+// "granted") they are held: counted and kept, sent once the yes is there, dropped once Stella
+// leaves counts-off.
 // Unsure while preferences.json is there but can't be read or parsed (being written,
 // held by an antivirus): nothing is sent or made then, and what waits is kept.
 static int setupCountsPrefsState();
 static int setupCountsState() {
+    // Hold: on, but the user's yes isn't on record; a place that asks first holds, elsewhere it is on.
     int state = setupCountsPrefsState();
     return state == SetupCountsHold ? (setupOptInRegion() ? SetupCountsHold : SetupCountsOn) : state;
 }
@@ -7307,9 +7312,9 @@ static int setupCountsPrefsState() {
     if (off != SetupIdMissing) return SetupCountsUnsure;
     int allowed = setupReadText(setupDataDir() + L"\\telemetry\\counts-allowed", text);
     if (allowed != SetupIdFound && allowed != SetupIdMissing) return SetupCountsUnsure;
-    bool held = allowed == SetupIdMissing;
+    bool granted = false;
     int read = setupReadText(setupDataDir() + L"\\preferences.json", text);
-    if (read == SetupIdMissing) return held ? SetupCountsHold : SetupCountsOn;
+    if (read == SetupIdMissing) return SetupCountsHold;
     if (read != SetupIdFound) return SetupCountsUnsure;
     mj_value *prefs = mj_parse(text.data(), text.size());
     int state = SetupCountsOn;
@@ -7322,9 +7327,10 @@ static int setupCountsPrefsState() {
         // Waiting for the user's yes where telemetry needs one first (the app asks).
         v = mj_get(prefs, "telemetryOptIn");
         if (v && v->type == MJ_STRING && strcmp(v->string, "granted")) state = SetupCountsOff;
+        granted = v && v->type == MJ_STRING && !strcmp(v->string, "granted");
     }
     mj_free(prefs);
-    return state == SetupCountsOn && held ? SetupCountsHold : state;
+    return state == SetupCountsOn && !granted ? SetupCountsHold : state;
 }
 
 // The counts generation now (setup_queue.h): true with gen set, or false while it can't be

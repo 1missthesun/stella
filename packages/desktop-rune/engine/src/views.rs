@@ -10,6 +10,13 @@
 //!   what it compiled to (`Compiled`). `preludeBytes` (UTF-8) of the program are the Views runtime, which the
 //!   program-size limit (`maxProgramBytes`, else PsychoScript's 256 KiB) leaves out: the runtime is trusted, and
 //!   PsychoScript compiles it once per process, so a view's own budget doesn't shrink as the runtime grows.
+//! - `views.prelude {key, text, probe?, cacheDir?}` registers a runtime once: `views.start {id, prelude: key, program, …}`
+//!   then carries only the view's own program (`program` is what comes after `text`), so the host doesn't send and
+//!   this side doesn't hash and compare the ~200 KB runtime with every start. Registering compiles the runtime in the
+//!   background (or reads it from `cacheDir`), so a view's first start doesn't. With `cacheDir`, compiled programs
+//!   are kept there too (`disk`): the first start of a view after a restart reads what it compiled to last time. A
+//!   start naming a key this engine doesn't have fails (`unknown prelude`); the host registers it again. Hosts
+//!   that never register send whole programs, as before.
 //! - `views.deliver {id, messages}` queues messages (JSON values) for the program's `receive`.
 //! - `views.stop {id}`, `views.pause {id}`, `views.resume {id}`.
 //! - `views.frame {}` asks for the next display frame: the window draws it (or finds nothing
@@ -172,6 +179,10 @@ pub fn take_fast(ops: &mut Vec<crate::protocol::Op>) {
                 }
                 false
             }
+            "views.prelude" => {
+                reply_now(rid, register(v));
+                false
+            }
             "views.deliver" | "views.stop" | "views.pause" | "views.resume" => {
                 reply_now(rid, run_command(cmd, v));
                 false
@@ -224,6 +235,10 @@ fn id_of(v: &Value) -> Result<String, String> {
 }
 
 pub fn command(cmd: &str, rid: Option<u64>, v: &Value) {
+    if cmd == "views.prelude" {
+        reply_now(rid, register(v));
+        return;
+    }
     if cmd == "views.start" {
         match start_request(v) {
             Ok(request) => starter(Start { rid, ..request }),
@@ -260,6 +275,8 @@ fn run_command(cmd: &str, v: &Value) -> Result<Value, String> {
 struct Start {
     rid: Option<u64>,
     id: String,
+    /// The registered runtime `program` comes after (`views.prelude`), or `None` for a whole program.
+    prelude: Option<Arc<Prelude>>,
     program: String,
     size: Size,
     input: String,
@@ -290,6 +307,10 @@ fn forget_start(id: &str) {
 fn start_request(v: &Value) -> Result<Start, String> {
     let id = id_of(v)?;
     let program = v.get("program").and_then(|x| x.as_str()).ok_or("views.start: missing program")?.to_owned();
+    let prelude = match v.get("prelude").and_then(|x| x.as_str()) {
+        Some(key) => Some(prelude_of(key).ok_or_else(|| format!("views.start: unknown prelude {key}"))?),
+        None => None,
+    };
     let input = v.get("input").cloned().unwrap_or(Value::Null).to_string();
     let size = Size {
         prelude: v.get("preludeBytes").and_then(|x| x.as_u64()).unwrap_or(0),
@@ -304,7 +325,7 @@ fn start_request(v: &Value) -> Result<Start, String> {
     };
     let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     with_starting(|starting| starting.insert(id.clone(), generation));
-    Ok(Start { rid: None, id, program, size, input, options, generation })
+    Ok(Start { rid: None, id, prelude, program, size, input, options, generation })
 }
 
 /// Bounded compile/start worker pool so concurrent view opens compile in parallel while `STARTING`
@@ -388,14 +409,14 @@ fn starter(start: Start) {
 }
 
 fn finish_start(start: Start) {
-    let Start { rid, id, program, size, input, options, generation } = start;
+    let Start { rid, id, prelude, program, size, input, options, generation } = start;
     // Skip compilation completely if a newer start or stop already superseded this generation.
     let still_current = with_starting(|starting| starting.get(&id) == Some(&generation));
     if !still_current {
         reply_now(rid, Ok(json!({ "gen": generation })));
         return;
     }
-    let result = compiled(program, size).and_then(|compiled| {
+    let result = compiled(prelude, program, size).and_then(|compiled| {
         // Re-check before spawning a VM thread if superseded while compiling.
         if !with_starting(|starting| starting.get(&id) == Some(&generation)) {
             return Ok((json!({ "gen": generation }), Arc::new(Mutex::new(None))));
@@ -441,20 +462,126 @@ fn finish_start(start: Start) {
     }
 }
 
-/// Programs compiled lately, newest last: opening a view again starts from what its program
-/// compiled to. Pre-hashed by `(len, hash)` to avoid scanning 180 KB strings on lookup, and
-/// verified by exact text equality.
-static COMPILED: Mutex<Vec<(u64, Size, String, Arc<Program>)>> = Mutex::new(Vec::new());
+/// A runtime the host registered with `views.prelude`: every program started by its key begins with `text`.
+struct Prelude {
+    key: String,
+    text: Arc<str>,
+    /// Whether its compiled form is in PsychoScript's prelude cache yet (read from disk or compiled on a thread of its
+    /// own): a start waits for it rather than compile it a second time alongside.
+    ready: (Mutex<bool>, Condvar),
+}
+
+/// The runtimes registered, newest last (a host has two: with and without `Intl`).
+static PRELUDES: Mutex<Vec<Arc<Prelude>>> = Mutex::new(Vec::new());
+const PRELUDES_KEPT: usize = 4;
+/// The longest a start waits for its runtime to be ready before compiling it itself.
+const PRELUDE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn prelude_of(key: &str) -> Option<Arc<Prelude>> {
+    PRELUDES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|p| p.key == key).cloned()
+}
+
+/// `views.prelude {key, text, probe?, cacheDir?}`. `probe` completes `text` into a program that compiles (the
+/// runtime ends inside the call a view's own code continues), so the runtime can be compiled before any view starts.
+fn register(v: &Value) -> Result<Value, String> {
+    let key = v.get("key").and_then(|x| x.as_str()).filter(|k| !k.is_empty()).ok_or("views.prelude: missing key")?;
+    let text = v.get("text").and_then(|x| x.as_str()).ok_or("views.prelude: missing text")?;
+    let probe = v.get("probe").and_then(|x| x.as_str()).unwrap_or("").to_owned();
+    if let Some(dir) = v.get("cacheDir").and_then(|x| x.as_str()).filter(|d| !d.is_empty()) {
+        disk::configure(dir);
+    }
+    let fresh = {
+        let mut kept = PRELUDES.lock().unwrap_or_else(|e| e.into_inner());
+        match kept.iter().position(|p| p.key == key) {
+            Some(at) if &*kept[at].text == text => None,
+            // Programs compiled after a runtime are found by its key, so a key names one text for the process.
+            Some(_) => return Err(format!("views.prelude: {key} is registered with another text")),
+            None => {
+                let prelude = Arc::new(Prelude {
+                    key: key.to_owned(),
+                    text: Arc::from(text),
+                    ready: (Mutex::new(false), Condvar::new()),
+                });
+                kept.push(prelude.clone());
+                if kept.len() > PRELUDES_KEPT {
+                    kept.remove(0);
+                }
+                Some(prelude)
+            }
+        }
+    };
+    if let Some(prelude) = fresh {
+        let warming = prelude.clone();
+        if std::thread::Builder::new().name("views-prelude".into()).spawn(move || warm(&warming, &probe)).is_err() {
+            set_ready(&prelude);
+        }
+    }
+    Ok(Value::Null)
+}
+
+/// Puts a registered runtime's compiled form in PsychoScript's cache: from the disk cache when it has it, else by
+/// compiling it (and keeping that on disk).
+fn warm(prelude: &Prelude, probe: &str) {
+    let program = format!("{}{probe}", prelude.text);
+    let name = disk::prelude_name(&prelude.text);
+    let imported = disk::read(&name).is_some_and(|bytes| match psychoscript_mobile::prelude_import(&bytes, &program) {
+        Ok(_) => true,
+        Err(error) => {
+            eprintln!("stella-engine: views: compiled runtime on disk not used ({error})");
+            disk::remove(&name);
+            false
+        }
+    });
+    if !imported && Program::with_prelude(program.clone(), prelude.text.len() as u64, None, "__input".to_owned()).is_ok() {
+        if let Some(bytes) = psychoscript_mobile::prelude_export(&program) {
+            disk::write(&name, &bytes);
+        }
+    }
+    set_ready(prelude);
+}
+
+fn set_ready(prelude: &Prelude) {
+    *prelude.ready.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    prelude.ready.1.notify_all();
+}
+
+fn wait_ready(prelude: &Prelude) {
+    let mut ready = prelude.ready.0.lock().unwrap_or_else(|e| e.into_inner());
+    let until = std::time::Instant::now() + PRELUDE_WAIT;
+    while !*ready {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        ready = prelude.ready.1.wait_timeout(ready, left).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
+/// What a program is kept by: its registered runtime's key (or none for a whole program), its own text (the whole
+/// program without one) and its size limits. Pre-hashed to find it without comparing texts, then compared exactly.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Key {
+    hash: u64,
+    prelude: Option<String>,
+    text: String,
+    size: Size,
+}
+
+impl Key {
+    fn new(prelude: Option<&Prelude>, text: String, size: Size) -> Key {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        prelude.map(|p| p.key.as_str()).hash(&mut h);
+        text.len().hash(&mut h);
+        text.as_bytes().hash(&mut h);
+        size.hash(&mut h);
+        Key { hash: h.finish(), prelude: prelude.map(|p| p.key.clone()), text, size }
+    }
+}
+
+/// Programs compiled lately, newest last: opening a view again starts from what its program compiled to.
+static COMPILED: Mutex<Vec<(Key, Arc<Program>)>> = Mutex::new(Vec::new());
 const COMPILED_KEPT: usize = 32;
 const COMPILED_KEPT_BYTES: usize = 16 * 1024 * 1024;
-
-fn hash_str(s: &str, size: Size) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    s.len().hash(&mut h);
-    s.as_bytes().hash(&mut h);
-    size.hash(&mut h);
-    h.finish()
-}
 
 /// In-flight compilation deduplication: concurrent starts of the exact same cold source share one
 /// compilation while distinct sources still compile in parallel across the start worker pool.
@@ -463,21 +590,23 @@ struct InFlightCompile {
     cv: Condvar,
 }
 
-static IN_FLIGHT: Mutex<Option<HashMap<(u64, Size, String), Arc<InFlightCompile>>>> = Mutex::new(None);
+static IN_FLIGHT: Mutex<Option<HashMap<Key, Arc<InFlightCompile>>>> = Mutex::new(None);
 
-fn lookup_compiled(kept: &mut Vec<(u64, Size, String, Arc<Program>)>, h: u64, size: Size, program: &str) -> Option<Arc<Program>> {
-    let at = kept.iter().position(|(kh, ks, text, _)| *kh == h && *ks == size && text.len() == program.len() && text == program)?;
+fn lookup_compiled(kept: &mut Vec<(Key, Arc<Program>)>, key: &Key) -> Option<Arc<Program>> {
+    let at = kept.iter().position(|(k, _)| k == key)?;
     let hit = kept.remove(at);
-    let compiled = hit.3.clone();
+    let compiled = hit.1.clone();
     kept.push(hit);
     Some(compiled)
 }
 
-fn compiled(program: String, size: Size) -> Result<Arc<Program>, String> {
-    let h = hash_str(&program, size);
+/// A program's compiled form: kept from an earlier start, read from the disk cache, or compiled now. `program` is
+/// the view's own program after `prelude`'s text, or the whole program without one.
+fn compiled(prelude: Option<Arc<Prelude>>, program: String, size: Size) -> Result<Arc<Program>, String> {
+    let key = Key::new(prelude.as_deref(), program, size);
     {
         let mut kept = COMPILED.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(hit) = lookup_compiled(&mut kept, h, size, &program) {
+        if let Some(hit) = lookup_compiled(&mut kept, &key) {
             return Ok(hit);
         }
     }
@@ -485,13 +614,12 @@ fn compiled(program: String, size: Size) -> Result<Arc<Program>, String> {
         Leader(Arc<InFlightCompile>),
         Waiter(Arc<InFlightCompile>),
     }
-    let key = (h, size, program.clone());
     let role = {
         let mut map_guard = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
         // Re-check `COMPILED` under `IN_FLIGHT` so a just-finished leader cannot be missed.
         {
             let mut kept = COMPILED.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(hit) = lookup_compiled(&mut kept, h, size, &program) {
+            if let Some(hit) = lookup_compiled(&mut kept, &key) {
                 return Ok(hit);
             }
         }
@@ -516,7 +644,7 @@ fn compiled(program: String, size: Size) -> Result<Arc<Program>, String> {
         }
         Role::Leader(slot) => {
             struct Guard {
-                key: Option<(u64, Size, String)>,
+                key: Option<Key>,
                 slot: Arc<InFlightCompile>,
             }
             impl Drop for Guard {
@@ -534,23 +662,18 @@ fn compiled(program: String, size: Size) -> Result<Arc<Program>, String> {
                     }
                 }
             }
-            let mut guard = Guard { key: Some(key), slot: slot.clone() };
-            let outcome = match size {
-                Size { prelude: 0, max: None } => Program::new(program.clone(), "__input".to_owned()),
-                Size { prelude, max } => Program::with_prelude(program.clone(), prelude, max, "__input".to_owned()),
-            }
-            .map(Arc::new)
-                .map_err(|e| message(&e));
+            let mut guard = Guard { key: Some(key.clone()), slot: slot.clone() };
+            let outcome = compile(prelude.as_deref(), &key).map(Arc::new);
             let published = match outcome {
                 Ok(compiled) => {
                     let mut kept = COMPILED.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(existing) = lookup_compiled(&mut kept, h, size, &program) {
+                    if let Some(existing) = lookup_compiled(&mut kept, &key) {
                         Ok(existing)
                     } else {
-                        kept.push((h, size, program, compiled.clone()));
-                        let mut bytes: usize = kept.iter().map(|(_, _, text, _)| text.len()).sum();
+                        kept.push((key.clone(), compiled.clone()));
+                        let mut bytes: usize = kept.iter().map(|(k, _)| k.text.len()).sum();
                         while kept.len() > COMPILED_KEPT || (bytes > COMPILED_KEPT_BYTES && kept.len() > 1) {
-                            bytes -= kept.remove(0).2.len();
+                            bytes -= kept.remove(0).0.text.len();
                         }
                         Ok(compiled)
                     }
@@ -573,6 +696,230 @@ fn compiled(program: String, size: Size) -> Result<Arc<Program>, String> {
     }
 }
 
+/// PsychoScript's own limit on a program's size (after a prelude) when the request names none.
+const DEFAULT_MAX_PROGRAM_BYTES: u64 = 256 << 10;
+
+/// Compiles a program not kept in memory. One after a registered runtime starts from the disk cache when it has the
+/// program (else compiles it and keeps it there); the runtime itself is ready first (`warm`), so it isn't compiled
+/// again here.
+fn compile(prelude: Option<&Prelude>, key: &Key) -> Result<Program, String> {
+    let Some(prelude) = prelude else {
+        let program = key.text.clone();
+        return match key.size {
+            Size { prelude: 0, max: None } => Program::new(program, "__input".to_owned()),
+            Size { prelude, max } => Program::with_prelude(program, prelude, max, "__input".to_owned()),
+        }
+        .map_err(|e| message(&e));
+    };
+    wait_ready(prelude);
+    let mut program = String::with_capacity(prelude.text.len() + key.text.len());
+    program.push_str(&prelude.text);
+    program.push_str(&key.text);
+    let name = disk::program_name(&prelude.key, &key.text, key.size);
+    // Kept bytes skip the compiler's size check, so they're only read for a program within its limit.
+    let fits = key.text.len() as u64 <= key.size.max.unwrap_or(DEFAULT_MAX_PROGRAM_BYTES);
+    if fits && let Some(bytes) = disk::read(&name) {
+        match Program::from_bytes(program.clone(), &bytes, "__input".to_owned()) {
+            Ok(compiled) => return Ok(compiled),
+            Err(_) => disk::remove(&name),
+        }
+    }
+    let compiled = Program::with_prelude(program, prelude.text.len() as u64, key.size.max, "__input".to_owned()).map_err(|e| message(&e))?;
+    if fits
+        && disk::on()
+        && let Some(bytes) = compiled.to_bytes()
+    {
+        disk::write(&name, &bytes);
+    }
+    Ok(compiled)
+}
+
+/// The disk cache of compiled runtimes and programs (`views.prelude`'s `cacheDir`): a folder per PsychoScript
+/// bytecode build and layout, so another build's files are never read (and are deleted); file names hash what they
+/// were compiled from (a program's also its runtime key and size limits), and the bytes themselves name their
+/// runtime and program, so a stale or damaged file fails to load and is replaced by compiling. Kept under `CAP`
+/// bytes, least recently used first out.
+mod disk {
+    use std::hash::{Hash, Hasher};
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::Size;
+
+    /// This file's layout of names and folders; bump to leave older caches behind.
+    const LAYOUT: u32 = 1;
+    const CAP: u64 = 32 << 20;
+    /// No file bigger is read or kept (a runtime's is about 200 KB, a view's about 12 KB).
+    const ENTRY_MAX: u64 = 4 << 20;
+    const PREFIX: &str = "bytecode-";
+
+    struct Cache {
+        dir: PathBuf,
+        /// Bytes in `dir`, counted on the first write.
+        total: Option<u64>,
+    }
+
+    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+
+    fn lock() -> std::sync::MutexGuard<'static, Option<Cache>> {
+        CACHE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The cache's base folder; the first one given holds for the process.
+    pub(super) fn configure(base: &str) {
+        let mut cache = lock();
+        if cache.is_some() {
+            return;
+        }
+        let base = PathBuf::from(base);
+        // The bytecode build id changes with PsychoScript's version and instruction set, not with every change to what
+        // its compiler emits; the engine binary's identity covers those, so another binary never reads this one's.
+        let exe = std::env::current_exe()
+            .and_then(std::fs::metadata)
+            .map(|m| {
+                let at = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+                fnv(&[&m.len().to_le_bytes(), &at.to_le_bytes()])
+            })
+            .unwrap_or(0);
+        let name = format!("{PREFIX}{:016x}-{:08x}-{LAYOUT}", psychoscript_mobile::bytecode_build_id(), exe as u32);
+        let dir = base.join(&name);
+        *cache = Some(Cache { dir, total: None });
+        drop(cache);
+        // Other builds' folders are never read again.
+        let _ = std::thread::Builder::new().name("views-cache-sweep".into()).spawn(move || {
+            let Ok(entries) = std::fs::read_dir(&base) else { return };
+            for entry in entries.flatten() {
+                let file = entry.file_name();
+                let file = file.to_string_lossy();
+                if file.starts_with(PREFIX) && file != name.as_str() {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
+            }
+        });
+    }
+
+    pub(super) fn on() -> bool {
+        lock().is_some()
+    }
+
+    fn dir() -> Option<PathBuf> {
+        lock().as_ref().map(|c| c.dir.clone())
+    }
+
+    fn fnv(parts: &[&[u8]]) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for part in parts {
+            for &b in (part.len() as u64).to_le_bytes().iter().chain(part.iter()) {
+                h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        h
+    }
+
+    fn sip(parts: &[&[u8]]) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for part in parts {
+            part.hash(&mut h);
+        }
+        h.finish()
+    }
+
+    fn name(kind: &str, parts: &[&[u8]], ext: &str) -> String {
+        format!("{kind}-{:016x}{:016x}.{ext}", fnv(parts), sip(parts))
+    }
+
+    pub(super) fn prelude_name(text: &str) -> String {
+        name("p", &[text.as_bytes()], "pspx")
+    }
+
+    pub(super) fn program_name(prelude: &str, text: &str, size: Size) -> String {
+        let limits = format!("{}:{:?}", size.prelude, size.max);
+        name("v", &[prelude.as_bytes(), text.as_bytes(), limits.as_bytes()], "pstl")
+    }
+
+    pub(super) fn read(name: &str) -> Option<Vec<u8>> {
+        use std::io::Read;
+        let path = dir()?.join(name);
+        let file = std::fs::File::open(&path).ok()?;
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.len() > ENTRY_MAX {
+            return None;
+        }
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        file.take(ENTRY_MAX + 1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 > ENTRY_MAX {
+            return None;
+        }
+        // Used now: eviction takes the least recently modified first.
+        if let Ok(file) = std::fs::File::options().write(true).open(&path) {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
+        Some(bytes)
+    }
+
+    pub(super) fn remove(name: &str) {
+        if let Some(dir) = dir() {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+    }
+
+    pub(super) fn write(name: &str, bytes: &[u8]) {
+        let Some(dir) = dir() else { return };
+        if bytes.len() as u64 > ENTRY_MAX || std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let tmp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), WRITES.fetch_add(1, Ordering::Relaxed)));
+        if std::fs::write(&tmp, bytes).is_err() || std::fs::rename(&tmp, dir.join(name)).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return;
+        }
+        let over = {
+            let mut cache = lock();
+            let Some(cache) = cache.as_mut() else { return };
+            let total = match cache.total {
+                Some(total) => total + bytes.len() as u64,
+                None => files(&dir).iter().map(|f| f.1).sum(),
+            };
+            cache.total = Some(total);
+            total > CAP
+        };
+        if over {
+            evict(&dir);
+        }
+    }
+
+    /// (path, bytes, modified) of the cache's files.
+    fn files(dir: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+        let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+        entries
+            .flatten()
+            .filter_map(|e| {
+                let meta = e.metadata().ok()?;
+                meta.is_file().then(|| (e.path(), meta.len(), meta.modified().unwrap_or(std::time::UNIX_EPOCH)))
+            })
+            .collect()
+    }
+
+    /// Deletes the least recently used files until the cache is down to three quarters of its cap.
+    fn evict(dir: &Path) {
+        let mut all = files(dir);
+        all.sort_by_key(|f| f.2);
+        let mut total: u64 = all.iter().map(|f| f.1).sum();
+        for (path, bytes, _) in all {
+            if total <= CAP / 4 * 3 {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total -= bytes;
+            }
+        }
+        if let Some(cache) = lock().as_mut() {
+            cache.total = Some(total);
+        }
+    }
+}
 fn deliver(v: &Value) -> Result<Value, String> {
     let id = id_of(v)?;
     let live = with_runs(|runs| runs.get(&id).map(|r| r.live.clone())).ok_or_else(|| format!("views.deliver: no run {id}"))?;

@@ -5682,7 +5682,7 @@ dependencies = [
 [[package]]
 name = "psychoscript"
 version = "0.2.1"
-source = "git+https://github.com/1missthesun/psychoscript?rev=4539510a6f07c0f9e83a7c3328e4679515eb872c#4539510a6f07c0f9e83a7c3328e4679515eb872c"
+source = "git+https://github.com/1missthesun/psychoscript?rev=94c4502427c63fb30278656f9a3cdbba2467063d#94c4502427c63fb30278656f9a3cdbba2467063d"
 dependencies = [
  "fixed_decimal",
  "icu_calendar",
@@ -5718,7 +5718,7 @@ dependencies = [
 [[package]]
 name = "psychoscript-mobile"
 version = "0.3.0"
-source = "git+https://github.com/1missthesun/psychoscript?rev=4539510a6f07c0f9e83a7c3328e4679515eb872c#4539510a6f07c0f9e83a7c3328e4679515eb872c"
+source = "git+https://github.com/1missthesun/psychoscript?rev=94c4502427c63fb30278656f9a3cdbba2467063d#94c4502427c63fb30278656f9a3cdbba2467063d"
 dependencies = [
  "libc",
  "psychoscript",

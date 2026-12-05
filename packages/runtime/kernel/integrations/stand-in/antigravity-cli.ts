@@ -678,7 +678,11 @@ const handle = (message: Json) => {
       session.inbox.push({ id, text: textOf(params.prompt) });
       if (!session.running && whole(session.inbox) && exhausted(session.model)) {
         log(`${STAND_IN_LOG_PREFIX} engine=antigravity quota-exhausted model=${session.model} session=${session.id}`);
-        for (const message of session.inbox.splice(0)) replyError(message.id, -32603, QUOTA_EXHAUSTED);
+        // A refusal need not roll back the user message from the CLI's history.
+        for (const message of session.inbox.splice(0)) {
+          session.store.note("user", message.text);
+          replyError(message.id, -32603, QUOTA_EXHAUSTED);
+        }
         return;
       }
       if (!session.running && whole(session.inbox)) void run(session);

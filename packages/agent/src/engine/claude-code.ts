@@ -199,6 +199,7 @@ export type ClaudeCodeTurnSpec = {
   prompt: string;
   images: ImageContent[];
   resumeFallbackPrompt: string;
+  resumeFallbackImages?: ImageContent[];
   reseed?(): Promise<{ sessionId: string; prompt: string } | undefined>;
   tools: ClaudeCodeToolSpec[];
   nativeTools: readonly string[];
@@ -1343,7 +1344,8 @@ export function createClaudeCodeEngine(options: ClaudeCodeEngineOptions) {
         systemPrompt: fitted.systemPrompt,
         prompt: prompt.text,
         images: prompt.images,
-        resumeFallbackPrompt: rebuild.text,
+        resumeFallbackPrompt: commandSafe(rebuild.text, trailingUsers(conversation).users),
+        resumeFallbackImages: rebuild.images,
         ...(options.transport.hydrate
           ? {
               reseed: async () => {

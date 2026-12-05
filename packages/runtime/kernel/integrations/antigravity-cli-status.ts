@@ -245,7 +245,7 @@ export const knownAntigravitySignIn = (home: string): boolean =>
 export const noteAntigravitySignIn = (home: string, signedIn: boolean): void => {
   const last = readRecord(home);
   if (last?.signedIn === signedIn && savedAgeMs(last.at) < 10_000) return;
-  const signedOutAt = last?.signedOutAt;
+  const signedOutAt = !signedIn && last?.signedIn ? Date.now() : last?.signedOutAt;
   writeRecord(home, { signedIn, at: Date.now(), ...(signedOutAt ? { signedOutAt } : {}) });
 };
 
@@ -255,8 +255,10 @@ export const noteAntigravitySignedOut = (home: string): void => {
   if (last.models.length > 0) writeJson(modelsFile(home), { ...last, models: [] });
 };
 
+export const antigravityAccountEpoch = (home: string): number => readRecord(home)?.signedOutAt ?? 0;
+
 export const antigravitySignedOutSince = (home: string, since: number): boolean => {
-  const at = readRecord(home)?.signedOutAt ?? 0;
+  const at = antigravityAccountEpoch(home);
   return at >= since && Number.isFinite(savedAgeMs(at));
 };
 

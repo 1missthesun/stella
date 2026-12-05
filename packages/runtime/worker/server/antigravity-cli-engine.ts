@@ -141,6 +141,7 @@ const transportFor = (session: OpenSession, runtime: ReturnType<typeof createAnt
         prompt: spec.prompt,
         images: spec.images,
         resumeFallbackPrompt: spec.resumeFallbackPrompt,
+        resumeFallbackImages: spec.resumeFallbackImages,
         tools: spec.tools,
         nativeTools: spec.nativeTools,
         signal: spec.signal,

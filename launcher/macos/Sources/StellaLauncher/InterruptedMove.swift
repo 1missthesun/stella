@@ -1,4 +1,5 @@
 import Foundation
+import LauncherUI
 
 extension TreeSigner {
     /// Signs `commit`'s tree ahead of a move onto it (Stella's sign-commit, InterruptedMove.advance):
@@ -39,16 +40,15 @@ extension TreeSigner {
 /// for changes made outside Stella, so Stella's own half-done move is never offered as one, nor kept
 /// as a mix of two versions.
 enum InterruptedMove {
-    struct Journal {
-        let from: String
-        let to: String
-        let phase: String
-        let dirty: [String]
-        let hasReceipt: Bool
-    }
+    /// The journal as source_keeper.h reads it (sk_journal_parse).
+    final class Journal {
+        var raw = SkJournal()
+        var from: String { String(cString: raw.from) }
+        var to: String { String(cString: raw.to) }
+        var phase: String { String(cString: raw.phase) }
+        deinit { sk_journal_free(&raw) }
 
-    private static func isObjectName(_ s: String) -> Bool {
-        (s.count == 40 || s.count == 64) && s.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+        func isDirty(_ path: String) -> Bool { sk_journal_dirty(&raw, path) != 0 }
     }
 
     /// A path git printed, relative to the checkout or absolute.
@@ -58,31 +58,27 @@ enum InterruptedMove {
 
     private static func journalURL(git: GitTool, app: URL) throws -> URL {
         here(try git.run(["rev-parse", "--git-common-dir"], cwd: app), app: app)
-            .appendingPathComponent("stella-apply-journal.json")
+            .appendingPathComponent(SK_APPLY_JOURNAL_FILE)
     }
 
     /// The journal, or nil when there is none (or it can't be read: Stella logs and drops it too).
     static func read(git: GitTool, app: URL) throws -> Journal? {
         guard let data = try? Data(contentsOf: try journalURL(git: git, app: app)) else { return nil }
-        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let from = json["from"] as? String, isObjectName(from),
-              let to = json["to"] as? String, isObjectName(to),
-              let phase = json["phase"] as? String, ["moving", "moved", "kept", "taking-back"].contains(phase)
-        else {
+        let journal = Journal()
+        let read = data.withUnsafeBytes { bytes in
+            sk_journal_parse(bytes.bindMemory(to: CChar.self).baseAddress, bytes.count, &journal.raw)
+        }
+        guard read != 0 else {
             log("settle: the apply journal can't be read; leaving it to Stella")
             return nil
         }
-        let dirty = (json["dirty"] as? [Any])?.compactMap { $0 as? String } ?? []
-        return Journal(from: from, to: to, phase: phase, dirty: dirty, hasReceipt: json["receipt"] is [String: Any])
+        return journal
     }
 
     private static func write(git: GitTool, app: URL, from: String, to: String) throws {
-        let body: [String: Any] = [
-            "from": from, "to": to, "phase": "moving", "dirty": [String](),
-            "at": (Date().timeIntervalSince1970 * 1000).rounded(),
-        ]
-        let data = try JSONSerialization.data(withJSONObject: body)
-        try data.write(to: try journalURL(git: git, app: app), options: .atomic)
+        guard let text = sk_journal_text(from, to, Date().timeIntervalSince1970 * 1000) else { return }
+        defer { free(text) }
+        try Data(String(cString: text).utf8).write(to: try journalURL(git: git, app: app), options: .atomic)
     }
 
     private static func remove(git: GitTool, app: URL) {
@@ -130,11 +126,12 @@ enum InterruptedMove {
     /// Each index entry's blob by path, from `ls-files -s -z` output.
     private static func indexBlobs(_ listed: [String]) -> [String: String] {
         var blobs: [String: String] = [:]
+        var blob = [CChar](repeating: 0, count: 65)
         for line in listed {
-            // "<mode> <blob> <stage>\t<path>"
-            guard let tab = line.firstIndex(of: "\t") else { continue }
-            let fields = line[..<tab].split(separator: " ")
-            if fields.count >= 2 { blobs[String(line[line.index(after: tab)...])] = String(fields[1]) }
+            var path: UnsafePointer<CChar>?
+            line.withCString { text in
+                if sk_index_entry(text, &blob, &path) != 0, let path { blobs[String(cString: path)] = String(cString: blob) }
+            }
         }
         return blobs
     }
@@ -181,37 +178,39 @@ enum InterruptedMove {
             guard let j = try read(git: git, app: app) else { return }
             journal = j
             let head = try git.run(["rev-parse", "HEAD"], cwd: app)
-            if j.phase == "kept" {
+            var step = sk_settle_step(&j.raw, head, -1, -1)
+            if step == SK_SETTLE_CHECK_SIGNATURES {
+                step = sk_settle_step(&j.raw, head, signer.commitIsSigned(git: git, app: app, commit: j.from) ? 1 : 0,
+                                      signer.commitIsSigned(git: git, app: app, commit: j.to) ? 1 : 0)
+            }
+            if step == SK_SETTLE_KEPT {
                 log("settle: Stella's move \(j.from.prefix(12)) -> \(j.to.prefix(12)) went in; Stella finishes it")
                 return
             }
-            guard head == j.from || head == j.to else {
+            guard step != SK_SETTLE_NOT_AN_END else {
                 log("settle: HEAD \(head.prefix(12)) is neither end of the move \(j.from.prefix(12)) -> \(j.to.prefix(12)); nothing of it to settle")
                 return
             }
-            let targetIsFrom = j.phase == "taking-back" || head == j.from
-            let target = targetIsFrom ? j.from : j.to
-            guard signer.commitIsSigned(git: git, app: app, commit: j.from),
-                  signer.commitIsSigned(git: git, app: app, commit: j.to)
-            else {
+            guard step != SK_SETTLE_UNSIGNED else {
                 log("settle: the move \(j.from.prefix(12)) -> \(j.to.prefix(12)) isn't between two signed versions; leaving it to the check")
                 return
             }
+            let targetIsFrom = step == SK_SETTLE_ON_FROM
+            let target = targetIsFrom ? j.from : j.to
             try removeStaleLocks(git: git, app: app)
             let raw = try nulList(git, app: app, ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", j.from, j.to])
-            let dirty = Set(j.dirty)
-            let isNull = { (sha: String) in sha.allSatisfy { $0 == "0" } }
             var paths: [String] = [], fromBlobs: [String] = [], toBlobs: [String] = []
+            var fb = [CChar](repeating: 0, count: 65), tb = [CChar](repeating: 0, count: 65)
             // ":<mode> <mode> <from blob> <to blob> <status>", then the path.
             var index = 0
             while index + 1 < raw.count {
-                let fields = raw[index].split(separator: " ")
                 let file = raw[index + 1]
+                let parsed = sk_raw_diff_blobs(raw[index], &fb, &tb)
                 index += 2
-                guard fields.count >= 4, !dirty.contains(file) else { continue }
+                guard parsed != 0, !j.isDirty(file) else { continue }
                 paths.append(file)
-                fromBlobs.append(isNull(String(fields[2])) ? "" : String(fields[2]))
-                toBlobs.append(isNull(String(fields[3])) ? "" : String(fields[3]))
+                fromBlobs.append(String(cString: fb))
+                toBlobs.append(String(cString: tb))
             }
             let now = paths.isEmpty ? [] : try workingBlobs(git, app: app, paths)
             let indexed = indexBlobs(try nulList(git, app: app, ["ls-files", "-s", "-z"]))
@@ -221,18 +220,19 @@ enum InterruptedMove {
                 let t = targetIsFrom ? fromBlobs[i] : toBlobs[i]
                 let o = targetIsFrom ? toBlobs[i] : fromBlobs[i]
                 let n = now[i]
-                let restorable = !t.isEmpty || indexed[file] != nil
-                if n.isEmpty || n == t || n == o || partialWrite(git, app: app, file, of: o)
-                    || partialWrite(git, app: app, file, of: t) {
-                    // One end's content (or part of it, as git was writing it), or nothing: git's own
-                    // doing, or not done yet.
-                    ours.append(file)
-                    if n == t && (indexed[file] ?? "") == t { continue } // already the target's
-                    if restorable { oursRestore.append(file) } else if !n.isEmpty { oursRemove.append(file) }
-                } else {
-                    kept.append(file)
-                    if restorable { theirsRestore.append(file) }
+                let inIndex = indexed[file]
+                var what = sk_settle_path(n, t, o, inIndex, -1)
+                if what == SK_PATH_CHECK_PARTIAL {
+                    let partial = partialWrite(git, app: app, file, of: o) || partialWrite(git, app: app, file, of: t)
+                    what = sk_settle_path(n, t, o, inIndex, partial ? 1 : 0)
                 }
+                if what == SK_PATH_KEPT || what == SK_PATH_KEPT_RESTORE {
+                    kept.append(file)
+                    if what == SK_PATH_KEPT_RESTORE { theirsRestore.append(file) }
+                    continue
+                }
+                ours.append(file)
+                if what == SK_PATH_OURS_RESTORE { oursRestore.append(file) } else if what == SK_PATH_OURS_REMOVE { oursRemove.append(file) }
             }
             if head != target { try git.run(["reset", "--quiet", "--soft", target], cwd: app) }
             let literal = ["GIT_LITERAL_PATHSPECS": "1"]
@@ -270,7 +270,7 @@ enum InterruptedMove {
             }
             log("settle: Stella's move \(j.from.prefix(12)) -> \(j.to.prefix(12)) (\(j.phase)) was cut short; settled on \(targetIsFrom ? "from" : "to") \(target.prefix(12)): \(oursRestore.count + oursRemove.count) file(s) put back, \(ours.count - oursRestore.count - oursRemove.count) already there, \(kept.count) with other edits kept")
             if let first = kept.first { log("settle: kept edits in \(first)\(kept.count > 1 ? " and more" : "")") }
-            if targetIsFrom || !j.hasReceipt { remove(git: git, app: app) }
+            if sk_settle_drops_journal(step, j.raw.has_receipt) != 0 { remove(git: git, app: app) }
         } catch {
             log("settle: could not settle the move \(journal.map { "\($0.from.prefix(12)) -> \($0.to.prefix(12))" } ?? ""): \(error)")
         }

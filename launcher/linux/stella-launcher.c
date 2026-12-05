@@ -46,6 +46,7 @@
 #include "../common/setup_report.h"
 #include "../common/mini_json.h"
 #include "../common/setup_queue.h"
+#include "../common/source_keeper.h"
 
 extern char **environ;
 
@@ -82,7 +83,6 @@ extern char **environ;
 /* The newest "Return to the last working version" commit already brought back. */
 #define HEALED_RETURN_REF "refs/stella/healed-return"
 #define PUBLISHED_REF "refs/remotes/" UPSTREAM_REMOTE_NAME "/" LOCAL_BRANCH
-#define RETURN_SUBJECT "Return to the last working version"
 #define NOTES_REF "stella-signed"
 #define RELAUNCH_EXIT_CODE 75
 #define OUTPUT_LINES 40
@@ -1831,87 +1831,37 @@ static char *sign_commit(const char *commit) {
  * shut down) leaves the journal and a checkout part `from`, part `to`: the launcher settles it
  * (settle_interrupted_move) before it looks for changes made outside Stella, so Stella's own
  * half-done move is never offered as one, nor kept as a mix of two versions. */
-#define APPLY_JOURNAL_FILE "stella-apply-journal.json"
-
-typedef struct {
-    char *from, *to, *phase;
-    StrList dirty;
-    int has_receipt;
-} ApplyJournal;
-
-static void apply_journal_free(ApplyJournal *j) {
-    free(j->from);
-    free(j->to);
-    free(j->phase);
-    sl_free(&j->dirty);
-    memset(j, 0, sizeof(*j));
-}
-
-static int is_object_name(const char *s) {
-    size_t n = s ? strlen(s) : 0, i;
-    if (n != 40 && n != 64) return 0;
-    for (i = 0; i < n; i++)
-        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return 0;
-    return 1;
-}
-
 static char *apply_journal_path(void) {
     char *dir = GIT("rev-parse", "--git-common-dir"), *path;
     if (!dir) return NULL;
-    path = dir[0] == '/' ? xasprintf("%s/%s", dir, APPLY_JOURNAL_FILE) : xasprintf("%s/%s/%s", P.app, dir, APPLY_JOURNAL_FILE);
+    path = dir[0] == '/' ? xasprintf("%s/%s", dir, SK_APPLY_JOURNAL_FILE) : xasprintf("%s/%s/%s", P.app, dir, SK_APPLY_JOURNAL_FILE);
     free(dir);
     return path;
 }
 
 /* 1 with the journal, 0 when there is none (or it can't be read: Stella logs and drops it too). */
-static int read_apply_journal(ApplyJournal *j) {
+static int read_apply_journal(SkJournal *j) {
     char *path = apply_journal_path(), *text;
     size_t len = 0;
-    mj_value *json;
-    const char *from, *to, *phase;
-    const mj_value *dirty;
+    int ok;
     memset(j, 0, sizeof(*j));
     if (!path) return 0;
     text = read_file(path, &len);
     free(path);
     if (!text) return 0;
-    json = mj_parse(text, len);
+    ok = sk_journal_parse(text, len, j);
     free(text);
-    from = json ? mj_get_string(json, "from") : NULL;
-    to = json ? mj_get_string(json, "to") : NULL;
-    phase = json ? mj_get_string(json, "phase") : NULL;
-    if (!is_object_name(from) || !is_object_name(to) || !phase ||
-        (strcmp(phase, "moving") && strcmp(phase, "moved") && strcmp(phase, "kept") && strcmp(phase, "taking-back"))) {
-        LOG("settle: the apply journal can't be read; leaving it to Stella");
-        mj_free(json);
-        return 0;
-    }
-    j->from = xstrdup(from);
-    j->to = xstrdup(to);
-    j->phase = xstrdup(phase);
-    dirty = mj_get(json, "dirty");
-    if (dirty && dirty->type == MJ_ARRAY) {
-        size_t i;
-        for (i = 0; i < dirty->count; i++)
-            if (dirty->items[i].type == MJ_STRING) sl_push(&j->dirty, dirty->items[i].string);
-    }
-    j->has_receipt = mj_get(json, "receipt") != NULL && mj_get(json, "receipt")->type == MJ_OBJECT;
-    mj_free(json);
-    return 1;
+    if (!ok) LOG("settle: the apply journal can't be read; leaving it to Stella");
+    return ok;
 }
 
 static int write_apply_journal(const char *from, const char *to) {
-    char *path = apply_journal_path(), *qf, *qt, *text;
+    char *path = apply_journal_path(), *text;
     int rc;
     if (!path) return -1;
-    qf = mj_quote(from);
-    qt = mj_quote(to);
-    text = xasprintf("{\"from\":%s,\"to\":%s,\"phase\":\"moving\",\"dirty\":[],\"at\":%.0f}", qf, qt,
-                     now_seconds() * 1000);
+    text = sk_journal_text(from, to, now_seconds() * 1000);
     rc = write_file_atomic(path, text, strlen(text), 0644);
     if (rc != 0) set_error("could not write %s: %s", path, strerror(errno));
-    free(qf);
-    free(qt);
     free(text);
     free(path);
     return rc;
@@ -1979,13 +1929,6 @@ static int sorted_has(const StrList *sorted, const char *s) {
     return sorted->count && bsearch(&s, sorted->items, sorted->count, sizeof(char *), str_ptr_cmp) != NULL;
 }
 
-static int sl_has(const StrList *l, const char *s) {
-    size_t i;
-    for (i = 0; i < l->count; i++)
-        if (!strcmp(l->items[i], s)) return 1;
-    return 0;
-}
-
 /* A move cut short can leave git's lock files behind (git killed mid-write): nothing else runs
  * git here now (the launcher holds Stella's lock), and they would make every git step fail. */
 static void remove_stale_git_locks(void) {
@@ -2005,13 +1948,6 @@ static void remove_stale_git_locks(void) {
     }
     free(git_dir);
     free(branch);
-}
-
-static int null_object(const char *sha) {
-    if (!sha || !*sha) return 1;
-    for (; *sha; sha++)
-        if (*sha != '0') return 0;
-    return 1;
 }
 
 /* An index's entries (`ls-files -s`), sorted by path. */
@@ -2045,11 +1981,10 @@ static int index_entries(const char *const *extra_env, IndexList *out) {
     out->items = calloc(listed.count ? listed.count : 1, sizeof(IndexEntry));
     if (!out->items) abort();
     for (i = 0; i < listed.count; i++) {
-        /* "<mode> <blob> <stage>\t<path>" */
-        const char *tab = strchr(listed.items[i], '\t');
         IndexEntry *e = &out->items[out->count];
-        if (!tab || sscanf(listed.items[i], "%*s %64s", e->blob) != 1) continue;
-        e->path = xstrdup(tab + 1);
+        const char *path;
+        if (!sk_index_entry(listed.items[i], e->blob, &path)) continue;
+        e->path = xstrdup(path);
         out->count++;
     }
     sl_free(&listed);
@@ -2131,7 +2066,8 @@ static int partial_write_of(const char *path, const char *blob) {
  * their own before the move ("dirty") are never touched. The journal goes once the move is
  * settled, unless Stella still owes its receipt (it writes that at launch, then drops it). */
 static void settle_interrupted_move(void) {
-    ApplyJournal j;
+    SkJournal j;
+    SkSettleStep step;
     char *head = NULL;
     const char *target;
     StrList raw = {0}, paths = {0}, from_blobs = {0}, to_blobs = {0}, now = {0};
@@ -2141,20 +2077,22 @@ static void settle_interrupted_move(void) {
     int target_is_from;
     if (!read_apply_journal(&j)) return;
     if (!(head = GIT("rev-parse", "HEAD"))) goto out;
-    if (!strcmp(j.phase, "kept")) {
+    step = sk_settle_step(&j, head, -1, -1);
+    if (step == SK_SETTLE_CHECK_SIGNATURES) step = sk_settle_step(&j, head, commit_is_signed(j.from), commit_is_signed(j.to));
+    if (step == SK_SETTLE_KEPT) {
         LOG("settle: Stella's move %.12s -> %.12s went in; Stella finishes it", j.from, j.to);
         goto out;
     }
-    if (strcmp(head, j.from) && strcmp(head, j.to)) {
+    if (step == SK_SETTLE_NOT_AN_END) {
         LOG("settle: HEAD %.12s is neither end of the move %.12s -> %.12s; nothing of it to settle", head, j.from, j.to);
         goto out;
     }
-    target_is_from = !strcmp(j.phase, "taking-back") || !strcmp(head, j.from);
-    target = target_is_from ? j.from : j.to;
-    if (!commit_is_signed(j.from) || !commit_is_signed(j.to)) {
+    if (step == SK_SETTLE_UNSIGNED) {
         LOG("settle: the move %.12s -> %.12s isn't between two signed versions; leaving it to the check", j.from, j.to);
         goto out;
     }
+    target_is_from = step == SK_SETTLE_ON_FROM;
+    target = target_is_from ? j.from : j.to;
     remove_stale_git_locks();
     {
         const char *const args[] = {"diff", "--raw", "-z", "--no-abbrev", "--no-renames", j.from, j.to, NULL};
@@ -2163,11 +2101,11 @@ static void settle_interrupted_move(void) {
     /* ":<mode> <mode> <from blob> <to blob> <status>", then the path. */
     for (i = 0; i + 1 < raw.count; i += 2) {
         char fb[65] = "", tb[65] = "";
-        if (sscanf(raw.items[i], ":%*s %*s %64s %64s", fb, tb) != 2) continue;
-        if (sl_has(&j.dirty, raw.items[i + 1])) continue;
+        if (!sk_raw_diff_blobs(raw.items[i], fb, tb)) continue;
+        if (sk_journal_dirty(&j, raw.items[i + 1])) continue;
         sl_push(&paths, raw.items[i + 1]);
-        sl_push(&from_blobs, null_object(fb) ? "" : fb);
-        sl_push(&to_blobs, null_object(tb) ? "" : tb);
+        sl_push(&from_blobs, fb);
+        sl_push(&to_blobs, tb);
     }
     if (paths.count && working_blobs(&paths, &now) != 0) goto failed;
     if (index_entries(NULL, &indexed) != 0) goto failed;
@@ -2176,19 +2114,18 @@ static void settle_interrupted_move(void) {
         const char *o = target_is_from ? to_blobs.items[i] : from_blobs.items[i];
         const char *n = now.items[i];
         const char *in_index = index_blob(&indexed, paths.items[i]);
-        int restorable = *t || in_index;
-        if (!*n || !strcmp(n, t) || !strcmp(n, o) || partial_write_of(paths.items[i], o) ||
-            partial_write_of(paths.items[i], t)) {
-            /* One end's content (or part of it, as git was writing it), or nothing: git's own doing,
-             * or not done yet. */
-            sl_push(&ours, paths.items[i]);
-            if (!strcmp(n, t) && !strcmp(in_index ? in_index : "", t)) continue; /* already the target's */
-            if (restorable) sl_push(&ours_restore, paths.items[i]);
-            else if (*n) sl_push(&ours_remove, paths.items[i]);
-        } else {
+        SkPathStep what = sk_settle_path(n, t, o, in_index, -1);
+        if (what == SK_PATH_CHECK_PARTIAL)
+            what = sk_settle_path(n, t, o, in_index,
+                                  partial_write_of(paths.items[i], o) || partial_write_of(paths.items[i], t));
+        if (what == SK_PATH_KEPT || what == SK_PATH_KEPT_RESTORE) {
             sl_push(&kept, paths.items[i]);
-            if (restorable) sl_push(&theirs_restore, paths.items[i]);
+            if (what == SK_PATH_KEPT_RESTORE) sl_push(&theirs_restore, paths.items[i]);
+            continue;
         }
+        sl_push(&ours, paths.items[i]);
+        if (what == SK_PATH_OURS_RESTORE) sl_push(&ours_restore, paths.items[i]);
+        else if (what == SK_PATH_OURS_REMOVE) sl_push(&ours_remove, paths.items[i]);
     }
     if (strcmp(head, target) != 0) {
         char *reset = GIT("reset", "--quiet", "--soft", target);
@@ -2258,13 +2195,13 @@ static void settle_interrupted_move(void) {
         j.from, j.to, j.phase, target_is_from ? "from" : "to", target, ours_restore.count + ours_remove.count,
         ours.count - ours_restore.count - ours_remove.count, kept.count);
     if (kept.count) LOG("settle: kept edits in %s%s", kept.items[0], kept.count > 1 ? " and more" : "");
-    if (target_is_from || !j.has_receipt) remove_apply_journal();
+    if (sk_settle_drops_journal(step, j.has_receipt)) remove_apply_journal();
     goto out;
 failed:
     LOG("settle: could not settle the move %.12s -> %.12s: %s", j.from, j.to, last_error());
 out:
     free(head);
-    apply_journal_free(&j);
+    sk_journal_free(&j);
     sl_free(&raw); sl_free(&paths); sl_free(&from_blobs); sl_free(&to_blobs); sl_free(&now); index_list_free(&indexed);
     sl_free(&ours); sl_free(&ours_restore); sl_free(&ours_remove); sl_free(&theirs_restore); sl_free(&kept);
 }
@@ -5941,11 +5878,11 @@ static int checkout_clean(void) {
  * start (settle_interrupted_move). Not while an earlier move is still unsettled (its journal
  * would be lost). */
 static int advance_head(const char *to) {
-    ApplyJournal earlier;
+    SkJournal earlier;
     char *from = GIT("rev-parse", "HEAD"), *presigned, *out, *signed_head;
     if (!from) return -1;
     if (read_apply_journal(&earlier)) {
-        apply_journal_free(&earlier);
+        sk_journal_free(&earlier);
         free(from);
         set_error("An earlier move of Stella's files is still being finished.");
         return -1;
@@ -6075,25 +6012,12 @@ static char *pinned_engine(const char *rev);
 static void take_published_engine_version(void);
 
 static void heal_returned_version(void) {
-    char *log_out, *line, *save = NULL;
+    char *log_out;
     char *ret = NULL, *parent = NULL, *healed = NULL, *head = NULL, *tip = NULL;
     char *tree = NULL, *back = NULL, *to = NULL;
     log_out = GIT("log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD");
     if (!log_out) return;
-    for (line = strtok_r(log_out, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
-        char *tab = strchr(line, '\t'), *tab2, *space;
-        if (!tab) continue;
-        *tab = 0;
-        if (!(tab2 = strchr(tab + 1, '\t'))) continue;
-        *tab2 = 0;
-        if (strcmp(tab + 1, "stella@localhost") != 0 || strcmp(tab2 + 1, RETURN_SUBJECT) != 0) continue;
-        space = strchr(line, ' ');
-        if (!space || !space[1] || strchr(space + 1, ' ')) continue;
-        *space = 0;
-        ret = xstrdup(line);
-        parent = xstrdup(space + 1);
-        break;
-    }
+    sk_find_return(log_out, &ret, &parent);
     free(log_out);
     if (!ret) return;
     healed = ref_commit(HEALED_RETURN_REF);
@@ -6285,7 +6209,7 @@ static int return_to_known_good(int automatic) {
             }
         } else {
             char *commit = git_run((const char *const[]){"commit-tree", known_tree, "-p", head, "-m",
-                                                         RETURN_SUBJECT, NULL},
+                                                         SK_RETURN_SUBJECT, NULL},
                                    P.app, IDENTITY_ENV);
             char *merged = commit ? GIT("merge", "--ff-only", commit) : NULL;
             if (!merged) {
@@ -8859,59 +8783,51 @@ out:
  * something changed and Stella should start again. */
 static int recover_start_failure(const char *ran_engine) {
     char *head_tree = NULL, *known_tree = NULL, *list_path = NULL, *list = NULL, *git_dir;
-    int go = 0, declined = 0, rc;
+    SkRecoverStep step;
+    int rc, kg;
     if (!g_git) return 0;
     git_dir = xasprintf("%s/.git", P.app);
     rc = file_exists(git_dir);
     free(git_dir);
     if (!rc || !(head_tree = GIT("rev-parse", "HEAD^{tree}"))) return 0;
-    list_path = xasprintf("%s/engine-fallback", P.root);
+    list_path = xasprintf("%s/" SK_FALLBACK_FILE, P.root);
     list = read_file(list_path, NULL);
-    if (has_known_good() && (known_tree = GIT("rev-parse", KNOWN_GOOD_REF "^{tree}")) && strcmp(head_tree, known_tree) != 0 &&
-        !(list && strstr(list, head_tree))) {
+    kg = has_known_good();
+    if (kg) known_tree = GIT("rev-parse", KNOWN_GOOD_REF "^{tree}");
+    step = sk_recover_first(kg, head_tree, known_tree, list);
+    if (step == SK_RECOVER_RETURN_WITH_OWN) {
         char *known_engine = pinned_engine(KNOWN_GOOD_REF);
         LOG("recovery: this version (tree %.12s, %s %s) could not start; going back to the last working version "
             "(tree %.12s, engine %s)",
             head_tree, ran_engine ? "stella-engine" : "on", ran_engine ? ran_engine : "Electron", known_tree,
             known_engine ? known_engine : "Electron");
         free(known_engine);
+    }
+    while (step == SK_RECOVER_RETURN_WITH_OWN || step == SK_RECOVER_RETURN_WITHOUT_OWN) {
+        int automatic = step == SK_RECOVER_RETURN_WITH_OWN;
+        if (!automatic)
+            LOG("recovery: going back to the last working version without this install's own changes since it; they "
+                "stay under %s",
+                RETURNED_FROM_REF);
         progress_show("Restoring the last working version…", 0, 0.30);
-        rc = return_to_known_good(1);
-        if (rc == 0) {
-            FILE *f = fopen(list_path, "a");
-            if (f) {
-                fprintf(f, "%s %s\n", head_tree, ran_engine ? ran_engine : "electron");
-                fclose(f);
-            }
-            go = 1;
-            goto out;
-        }
+        rc = return_to_known_good(automatic);
         if (rc < 0) LOG("recovery: going back failed: %s", last_error());
-        else declined = 1;
+        step = sk_recover_next(step, rc);
     }
-    if (declined) {
-        LOG("recovery: going back to the last working version without this install's own changes since it; they "
-            "stay under %s",
-            RETURNED_FROM_REF);
-        progress_show("Restoring the last working version…", 0, 0.30);
-        rc = return_to_known_good(0);
-        if (rc == 0) {
-            FILE *f = fopen(list_path, "a");
-            if (f) {
-                fprintf(f, "%s %s\n", head_tree, ran_engine ? ran_engine : "electron");
-                fclose(f);
-            }
-            go = 1;
-        } else {
-            LOG("recovery: going back failed: %s", last_error());
+    if (step == SK_RECOVER_RESTART) {
+        char *line = sk_fallback_line(head_tree, ran_engine);
+        FILE *f = fopen(list_path, "a");
+        if (f) {
+            fputs(line, f);
+            fclose(f);
         }
+        free(line);
     }
-out:
     free(list);
     free(list_path);
     free(known_tree);
     free(head_tree);
-    return go;
+    return step == SK_RECOVER_RESTART;
 }
 
 static int launcher_run(void) {
@@ -8919,8 +8835,7 @@ static int launcher_run(void) {
      * however long each start took: a version that is slow to become ready and crashes before it
      * is stable must still reach recovery. A stable run, another version or engine, or a recovery
      * step starts the count again. */
-    char *crash_key = NULL;
-    int crash_count = 0;
+    SkEarlyCrashes crashes = {0};
     char *ran_engine = NULL;
     /* Opening Stella starts it; the window shows only for real work (an install
      * or update step), a failure, or --recovery. */
@@ -8961,7 +8876,7 @@ static int launcher_run(void) {
             if (setup_active(SETUP_INSTALL)) setup_end(SETUP_INSTALL, "abandoned", NULL);
             setup_counts_flush();
             free(ran_engine);
-            free(crash_key);
+            sk_early_crashes_reset(&crashes);
             free(title);
             free(reason);
             sl_free(&output);
@@ -9056,7 +8971,7 @@ static int launcher_run(void) {
                         free(outcome.reason);
                         sl_free(&outcome.output);
                         free(outcome.detail);
-                        crash_count = 0;
+                        crashes.count = 0;
                         command = CMD_START;
                         continue;
                     }
@@ -9082,7 +8997,7 @@ static int launcher_run(void) {
                 sl_free(&outcome.output);
                 free(outcome.detail);
                 free(ran_engine);
-                free(crash_key);
+                sk_early_crashes_reset(&crashes);
                 free(title);
                 free(reason);
                 return 0;
@@ -9094,26 +9009,14 @@ static int launcher_run(void) {
                 command = CMD_START;
                 continue;
             case OUT_CRASHED: {
-                if (outcome.since_ready < O.stable_seconds) {
-                    char *tree = g_git ? GIT("rev-parse", "HEAD^{tree}") : NULL;
-                    char *key = xasprintf("%s|%s%s", tree ? tree : "", ran_engine ? "rune:" : "electron",
-                                          ran_engine ? ran_engine : "");
-                    free(tree);
-                    if (!crash_key || strcmp(crash_key, key)) {
-                        free(crash_key);
-                        crash_key = key;
-                        crash_count = 0;
-                    } else {
-                        free(key);
-                    }
-                    crash_count++;
-                } else {
-                    crash_count = 0;
-                }
+                int in_a_row;
+                char *tree = outcome.since_ready < O.stable_seconds && g_git ? GIT("rev-parse", "HEAD^{tree}") : NULL;
+                in_a_row = sk_early_crash(&crashes, tree, ran_engine, outcome.since_ready, O.stable_seconds);
+                free(tree);
                 LOG("launcher: Stella crashed %ds after ready (%s); early crashes in a row %d", (int)outcome.since_ready,
-                    outcome.detail, crash_count);
-                if (crash_count >= 2) {
-                    crash_count = 0;
+                    outcome.detail, in_a_row);
+                if (in_a_row >= SK_EARLY_CRASHES_TO_RECOVER) {
+                    crashes.count = 0;
                     if (recover_start_failure(ran_engine)) {
                         sl_free(&outcome.output);
                         free(outcome.detail);
@@ -9191,7 +9094,7 @@ static int launcher_run(void) {
             free(reason);
             reason = NULL;
             sl_free(&output);
-            crash_count = 0;
+            crashes.count = 0;
             command = CMD_START;
             continue;
         }

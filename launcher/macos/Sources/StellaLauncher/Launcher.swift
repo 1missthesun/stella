@@ -1,6 +1,7 @@
 import AppKit
 import Darwin
 import Foundation
+import LauncherUI
 
 struct Options {
     var selfTest = false
@@ -50,7 +51,6 @@ final class Launcher {
     static let returnedFromRef = "refs/stella/returned-from"
     /// The newest "Return to the last working version" commit already brought back.
     static let healedReturnRef = "refs/stella/healed-return"
-    static let returnSubject = "Return to the last working version"
 
     private let options: Options
     private var paths: LauncherPaths
@@ -114,7 +114,7 @@ final class Launcher {
     /// however long each start took: a version that is slow to become ready and crashes before it
     /// is stable must still reach recovery. A stable run, another version or engine, or a recovery
     /// step starts the count again.
-    private var earlyCrashes: (key: String, count: Int) = ("", 0)
+    private var earlyCrashes = SkEarlyCrashes()
     private var outsideChanges: OutsideChanges?
     private(set) var current: ElectronProcess?
     /// How a new install's setup ends, for Stella's anonymous counts.
@@ -218,7 +218,7 @@ final class Launcher {
             // tried before anything is asked.
             var quit = false
             while failure.kind == .start, pullForwardAfterFailure() {
-                earlyCrashes = ("", 0)
+                sk_early_crashes_reset(&earlyCrashes)
                 guard let next = launch() else {
                     quit = true
                     break
@@ -480,21 +480,17 @@ final class Launcher {
                         // failure: the window says what happened, with Stella's last output.
                         return ("Stella quit before it finished starting.", output, .start)
                     }
-                    earlyCrashes = ("", 0)
+                    sk_early_crashes_reset(&earlyCrashes)
                 case .relaunch:
                     log("launcher: relaunch requested")
                     restartHold = lastHold
                 case let .crashed(sinceReady, detail, output):
-                    if sinceReady < options.stableSeconds {
-                        let tree = (try? git?.run(["rev-parse", "HEAD^{tree}"], cwd: paths.app)) ?? nil
-                        let key = "\(tree ?? "")|\(engine.map { "rune:\($0.version)" } ?? "electron")"
-                        earlyCrashes = (key, earlyCrashes.key == key ? earlyCrashes.count + 1 : 1)
-                    } else {
-                        earlyCrashes = ("", 0)
-                    }
-                    log("launcher: Stella crashed \(Int(sinceReady))s after ready (\(detail)); early crashes in a row \(earlyCrashes.count)")
-                    if earlyCrashes.count >= 2 {
-                        earlyCrashes = ("", 0)
+                    let tree = sinceReady < options.stableSeconds
+                        ? ((try? git?.run(["rev-parse", "HEAD^{tree}"], cwd: paths.app)) ?? nil) : nil
+                    let inARow = sk_early_crash(&earlyCrashes, tree ?? "", engine?.version, sinceReady, options.stableSeconds)
+                    log("launcher: Stella crashed \(Int(sinceReady))s after ready (\(detail)); early crashes in a row \(inARow)")
+                    if inARow >= SK_EARLY_CRASHES_TO_RECOVER {
+                        sk_early_crashes_reset(&earlyCrashes)
                         if recoverStartFailure() { continue }
                         return ("Stella crashed twice shortly after starting (\(detail)).", output, .start)
                     }
@@ -1847,49 +1843,39 @@ final class Launcher {
         guard FileManager.default.fileExists(atPath: paths.app.appendingPathComponent(".git").path),
               let (git, _) = try? tools(),
               let headTree = try? git.run(["rev-parse", "HEAD^{tree}"], cwd: paths.app) else { return false }
-        let list = paths.root.appendingPathComponent("engine-fallback")
-        let noteLeft = {
-            let left = (try? String(contentsOf: list, encoding: .utf8)) ?? ""
-            try? (left + "\(headTree) \(ran ?? "electron")\n").write(to: list, atomically: true, encoding: .utf8)
+        let list = paths.root.appendingPathComponent(SK_FALLBACK_FILE)
+        let known = hasKnownGood()
+        let knownTree = known ? (try? git.run(["rev-parse", "\(Launcher.knownGoodRef)^{tree}"], cwd: paths.app)) : nil
+        var step = sk_recover_first(known ? 1 : 0, headTree, knownTree, try? String(contentsOf: list, encoding: .utf8))
+        if step == SK_RECOVER_RETURN_WITH_OWN {
+            let knownEngine = pinnedEngine(git, Launcher.knownGoodRef)
+            log("recovery: this version (tree \(headTree.prefix(12)), \(ran.map { "stella-engine \($0)" } ?? "on Electron")) could not start; going back to the last working version (tree \((knownTree ?? "").prefix(12)), engine \(knownEngine ?? "Electron"))")
         }
-        let restoring = {
-            self.ui.update {
+        while step == SK_RECOVER_RETURN_WITH_OWN || step == SK_RECOVER_RETURN_WITHOUT_OWN {
+            let automatic = step == SK_RECOVER_RETURN_WITH_OWN
+            if !automatic {
+                log("recovery: going back to the last working version without this install's own changes since it; they stay under \(Launcher.returnedFromRef)")
+            }
+            ui.update {
                 $0.phase = .starting
                 $0.status = "Restoring the last working version…"
                 $0.progress = 0
                 $0.progressTo = 0.30
             }
-        }
-        var declined = false
-        if hasKnownGood(),
-           let knownTree = try? git.run(["rev-parse", "\(Launcher.knownGoodRef)^{tree}"], cwd: paths.app),
-           knownTree != headTree,
-           !((try? String(contentsOf: list, encoding: .utf8)) ?? "").contains(headTree) {
-            let knownEngine = pinnedEngine(git, Launcher.knownGoodRef)
-            log("recovery: this version (tree \(headTree.prefix(12)), \(ran.map { "stella-engine \($0)" } ?? "on Electron")) could not start; going back to the last working version (tree \(knownTree.prefix(12)), engine \(knownEngine ?? "Electron"))")
-            restoring()
+            var rc: Int32
             do {
-                if try returnToKnownGood(automatic: true) {
-                    noteLeft()
-                    return true
-                }
-                declined = true
+                rc = try returnToKnownGood(automatic: automatic) ? 0 : 1
             } catch {
                 log("recovery: going back failed: \(error)")
+                rc = -1
             }
+            step = sk_recover_next(step, rc)
         }
-        if declined {
-            log("recovery: going back to the last working version without this install's own changes since it; they stay under \(Launcher.returnedFromRef)")
-            restoring()
-            do {
-                try returnToKnownGood(automatic: false)
-                noteLeft()
-                return true
-            } catch {
-                log("recovery: going back failed: \(error)")
-            }
-        }
-        return false
+        guard step == SK_RECOVER_RESTART, let line = sk_fallback_line(headTree, ran) else { return false }
+        defer { free(line) }
+        let left = (try? String(contentsOf: list, encoding: .utf8)) ?? ""
+        try? (left + String(cString: line)).write(to: list, atomically: true, encoding: .utf8)
+        return true
     }
 
     /// Back to the last working version. Automatic (a start that failed) only when this
@@ -1956,7 +1942,7 @@ final class Launcher {
                 }
             } else {
                 let commit = try git.run(
-                    ["commit-tree", knownTree, "-p", head, "-m", Launcher.returnSubject],
+                    ["commit-tree", knownTree, "-p", head, "-m", SK_RETURN_SUBJECT],
                     cwd: app, extraEnv: GitTool.identityEnv)
                 try git.run(["merge", "--ff-only", commit], cwd: app)
                 log("recovery: returned to known-good tree \(knownTree.prefix(12)) as \(commit.prefix(12))")
@@ -2162,15 +2148,12 @@ final class Launcher {
         let app = paths.app
         let history = try git.run(["log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD"], cwd: app)
         var found: (ret: String, parent: String)?
-        for line in history.split(separator: "\n") {
-            let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
-            guard fields.count == 3, fields[1] == "stella@localhost",
-                  fields[2].trimmingCharacters(in: .whitespaces) == Launcher.returnSubject else { continue }
-            let ids = fields[0].split(separator: " ")
-            guard ids.count == 2 else { continue }
-            found = (String(ids[0]), String(ids[1]))
-            break
+        var returned: UnsafeMutablePointer<CChar>?, returnedFrom: UnsafeMutablePointer<CChar>?
+        if sk_find_return(history, &returned, &returnedFrom) != 0, let returned, let returnedFrom {
+            found = (String(cString: returned), String(cString: returnedFrom))
         }
+        free(returned)
+        free(returnedFrom)
         guard let found, refCommit(git, Launcher.healedReturnRef) != found.ret,
               try signer.changedFiles(git: git, app: app).isEmpty else { return }
         let (ret, parent) = found

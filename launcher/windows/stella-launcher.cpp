@@ -56,6 +56,7 @@
 #include "../common/mini_json.h"
 #include "../common/setup_report.h"
 #include "../common/setup_queue.h"
+#include "../common/source_keeper.h"
 
 #ifndef STELLA_LAUNCHER_VERSION
 #define STELLA_LAUNCHER_VERSION 0
@@ -102,7 +103,6 @@ static const char *kKnownGoodRef = "refs/stella/known-good";
 static const char *kReturnedFromRef = "refs/stella/returned-from";
 // The newest "Return to the last working version" commit already brought back.
 static const char *kHealedReturnRef = "refs/stella/healed-return";
-static const char *kReturnSubject = "Return to the last working version";
 static const char *kNotesRef = "stella-signed";
 static const DWORD kRelaunchExitCode = 75;
 static const size_t kOutputLines = 40;
@@ -5209,18 +5209,12 @@ static string signCommit(const string &commit) {
 // the journal and a checkout part `from`, part `to`: the launcher settles it (settleInterruptedMove)
 // before it looks for changes made outside Stella, so Stella's own half-done move is never offered
 // as one, nor kept as a mix of two versions.
-struct ApplyJournal {
-    string from, to, phase;
-    vector<string> dirty;
-    bool hasReceipt = false;
+struct ApplyJournal : SkJournal {
+    ApplyJournal() : SkJournal() {}
+    ApplyJournal(const ApplyJournal &) = delete;
+    ApplyJournal &operator=(const ApplyJournal &) = delete;
+    ~ApplyJournal() { sk_journal_free(this); }
 };
-
-static bool isObjectName(const string &s) {
-    if (s.size() != 40 && s.size() != 64) return false;
-    for (char c : s)
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-    return true;
-}
 
 // A path git printed (forward slashes, maybe relative to the checkout) as a Windows path.
 static wstring gitPathHere(const string &printed) {
@@ -5260,44 +5254,23 @@ static void excludeMergeTemps() {
 }
 
 static wstring applyJournalPath() {
-    return gitPathHere(gGit->run({"rev-parse", "--git-common-dir"}, P.app())) + L"\\stella-apply-journal.json";
+    return gitPathHere(gGit->run({"rev-parse", "--git-common-dir"}, P.app())) + L"\\" + wide(SK_APPLY_JOURNAL_FILE);
 }
 
 // True with the journal; false when there is none (or it can't be read: Stella logs and drops it too).
 static bool readApplyJournal(ApplyJournal &j) {
-    j = ApplyJournal();
+    sk_journal_free(&j);
     string text;
     if (!readFile(applyJournalPath(), text)) return false;
-    mj_value *json = mj_parse(text.data(), text.size());
-    const char *from = json ? mj_get_string(json, "from") : nullptr;
-    const char *to = json ? mj_get_string(json, "to") : nullptr;
-    const char *phase = json ? mj_get_string(json, "phase") : nullptr;
-    string p = phase ? phase : "";
-    if (!from || !to || !isObjectName(from) || !isObjectName(to) ||
-        (p != "moving" && p != "moved" && p != "kept" && p != "taking-back")) {
-        LOG("settle: the apply journal can't be read; leaving it to Stella");
-        mj_free(json);
-        return false;
-    }
-    j.from = from;
-    j.to = to;
-    j.phase = p;
-    const mj_value *dirty = mj_get(json, "dirty");
-    if (dirty && dirty->type == MJ_ARRAY)
-        for (size_t i = 0; i < dirty->count; i++)
-            if (dirty->items[i].type == MJ_STRING) j.dirty.push_back(dirty->items[i].string);
-    const mj_value *receipt = mj_get(json, "receipt");
-    j.hasReceipt = receipt && receipt->type == MJ_OBJECT;
-    mj_free(json);
-    return true;
+    if (sk_journal_parse(text.data(), text.size(), &j)) return true;
+    LOG("settle: the apply journal can't be read; leaving it to Stella");
+    return false;
 }
 
 static void writeApplyJournal(const string &from, const string &to) {
-    char *qf = mj_quote(from.c_str()), *qt = mj_quote(to.c_str());
-    string text = format("{\"from\":%s,\"to\":%s,\"phase\":\"moving\",\"dirty\":[],\"at\":%.0f}", qf, qt,
-                         (double)time(nullptr) * 1000);
-    free(qf);
-    free(qt);
+    char *made = sk_journal_text(from.c_str(), to.c_str(), (double)time(nullptr) * 1000);
+    string text = made;
+    free(made);
     wstring path = applyJournalPath();
     if (!writeFileAtomic(path, text)) fail("could not write " + utf8(path));
 }
@@ -5361,18 +5334,13 @@ static void removeStaleGitLocks() {
             LOG("settle: removed %s left by the interrupted move", utf8(lock).c_str());
 }
 
-static bool nullObject(const string &sha) { return sha.find_first_not_of('0') == string::npos; }
-
 // Each index entry's blob by path, from `ls-files -s -z` output.
 static std::map<string, string> indexBlobs(const vector<string> &listed) {
     std::map<string, string> blobs;
     for (auto &line : listed) {
-        // "<mode> <blob> <stage>\t<path>"
-        size_t tab = line.find('\t'), space = line.find(' ');
-        if (tab == string::npos || space == string::npos) continue;
-        size_t end = line.find(' ', space + 1);
-        if (end == string::npos || end > tab) continue;
-        blobs[line.substr(tab + 1)] = line.substr(space + 1, end - space - 1);
+        char blob[65];
+        const char *path;
+        if (sk_index_entry(line.c_str(), blob, &path)) blobs[path] = blob;
     }
     return blobs;
 }
@@ -5431,34 +5399,36 @@ static void settleInterruptedMove() {
     try {
         if (!readApplyJournal(j)) return;
         string head = gGit->run({"rev-parse", "HEAD"}, P.app());
-        if (j.phase == "kept") {
+        SkSettleStep step = sk_settle_step(&j, head.c_str(), -1, -1);
+        if (step == SK_SETTLE_CHECK_SIGNATURES)
+            step = sk_settle_step(&j, head.c_str(), commitIsSigned(j.from), commitIsSigned(j.to));
+        if (step == SK_SETTLE_KEPT) {
             LOG("settle: Stella's move %s -> %s went in; Stella finishes it", short12(j.from).c_str(), short12(j.to).c_str());
             return;
         }
-        if (head != j.from && head != j.to) {
+        if (step == SK_SETTLE_NOT_AN_END) {
             LOG("settle: HEAD %s is neither end of the move %s -> %s; nothing of it to settle", short12(head).c_str(),
                 short12(j.from).c_str(), short12(j.to).c_str());
             return;
         }
-        bool targetIsFrom = j.phase == "taking-back" || head == j.from;
-        string target = targetIsFrom ? j.from : j.to;
-        if (!commitIsSigned(j.from) || !commitIsSigned(j.to)) {
+        if (step == SK_SETTLE_UNSIGNED) {
             LOG("settle: the move %s -> %s isn't between two signed versions; leaving it to the check",
                 short12(j.from).c_str(), short12(j.to).c_str());
             return;
         }
+        bool targetIsFrom = step == SK_SETTLE_ON_FROM;
+        string target = targetIsFrom ? j.from : j.to;
         removeStaleGitLocks();
         vector<string> raw = gitNulList({"diff", "--raw", "-z", "--no-abbrev", "--no-renames", j.from, j.to});
-        std::set<string> dirty(j.dirty.begin(), j.dirty.end());
         vector<string> paths, fromBlobs, toBlobs;
         // ":<mode> <mode> <from blob> <to blob> <status>", then the path.
         for (size_t i = 0; i + 1 < raw.size(); i += 2) {
             char fb[65] = "", tb[65] = "";
-            if (sscanf(raw[i].c_str(), ":%*s %*s %64s %64s", fb, tb) != 2) continue;
-            if (dirty.count(raw[i + 1])) continue;
+            if (!sk_raw_diff_blobs(raw[i].c_str(), fb, tb)) continue;
+            if (sk_journal_dirty(&j, raw[i + 1].c_str())) continue;
             paths.push_back(raw[i + 1]);
-            fromBlobs.push_back(nullObject(fb) ? string() : fb);
-            toBlobs.push_back(nullObject(tb) ? string() : tb);
+            fromBlobs.push_back(fb);
+            toBlobs.push_back(tb);
         }
         vector<string> now = paths.empty() ? vector<string>() : workingBlobs(paths);
         std::map<string, string> indexed = indexBlobs(gitNulList({"ls-files", "-s", "-z"}));
@@ -5468,18 +5438,19 @@ static void settleInterruptedMove() {
             const string &o = targetIsFrom ? toBlobs[i] : fromBlobs[i];
             const string &n = now[i];
             auto inIndex = indexed.find(paths[i]);
-            bool restorable = !t.empty() || inIndex != indexed.end();
-            if (n.empty() || n == t || n == o || partialWriteOf(paths[i], o) || partialWriteOf(paths[i], t)) {
-                // One end's content (or part of it, as git was writing it), or nothing: git's own
-                // doing, or not done yet.
-                ours.push_back(paths[i]);
-                if (n == t && (inIndex == indexed.end() ? string() : inIndex->second) == t) continue; // already the target's
-                if (restorable) oursRestore.push_back(paths[i]);
-                else if (!n.empty()) oursRemove.push_back(paths[i]);
-            } else {
+            const char *indexBlob = inIndex == indexed.end() ? nullptr : inIndex->second.c_str();
+            SkPathStep what = sk_settle_path(n.c_str(), t.c_str(), o.c_str(), indexBlob, -1);
+            if (what == SK_PATH_CHECK_PARTIAL)
+                what = sk_settle_path(n.c_str(), t.c_str(), o.c_str(), indexBlob,
+                                      partialWriteOf(paths[i], o) || partialWriteOf(paths[i], t));
+            if (what == SK_PATH_KEPT || what == SK_PATH_KEPT_RESTORE) {
                 kept.push_back(paths[i]);
-                if (restorable) theirsRestore.push_back(paths[i]);
+                if (what == SK_PATH_KEPT_RESTORE) theirsRestore.push_back(paths[i]);
+                continue;
             }
+            ours.push_back(paths[i]);
+            if (what == SK_PATH_OURS_RESTORE) oursRestore.push_back(paths[i]);
+            else if (what == SK_PATH_OURS_REMOVE) oursRemove.push_back(paths[i]);
         }
         if (head != target) gGit->run({"reset", "--quiet", "--soft", target}, P.app());
         vector<std::pair<wstring, wstring>> literal = {{L"GIT_LITERAL_PATHSPECS", L"1"}};
@@ -5515,11 +5486,11 @@ static void settleInterruptedMove() {
         }
         LOG("settle: Stella's move %s -> %s (%s) was cut short; settled on %s %s: %zu file(s) put back, %zu already "
             "there, %zu with other edits kept",
-            short12(j.from).c_str(), short12(j.to).c_str(), j.phase.c_str(), targetIsFrom ? "from" : "to",
+            short12(j.from).c_str(), short12(j.to).c_str(), j.phase, targetIsFrom ? "from" : "to",
             short12(target).c_str(), oursRestore.size() + oursRemove.size(),
             ours.size() - oursRestore.size() - oursRemove.size(), kept.size());
         if (!kept.empty()) LOG("settle: kept edits in %s%s", kept[0].c_str(), kept.size() > 1 ? " and more" : "");
-        if (targetIsFrom || !j.hasReceipt) removeApplyJournal();
+        if (sk_settle_drops_journal(step, j.has_receipt)) removeApplyJournal();
     } catch (const LauncherError &e) {
         LOG("settle: could not settle the move %s -> %s: %s", short12(j.from).c_str(), short12(j.to).c_str(),
             e.message.c_str());
@@ -6613,7 +6584,7 @@ static bool returnToKnownGood(bool automatic) {
                 }
             }
         } else {
-            string commit = gGit->run({"commit-tree", knownTree, "-p", head, "-m", kReturnSubject}, app, kIdentityEnv);
+            string commit = gGit->run({"commit-tree", knownTree, "-p", head, "-m", SK_RETURN_SUBJECT}, app, kIdentityEnv);
             gGit->run({"merge", "--ff-only", commit}, app);
             LOG("recovery: returned to known-good tree %s as %s", short12(knownTree).c_str(), short12(commit).c_str());
         }
@@ -6805,19 +6776,15 @@ static string replayOwnChanges(const string &known, bool &ok) {
 static void healReturnedVersion() {
     wstring app = P.app();
     string ret, parent;
-    for (const string &line : splitLines(gGit->run({"log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD"}, app))) {
-        size_t tab = line.find('\t');
-        if (tab == string::npos) continue;
-        size_t tab2 = line.find('\t', tab + 1);
-        if (tab2 == string::npos) continue;
-        if (line.substr(tab + 1, tab2 - tab - 1) != "stella@localhost" || trim(line.substr(tab2 + 1)) != kReturnSubject)
-            continue;
-        string ids = line.substr(0, tab);
-        size_t space = ids.find(' ');
-        if (space == string::npos || space + 1 >= ids.size() || ids.find(' ', space + 1) != string::npos) continue;
-        ret = ids.substr(0, space);
-        parent = ids.substr(space + 1);
-        break;
+    {
+        char *r = nullptr, *p = nullptr;
+        if (sk_find_return(gGit->run({"log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD"}, app).c_str(),
+                           &r, &p)) {
+            ret = r;
+            parent = p;
+        }
+        free(r);
+        free(p);
     }
     if (ret.empty() || refCommit(kHealedReturnRef) == ret || !changedFiles().empty()) return;
     string head = gGit->run({"rev-parse", "HEAD"}, app);
@@ -6927,49 +6894,47 @@ static bool recoverStartFailure(const string &ran) {
     } catch (const LauncherError &) {
         return false;
     }
-    wstring listPath = P.root + L"\\engine-fallback";
-    auto noteLeft = [&]() {
-        string list;
-        readFile(listPath, list);
-        writeFileAtomic(listPath, list + headTree + " " + (ran.empty() ? string("electron") : ran) + "\n");
-    };
-    bool declined = false;
+    wstring listPath = P.root + L"\\" + wide(SK_FALLBACK_FILE);
+    string list, knownTree;
+    readFile(listPath, list);
+    bool known = false;
     try {
-        if (hasKnownGood()) {
-            string knownTree = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{tree}"}, app);
-            string list;
-            readFile(listPath, list);
-            if (knownTree != headTree && list.find(headTree) == string::npos) {
-                string knownEngine = pinnedEngine(kKnownGoodRef);
-                LOG("recovery: this version (tree %s, %s %s) could not start; going back to the last working version "
-                    "(tree %s, engine %s)",
-                    short12(headTree).c_str(), ran.empty() ? "on" : "stella-engine", ran.empty() ? "Electron" : ran.c_str(),
-                    short12(knownTree).c_str(), knownEngine.empty() ? "Electron" : knownEngine.c_str());
-                gUi->starting("Restoring the last working version…", 0, 0.3, false);
-                if (returnToKnownGood(true)) {
-                    noteLeft();
-                    return true;
-                }
-                declined = true;
-            }
-        }
+        known = hasKnownGood();
+        if (known) knownTree = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{tree}"}, app);
     } catch (const LauncherError &e) {
         LOG("recovery: going back failed: %s", e.message.c_str());
+        return false;
     }
-    if (declined) {
-        LOG("recovery: going back to the last working version without this install's own changes since it; they stay "
-            "under %s",
-            kReturnedFromRef);
+    SkRecoverStep step = sk_recover_first(known, headTree.c_str(), knownTree.c_str(), list.c_str());
+    if (step == SK_RECOVER_RETURN_WITH_OWN) {
+        string knownEngine = pinnedEngine(kKnownGoodRef);
+        LOG("recovery: this version (tree %s, %s %s) could not start; going back to the last working version "
+            "(tree %s, engine %s)",
+            short12(headTree).c_str(), ran.empty() ? "on" : "stella-engine", ran.empty() ? "Electron" : ran.c_str(),
+            short12(knownTree).c_str(), knownEngine.empty() ? "Electron" : knownEngine.c_str());
+    }
+    while (step == SK_RECOVER_RETURN_WITH_OWN || step == SK_RECOVER_RETURN_WITHOUT_OWN) {
+        bool automatic = step == SK_RECOVER_RETURN_WITH_OWN;
+        if (!automatic)
+            LOG("recovery: going back to the last working version without this install's own changes since it; they "
+                "stay under %s",
+                kReturnedFromRef);
         gUi->starting("Restoring the last working version…", 0, 0.3, false);
+        int rc;
         try {
-            returnToKnownGood(false);
-            noteLeft();
-            return true;
+            rc = returnToKnownGood(automatic) ? 0 : 1;
         } catch (const LauncherError &e) {
             LOG("recovery: going back failed: %s", e.message.c_str());
+            rc = -1;
         }
+        step = sk_recover_next(step, rc);
     }
-    return false;
+    if (step != SK_RECOVER_RESTART) return false;
+    char *line = sk_fallback_line(headTree.c_str(), ran.empty() ? nullptr : ran.c_str());
+    readFile(listPath, list);
+    writeFileAtomic(listPath, list + line);
+    free(line);
+    return true;
 }
 
 static const char *kBrokenUpdateCheck = "packages/desktop/electron/services/app-source/update-gate.ts";
@@ -8561,10 +8526,10 @@ static int run() {
     // however long each start took: a version that is slow to become ready and crashes before it is
     // stable must still reach recovery. A stable run, another version or engine, or a recovery step
     // starts the count again.
-    struct EarlyCrashes {
-        string key;
-        int count = 0;
-        void clear() { key.clear(), count = 0; }
+    struct EarlyCrashes : SkEarlyCrashes {
+        EarlyCrashes() : SkEarlyCrashes() {}
+        ~EarlyCrashes() { sk_early_crashes_reset(this); }
+        void clear() { sk_early_crashes_reset(this); }
     } crashes;
     string lastReason;
     vector<string> lastOutput;
@@ -8664,18 +8629,15 @@ static int run() {
                 LOG("launcher: relaunch requested");
                 continue;
             case OutcomeKind::Crashed: {
+                string tree;
                 if (outcome.sinceReady < O.stableSeconds) {
-                    string tree;
                     try { tree = gGit->run({"rev-parse", "HEAD^{tree}"}, P.app()); } catch (const LauncherError &) {}
-                    string key = tree + "|" + (isEngine(electron) ? "rune:" + ranEngine : string("electron"));
-                    if (crashes.key != key) crashes.clear(), crashes.key = key;
-                    crashes.count++;
-                } else {
-                    crashes.clear();
                 }
+                int inARow = sk_early_crash(&crashes, tree.c_str(), isEngine(electron) ? ranEngine.c_str() : nullptr,
+                                            outcome.sinceReady, O.stableSeconds);
                 LOG("launcher: Stella crashed %ds after ready (%s); early crashes in a row %d", (int)outcome.sinceReady,
-                    outcome.detail.c_str(), crashes.count);
-                if (crashes.count >= 2) {
+                    outcome.detail.c_str(), inARow);
+                if (inARow >= SK_EARLY_CRASHES_TO_RECOVER) {
                     crashes.clear();
                     if (recoverStartFailure(ranEngine)) continue;
                     failed = true;

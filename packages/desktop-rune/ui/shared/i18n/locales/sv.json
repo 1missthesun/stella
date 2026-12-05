@@ -3581,6 +3581,7 @@
   },
   "contextMenu": {
     "open": "Öppna",
+    "openInStellaBrowser": "Öppna i Stellas webbläsare",
     "openInYourBrowser": "Öppna i din webbläsare",
     "openLinkInNewTab": "Öppna länk i ny flik",
     "copyLink": "Kopiera länk",

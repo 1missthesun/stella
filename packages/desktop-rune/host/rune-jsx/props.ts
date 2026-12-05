@@ -312,6 +312,8 @@ export type TextProps = BoxProps & {
   wrapAnywhere?: boolean;
   textAlign?: "start" | "center" | "end"; textCase?: "upper" | "lower";
   onLink?: (href: string) => void;
+  /** Right-click (control-click) on a link run, at window points: `href` is the link's id, as `onLink` gets it. It takes the press from the menus around the text. */
+  onLinkContextMenu?: (e: { href: string; x: number; y: number }) => void;
 };
 
 export type InputProps = Omit<TextProps, "onKey"> & {
@@ -412,6 +414,10 @@ export type MarkdownProps = BoxProps & {
   onTableAction?: (a: TableAction) => void;
   /** Right-click (control-click) on a link, at window points. */
   onLinkContextMenu?: (e: { href: string; x: number; y: number }) => void;
+  /** Right-click (control-click) on a code block outside its links (needs `mdStyle.codeFrame`), at window points. It takes the press from the menus around the Markdown. */
+  onCodeContextMenu?: (e: { index: number; language: string | null; source: string; x: number; y: number }) => void;
+  /** Right-click (control-click) on an image, with its source as written, at window points. */
+  onImageContextMenu?: (e: { src: string; alt: string; x: number; y: number }) => void;
   /** Looks for links whose href starts with `prefix`; the first match wins. */
   linkStyles?: LinkStyle[];
   /** Image sources as written → what to load (path, `file://`, `blob:N`). Sources not listed load as written. */

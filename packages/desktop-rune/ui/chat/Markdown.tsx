@@ -1,5 +1,6 @@
+import { fileURLToPath } from "node:url";
 import { memo, useCallback, useMemo, useState } from "react";
-import { isCloudWorkspacePath } from "@stella/contracts/cloud-world-paths";
+import { driveLinkTarget, isCloudWorkspacePath } from "@stella/contracts/cloud-world-paths";
 import { openCloudAppPanel } from "@/features/cloud/open-cloud-app-panel";
 import { maybeHandleCanvasShareUrl } from "@/features/canvas-share/open-shared-canvas";
 import { normalizedHttpUrl, openUrlInStellaBrowser } from "@/features/chat/lib/stella-web-links";
@@ -13,6 +14,9 @@ import { markdownStyle, tableWidthStyle, useCodeActions, useTableActions, type C
 import { fetchedImageSources, prepareChatMarkdown, stellaAppSlug, stellaFilePath } from "./markdown-source";
 import { BUBBLE_FEATURES, CHAT_TABLE_HEADER_WEIGHT, useChatSurfaceLook } from "./chat-text";
 import { rune } from "./engine";
+import { addContextMenu } from "./context-menu";
+import { copyImage, copyText, fileMenu, linkMenu, otherLinkMenu, webImageMenu } from "@/platform/context-menu";
+import type { MenuSection } from "@/platform/context-menu";
 import { plainEmoteText } from "@stella/contracts/emotes";
 import { useEmoteLookup, useEmoteSources } from "@/features/emotes/emotes-store";
 
@@ -104,6 +108,42 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
     },
     [driveOwner, openFile],
   );
+  // A right-click on a link opens the link's own menu, never the message's (the engine gives the press to the link).
+  const onLinkContextMenu = useCallback(
+    ({ href, x, y }: { href: string; x: number; y: number }) => {
+      addContextMenu({ x, y }, async (): Promise<MenuSection[]> => {
+        const slug = stellaAppSlug(href);
+        if (slug) return [[{ label: translateNow("contextMenu.open"), run: () => openCloudAppPanel({ appId: slug }) }]];
+        const filePath = stellaFilePath(href);
+        if (filePath !== null) {
+          const driveEntry = driveLinkEntry(filePath, Date.now(), driveOwner);
+          const cloudPath = driveEntry?.cloudDriveFile?.path;
+          if (driveEntry && cloudPath) return await fileMenu(driveLinkTarget(cloudPath), { open: () => void openFile(driveEntry) })();
+          return await fileMenu(filePath, { open: () => openLocal(filePath) })();
+        }
+        const url = normalizedHttpUrl(href);
+        return [url ? linkMenu(url) : otherLinkMenu(href)];
+      }, { claims: ["link"] });
+    },
+    [driveOwner, openFile],
+  );
+  const onCodeContextMenu = useCallback(({ source, x, y }: { source: string; x: number; y: number }) => {
+    addContextMenu({ x, y }, () => [[{ label: translateNow("contextMenu.copyCode"), run: () => copyText(source) }]], { claims: ["code"] });
+  }, []);
+  const onImageContextMenu = useCallback(
+    ({ src, x, y }: { src: string; x: number; y: number }) => {
+      addContextMenu({ x, y }, async (): Promise<MenuSection[] | null> => {
+        const url = normalizedHttpUrl(src);
+        if (url) return webImageMenu(url);
+        if (/^data:image\//i.test(src)) return [[{ label: translateNow("contextMenu.copyImage"), run: () => copyImage({ src }) }]];
+        const local = images[src] ?? src;
+        if (/^(?:blob|data):/i.test(local)) return null;
+        const path = local.startsWith("file:") ? fileURLToPath(local) : local;
+        return await fileMenu(path, { open: () => openLocal(path), image: true })();
+      }, { claims: ["image"] });
+    },
+    [images],
+  );
   if (plainTextFrom === undefined ? shouldUseBoundedMarkdownPlaintext(text.length) : text.length >= plainTextFrom) {
     return (
       <text {...surface.text} color={t.c.chatAssistantBubbleText} features={BUBBLE_FEATURES} wrapAnywhere selectable onContextMenu={onContextMenu}>
@@ -113,7 +153,7 @@ export const Markdown = memo(function Markdown({ text, cacheKey, hideHorizontalR
   }
   return (
     <>
-      <markdown id={`md:${cacheKey ?? anonKey}`} src={source} selectable wrapAnywhere mdStyle={mdStyle} linkStyles={linkStyles} images={images} emotes={emotes} imageRadius={6} onLink={onLink} onCodeAction={code.onCodeAction} onTableAction={tables.onTableAction} onContextMenu={onContextMenu} w="fit" maxW="full" />
+      <markdown id={`md:${cacheKey ?? anonKey}`} src={source} selectable wrapAnywhere mdStyle={mdStyle} linkStyles={linkStyles} images={images} emotes={emotes} imageRadius={6} onLink={onLink} onLinkContextMenu={onLinkContextMenu} onCodeAction={code.onCodeAction} onCodeContextMenu={onCodeContextMenu} onImageContextMenu={onImageContextMenu} onTableAction={tables.onTableAction} onContextMenu={onContextMenu} w="fit" maxW="full" />
       {tables.overlay}
     </>
   );

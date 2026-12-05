@@ -751,6 +751,11 @@ fn default_band(s: &Win, cx: &Cx<Win>) -> Option<f32> {
 /// `node` is None for the main window, whose node the tree names later.
 pub fn decorate(app: rune::App<Win>, p: &Props, node: Option<u32>) -> rune::App<Win> {
     let mut app = app.on_close_request(close_request).on_visibility(visibility).on_placement(placement).on_moved(move |h| moved(node, h)).compositor(crate::fx::Comp::new(node));
+    // Text fields' own menus (Cut, Copy, Paste, Select all, spelling): the host draws them on Linux, in every window.
+    #[cfg(target_os = "linux")]
+    {
+        app = app.on_field_menu(crate::commands::field_menu);
+    }
     if let Some(h) = p.titlebar {
         app = app.titlebar(titlebar(h, p.titlebar_controls));
     }

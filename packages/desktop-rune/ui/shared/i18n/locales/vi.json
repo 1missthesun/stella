@@ -3547,6 +3547,7 @@
   },
   "contextMenu": {
     "open": "Mở",
+    "openInStellaBrowser": "Mở trong trình duyệt của Stella",
     "openInYourBrowser": "Mở trong trình duyệt của bạn",
     "openLinkInNewTab": "Mở liên kết trong thẻ mới",
     "copyLink": "Sao chép liên kết",

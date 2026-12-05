@@ -503,6 +503,10 @@ pub fn handlers(mut e: El, n: u32, p: &Props, is_input: bool) -> El {
             }),
             "dropHover" => e.on_drop_hover(move |_s: &mut Win, over: bool, tx: &mut Tx| element_event(n, "dropHover", json!({ "over": over }), Some(tx))),
             "link" => e.on_link(move |_s: &mut Win, href: &str, tx: &mut Tx| element_event(n, "link", json!({ "href": href }), Some(tx))),
+            // A right-click on a text's link run takes the press from the menus around it (as `<markdown>` does).
+            "linkContextMenu" => e.on_link_secondary(move |_s: &mut Win, href: &str, at: rune::PointerPress, tx: &mut Tx| {
+                element_event(n, "linkContextMenu", json!({ "href": href, "x": at.x, "y": at.y }), Some(tx))
+            }),
             "edgeDrag" => {
                 let zones = p.edge_drag.unwrap_or_default();
                 let mut e = e;

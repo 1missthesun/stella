@@ -3613,6 +3613,7 @@
   },
   "contextMenu": {
     "open": "Ouvrir",
+    "openInStellaBrowser": "Ouvrir dans le navigateur de Stella",
     "openInYourBrowser": "Ouvrir dans votre navigateur",
     "openLinkInNewTab": "Ouvrir le lien dans un nouvel onglet",
     "copyLink": "Copier le lien",

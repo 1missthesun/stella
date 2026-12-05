@@ -25,7 +25,7 @@ function PopupMenu({ menu }: { menu: DrawnMenu }) {
       sideOffset={"anchor" in menu.at ? 4 : 0}
       minW={Math.max(180, menu.minWidth ?? 0)}
       maxH={480}
-      returnFocus={false}
+      returnFocus={menu.returnFocus ?? false}
       livePages={menu.page}
       trigger={(t) => at
         ? <box id={t.id} fixed absolute={{ left: at.x, top: at.y }} w={1} h={1} />

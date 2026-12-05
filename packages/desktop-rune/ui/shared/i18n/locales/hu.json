@@ -3581,6 +3581,7 @@
   },
   "contextMenu": {
     "open": "Megnyitás",
+    "openInStellaBrowser": "Megnyitás a Stella böngészőjében",
     "openInYourBrowser": "Megnyitás a böngésződben",
     "openLinkInNewTab": "Hivatkozás megnyitása új lapon",
     "copyLink": "Hivatkozás másolása",

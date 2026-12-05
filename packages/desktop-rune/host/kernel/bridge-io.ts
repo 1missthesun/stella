@@ -317,6 +317,8 @@ export type EngineEvent =
   | { t: "menu"; id: string }
   | { t: "webviewPressed"; window: string | null }
   | { t: "webviewMenu"; token: number; window: string | null; x: number; y: number; minWidth?: number; items: MenuItem[] }
+  /** Linux: a text field's own menu (Cut, Copy, Paste, Select all, spelling), Rune-built, to draw at a window point; answer with `menu.fieldPicked`. */
+  | { t: "fieldMenu"; window: string | null; n: number; token: number; x: number; y: number; items: MenuItem[] }
   | { t: "tray"; id: string; kind: "click" | "menu"; item?: string }
   | { t: "shortcut"; accelerator: string; accel: string }
   | { t: "notification"; id: string | null; action: string; reply?: string | null }
@@ -433,6 +435,9 @@ onEngineEvent("window", (e) => {
 onEngineEvent("webviewPressed", (e) => drawnMenus.dismiss(e.window));
 onEngineEvent("webviewMenu", (e) => {
   void drawnMenus.open({ window: e.window, items: e.items, at: { x: e.x, y: e.y }, minWidth: e.minWidth, page: true }).then((id) => request("webview.menuPicked", { token: e.token, id }).catch(() => {}));
+});
+onEngineEvent("fieldMenu", (e) => {
+  void drawnMenus.open({ window: e.window, items: e.items, at: { x: e.x, y: e.y }, returnFocus: true }).then((id) => request("menu.fieldPicked", { window: e.n, token: e.token, id }).catch(() => {}));
 });
 
 let listening = false;

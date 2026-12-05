@@ -3645,6 +3645,7 @@
   },
   "contextMenu": {
     "open": "Otwórz",
+    "openInStellaBrowser": "Otwórz w przeglądarce Stella",
     "openInYourBrowser": "Otwórz w swojej przeglądarce",
     "openLinkInNewTab": "Otwórz link w nowej karcie",
     "copyLink": "Kopiuj link",

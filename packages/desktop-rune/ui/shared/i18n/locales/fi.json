@@ -3581,6 +3581,7 @@
   },
   "contextMenu": {
     "open": "Avaa",
+    "openInStellaBrowser": "Avaa Stellan selaimessa",
     "openInYourBrowser": "Avaa omassa selaimessa",
     "openLinkInNewTab": "Avaa linkki uudessa välilehdessä",
     "copyLink": "Kopioi linkki",

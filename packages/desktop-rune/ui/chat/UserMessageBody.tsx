@@ -6,6 +6,8 @@ import { modelMentionRuns, USER_MENTION_BOX } from "./ModelMentionText";
 import { normalizedHttpUrl } from "@/features/chat/lib/stella-web-links";
 import { openChatWebLink } from "./Markdown";
 import { bubbleLinkLook, linkHref, withLinkRuns } from "./text-links";
+import { addContextMenu } from "./context-menu";
+import { linkMenu } from "@/platform/context-menu";
 import { BUBBLE_FEATURES, useChatSurfaceLook } from "./chat-text";
 import { ChatColumnWidthContext } from "./row-visibility";
 
@@ -187,6 +189,15 @@ export const UserMessageBody = memo(function UserMessageBody({ text, ghost = fal
   const showToggle = shouldShowUserMessageToggle({ overflowing: expanded ? wasOverflowing : overflowing, expanded });
   const runs = useMemo(() => withLinkRuns(modelMentionRuns(text, c.mention, USER_MENTION_BOX), c.link), [c.mention, c.link, text]);
   const onLink = useCallback((link: string) => openUserMessageLink(linkHref(runs, link)), [runs]);
+  // A right-click on a web address opens its own menu, not the message's.
+  const onLinkContextMenu = useCallback(
+    ({ href, x, y }: { href: string; x: number; y: number }) => {
+      const link = linkHref(runs, href);
+      const url = link ? normalizedHttpUrl(link) : null;
+      if (url) addContextMenu({ x, y }, () => [linkMenu(url)], { claims: ["link"] });
+    },
+    [runs],
+  );
   const look = useMemo(
     () => ({ ...surfaceText, color: tokens.c.chatUserBubbleText, features: BUBBLE_FEATURES, wrapAnywhere: true }),
     [surfaceText, tokens.c.chatUserBubbleText],
@@ -204,6 +215,7 @@ export const UserMessageBody = memo(function UserMessageBody({ text, ghost = fal
           truncate={expanded ? undefined : "end"}
           onSize={needsMeasure ? handleClampedSize : undefined}
           onLink={ghost || standIn ? undefined : onLink}
+          onLinkContextMenu={ghost || standIn ? undefined : onLinkContextMenu}
         />
         {needsMeasure ? <text {...look} spans={runs} absolute={SHADOW_ABSOLUTE} hidden inert onSize={handleFullSize} /> : null}
       </col>

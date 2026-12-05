@@ -392,6 +392,64 @@ fn menu_of(items: &[Value]) -> PopupMenu {
     m
 }
 
+/// [`menu_of`] the other way: a menu Rune built (a text field's) as the host's `MenuItem`s.
+fn items_of(menu: &PopupMenu) -> Vec<Value> {
+    menu.entries()
+        .iter()
+        .map(|entry| match entry {
+            rune::PopupEntry::Item(it) => {
+                let mut item = json!({ "id": it.id(), "label": it.title(), "enabled": it.is_enabled() });
+                // Only a checked item says so: the host draws any item with `checked` as a checkbox row.
+                if it.is_checked() {
+                    item["checked"] = json!(true);
+                }
+                item
+            }
+            rune::PopupEntry::Separator => json!({ "type": "separator" }),
+            rune::PopupEntry::Submenu { title, menu, enabled } => json!({ "label": title, "enabled": enabled, "submenu": items_of(menu) }),
+            // `PopupEntry` is non-exhaustive: an entry kind added later draws as a divider.
+            _ => json!({ "type": "separator" }),
+        })
+        .collect()
+}
+
+/// Linux has no native pop-up menus: a text field's own menu (spelling, Cut, Copy, Paste, Select
+/// all) goes to the host, which draws it in the field's window as it draws `menu.popup`, and the
+/// pick comes back as `menu.fieldPicked` (macOS and Windows open it natively; Rune never calls this there).
+pub fn field_menu(st: &mut Win, req: rune::FieldMenuRequest, _tx: &mut Tx) {
+    let at = req.point();
+    let window = engine::read(|e| e.tree.get(st.node).and_then(|n| n.props.id.clone()));
+    let token=FIELD_MENU_SEQ.with(|s| {
+        let next = s.get() + 1;
+        s.set(next);
+        next
+    });
+    FIELD_MENUS.with(|m| m.borrow_mut().insert(st.node, token));
+    engine::send(json!({ "t": "fieldMenu", "window": window, "n": st.node, "token": token, "x": at.x, "y": at.y, "items": items_of(req.menu()) }));
+}
+
+thread_local! {
+    static FIELD_MENU_SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The field menu each window has open, by window node: an answer naming another (one the host
+    /// dropped when a newer menu opened, arriving after it) must not resolve the newer one.
+    static FIELD_MENUS: std::cell::RefCell<std::collections::HashMap<u32, u64>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Resolves the window's open field menu if `token` is still the one it has.
+fn field_menu_picked(st: &Win, tx: &mut Tx, token: Option<u64>, id: Option<&str>) {
+    let current = FIELD_MENUS.with(|m| {
+        let mut m = m.borrow_mut();
+        let open = m.get(&st.node).copied();
+        if open.is_some() && open == token {
+            m.remove(&st.node);
+        }
+        open
+    });
+    if current.is_some() && current == token {
+        tx.resolve_field_menu(id);
+    }
+}
+
 fn window_node(s: &Win) -> u32 {
     s.node
 }
@@ -605,6 +663,8 @@ pub fn run(st: &mut Win, tx: &mut Tx, rid: Option<u64>, v: Value) {
                 }
                 return Err(String::from("\u{0}pending"));
             }
+            // The pick from a text field's menu the host drew (`field_menu`); null dismisses it.
+            "menu.fieldPicked" => field_menu_picked(st, tx, v.get("token").and_then(Value::as_u64), v.get("id").and_then(Value::as_str)),
             "menu.popup" => {
                 let items = v.get("items").and_then(|i| i.as_array()).cloned().unwrap_or_default();
                 let menu = menu_of(&items);

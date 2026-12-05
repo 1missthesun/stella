@@ -9,7 +9,6 @@ import { buildPayloadFromBarePath } from "@/features/chat/lib/derive-turn-resour
 import { displayPayloadForStellaFile } from "@/features/chat/lib/stella-file-links";
 import { fileMenu } from "@/platform/context-menu";
 import { contextMenu } from "../context-menu";
-import { translateNow } from "@/shared/i18n";
 import { derive, fontSize, mixOklch, radius, useTokens } from "../../theme";
 import { WaveformTile } from "./WaveformTile";
 
@@ -49,7 +48,6 @@ export const MediaTile = memo(function MediaTile({ card, driveOwner }: { card: E
           const target = card.sourcePaths[card.sourcePaths.length - 1];
           if (!target) return null;
           const open = () => openCardSource(card, driveOwner);
-          if (driveLinkPath(target)) return [[{ label: translateNow("contextMenu.open"), run: open }]];
           return await fileMenu(target, { open, image: card.kind === "image" || card.kind === "stack" })();
         },
         { claims: ["image"] },

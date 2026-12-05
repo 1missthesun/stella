@@ -3581,6 +3581,7 @@
   },
   "contextMenu": {
     "open": "Aç",
+    "openInStellaBrowser": "Stella’nın tarayıcısında aç",
     "openInYourBrowser": "Tarayıcında aç",
     "openLinkInNewTab": "Bağlantıyı yeni sekmede aç",
     "copyLink": "Bağlantıyı kopyala",

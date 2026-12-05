@@ -3547,6 +3547,7 @@
   },
   "contextMenu": {
     "open": "開く",
+    "openInStellaBrowser": "Stella のブラウザで開く",
     "openInYourBrowser": "既定のブラウザで開く",
     "openLinkInNewTab": "リンクを新しいタブで開く",
     "copyLink": "リンクをコピー",

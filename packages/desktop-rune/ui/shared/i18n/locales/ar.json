@@ -3709,6 +3709,7 @@
   },
   "contextMenu": {
     "open": "فتح",
+    "openInStellaBrowser": "فتح في متصفح Stella",
     "openInYourBrowser": "فتح في متصفحك",
     "openLinkInNewTab": "فتح الرابط في علامة تبويب جديدة",
     "copyLink": "نسخ الرابط",

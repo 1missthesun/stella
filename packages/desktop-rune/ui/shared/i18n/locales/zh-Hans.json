@@ -3547,6 +3547,7 @@
   },
   "contextMenu": {
     "open": "打开",
+    "openInStellaBrowser": "在 Stella 的浏览器中打开",
     "openInYourBrowser": "在你的浏览器中打开",
     "openLinkInNewTab": "在新标签页中打开链接",
     "copyLink": "复制链接",

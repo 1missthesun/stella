@@ -3645,6 +3645,7 @@
   },
   "contextMenu": {
     "open": "Otevřít",
+    "openInStellaBrowser": "Otevřít v prohlížeči Stella",
     "openInYourBrowser": "Otevřít ve vašem prohlížeči",
     "openLinkInNewTab": "Otevřít odkaz v nové kartě",
     "copyLink": "Kopírovat odkaz",

@@ -417,7 +417,7 @@ fn label(t: &str, size: f32, color: rune::Color, family: Option<&str>) -> El {
 
 /// `mdStyle.codeFrame`: a language label row above each code block and actions at its top
 /// right (shown on hover unless `actionsOnHover: false`); pressing one fires `codeAction`.
-fn code_frame(n: u32, md: Markdown, v: &Value) -> Markdown {
+fn code_frame(n: u32, md: Markdown, v: &Value, menu: bool) -> Markdown {
     let h = json_digest(v, false);
     let f = CODE_FRAMES.with(|m| {
         let mut m = m.borrow_mut();
@@ -432,7 +432,7 @@ fn code_frame(n: u32, md: Markdown, v: &Value) -> Markdown {
         Some(parsed)
     });
     let Some(f) = f else { return md };
-    md.code_frame_key((n, h)).code_frame(move |card, c| {
+    md.code_frame_key((n, h, menu)).code_frame(move |card, c| {
         let weak = f.label.map(|c| c.0).unwrap_or(parse_color("#8a8a8e").unwrap_or(rune::Color::TRANSPARENT));
         let size = f.label_size.unwrap_or(12.0);
         let mut head = rune::row().w_full().items_center().justify_between().h(f.label_height.unwrap_or(22.0)).pl(f.label_inset.unwrap_or(0.0));
@@ -498,7 +498,14 @@ fn code_frame(n: u32, md: Markdown, v: &Value) -> Markdown {
                 frame = frame.border(1.0, c.0);
             }
         }
-        let frame = frame.child(head).child(card);
+        let mut frame = frame.child(head).child(card);
+        // A right-click on the block (outside a link) opens its own menu (Copy code), not the menus around the Markdown.
+        if menu {
+            let (index, language, source): (usize, Option<std::rc::Rc<str>>, std::rc::Rc<str>) = (c.index, c.language.map(std::rc::Rc::from), std::rc::Rc::from(c.source));
+            frame = frame.on_secondary_press(move |_s: &mut crate::windows::Win, at: rune::PointerPress, tx: &mut rune::Tx| {
+                crate::engine::element_event(n, "codeContextMenu", serde_json::json!({ "index": index, "language": language.as_deref(), "source": &*source, "x": at.x, "y": at.y }), Some(tx));
+            });
+        }
         match floating {
             Some(a) => frame.child(a),
             None => frame,
@@ -617,7 +624,7 @@ pub fn build(n: u32, p: &Props) -> El {
         md = md.joins_selection(true);
     }
     if let Some(f) = p.md_style.as_ref().and_then(|v| v.get("codeFrame")) {
-        md = code_frame(n, md, f);
+        md = code_frame(n, md, f, p.listens("codeContextMenu"));
     }
     if let Some(f) = p.md_style.as_ref().and_then(|v| v.get("tableFrame")) {
         md = table_frame(n, md, f);
@@ -652,7 +659,8 @@ pub fn build(n: u32, p: &Props) -> El {
     }
     let radius = p.image_radius;
     let on_image = p.listens("image");
-    if radius.is_some() || on_image {
+    let image_menu = p.listens("imageContextMenu");
+    if radius.is_some() || on_image || image_menu {
         md = md.image_frame(move |el, frame| {
             let mut el = el;
             if let Some(r) = radius {
@@ -662,6 +670,12 @@ pub fn build(n: u32, p: &Props) -> El {
                 let (src, alt) = (frame.src.to_owned(), frame.alt.to_owned());
                 el = el.cursor(rune::Cursor::Pointer).on_press_tx(move |_s: &mut crate::windows::Win, tx: &mut rune::Tx| {
                     crate::engine::element_event(n, "image", serde_json::json!({ "src": src, "alt": alt }), Some(tx));
+                });
+            }
+            if image_menu {
+                let (src, alt) = (frame.src.to_owned(), frame.alt.to_owned());
+                el = el.on_secondary_press(move |_s: &mut crate::windows::Win, at: rune::PointerPress, tx: &mut rune::Tx| {
+                    crate::engine::element_event(n, "imageContextMenu", serde_json::json!({ "src": src, "alt": alt, "x": at.x, "y": at.y }), Some(tx));
                 });
             }
             el

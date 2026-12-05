@@ -3,6 +3,7 @@ import type { FileEntry } from "@/features/workspace-display/files-index";
 import type { DisplayTab } from "@/features/workspace-display/types";
 import { formatTimestampHeader } from "@/features/chat/lib/message-time-labels";
 import { translateNow, useLocale, useT } from "@/shared/i18n";
+import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import { fileMenu } from "@/platform/context-menu";
 import { showSibling, useViewerSiblings, type StripEntry, type StripSet, type ViewerSiblingsState } from "@/shell/workspace-stage/viewer-siblings";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
@@ -109,7 +110,7 @@ const StripItem = memo(function StripItem({ entry, current, fromId, tooltip, siz
       onPress={current ? undefined : () => showSibling(fromId, entry)}
       onContextMenu={(at) => addContextMenu(at, async () => {
         const open = () => showSibling(fromId, entry);
-        const path = drivePath ? null : (source?.filePath ?? entry.filePath);
+        const path = drivePath ? driveLinkTarget(drivePath) : (source?.filePath ?? entry.filePath);
         if (!path) return [[{ label: translateNow("contextMenu.open"), run: open }]];
         return await fileMenu(path, { open, image: source?.kind === "image" })();
       }, { claims: ["image"] })}

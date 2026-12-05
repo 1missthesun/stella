@@ -3547,6 +3547,7 @@
   },
   "contextMenu": {
     "open": "Buka",
+    "openInStellaBrowser": "Buka di browser Stella",
     "openInYourBrowser": "Buka di browser Anda",
     "openLinkInNewTab": "Buka tautan di tab baru",
     "copyLink": "Salin tautan",

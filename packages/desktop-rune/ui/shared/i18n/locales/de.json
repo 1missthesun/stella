@@ -3581,6 +3581,7 @@
   },
   "contextMenu": {
     "open": "Öffnen",
+    "openInStellaBrowser": "In Stellas Browser öffnen",
     "openInYourBrowser": "In deinem Browser öffnen",
     "openLinkInNewTab": "Link in neuem Tab öffnen",
     "copyLink": "Link kopieren",

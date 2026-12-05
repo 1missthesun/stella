@@ -3581,6 +3581,7 @@
   },
   "contextMenu": {
     "open": "Άνοιγμα",
+    "openInStellaBrowser": "Άνοιγμα στο πρόγραμμα περιήγησης του Stella",
     "openInYourBrowser": "Άνοιγμα στο πρόγραμμα περιήγησής σας",
     "openLinkInNewTab": "Άνοιγμα συνδέσμου σε νέα καρτέλα",
     "copyLink": "Αντιγραφή συνδέσμου",

@@ -16,6 +16,8 @@ export {
   copyText,
   fileMenu,
   linkMenu,
+  otherLinkMenu,
+  webImageMenu,
   openInStellaBrowser,
   quoteInChat,
   registerSharedMenus,

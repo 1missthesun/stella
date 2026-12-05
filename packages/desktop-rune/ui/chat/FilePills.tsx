@@ -1,5 +1,6 @@
 import { memo, useState } from "react";
 import { fileDisplayName } from "@stella/contracts/file-display-name";
+import { driveLinkTarget } from "@stella/contracts/cloud-world-paths";
 import { getDisplayPayloadTitle } from "@stella/contracts/desktop/display-payload";
 import { openDisplayPayloadTab } from "@/features/workspace-display/open-payload";
 import { displayTabKindForPayload } from "@/features/workspace-display/payload-kind";
@@ -23,6 +24,8 @@ const pillName = (entry: ConversationFileEntry): string => (entry.payload.kind =
 const FilePillView = ({ entry, onOpen, localFilePath }: { entry: ConversationFileEntry; onOpen: () => void; localFilePath?: string | null }) => (
   <FilePillButton kind={displayTabKindForPayload(entry.payload)} name={pillName(entry)} title={entry.path} onOpen={onOpen} localFilePath={localFilePath} />
 );
+
+/** `localFilePath`: a file on this computer, or a Drive file's `stella://drive/…` link; either gets the full file menu. */
 
 /** desktop-ui's `FilePillButton`: one file pill, for a file that isn't a conversation entry (the Meet Stella guide). */
 export const FilePillButton = memo(function FilePillButton({ kind, name, title, onOpen, localFilePath }: { kind: string; name: string; title: string; onOpen: () => void; localFilePath?: string | null }) {
@@ -58,7 +61,8 @@ export const FilePillButton = memo(function FilePillButton({ kind, name, title, 
 
 const CloudFilePill = ({ entry }: { entry: ConversationFileEntry }) => {
   const openFile = useOpenConversationFile();
-  return <FilePillView entry={entry} onOpen={() => void openFile(entry)} />;
+  const drive = entry.cloudDriveFile;
+  return <FilePillView entry={entry} onOpen={() => void openFile(entry)} localFilePath={drive ? driveLinkTarget(drive.path) : null} />;
 };
 
 export const FilePill = memo(function FilePill({ entry }: { entry: ConversationFileEntry }) {

@@ -3547,6 +3547,7 @@
   },
   "contextMenu": {
     "open": "열기",
+    "openInStellaBrowser": "Stella 브라우저에서 열기",
     "openInYourBrowser": "내 브라우저에서 열기",
     "openLinkInNewTab": "새 탭에서 링크 열기",
     "copyLink": "링크 복사",

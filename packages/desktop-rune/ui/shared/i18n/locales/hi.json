@@ -3581,6 +3581,7 @@
   },
   "contextMenu": {
     "open": "खोलें",
+    "openInStellaBrowser": "Stella के ब्राउज़र में खोलें",
     "openInYourBrowser": "अपने ब्राउज़र में खोलें",
     "openLinkInNewTab": "लिंक नए टैब में खोलें",
     "copyLink": "लिंक कॉपी करें",

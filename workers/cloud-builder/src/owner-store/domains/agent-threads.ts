@@ -54,6 +54,7 @@ import { DEVICE_OFFLINE_REASON, deviceOfflineText } from "@stella/contracts/devi
 import { deviceEngineSignIns, deviceModelRefusal } from "@stella/contracts/execution-context";
 import {
   DEVICE_PRESENCE_RECONNECT_GRACE_MS,
+  DEVICE_PRESENCE_RESTART_GRACE_MS,
   findDeviceDestination,
   SELECTED_DEVICE_NEEDS_CONSENT,
   type AgentStopDeviceReceipt,
@@ -1635,6 +1636,14 @@ const moveThread = async (ctx: OwnerContext, args: MoveInput): Promise<HandoffRe
     const name = device.label?.trim() || device.deviceId;
     if (!device.online) {
       throw offlineRefusal(device, "The agent can't move there now, and nothing moved.");
+    }
+    if (device.updating) {
+      // Still restarting after the call's own wait: a plain retry soon succeeds, so say so rather than "not ready".
+      throw new RpcError(
+        "CONFLICT",
+        `${name} is restarting for an update and is back in moments; nothing moved. Try the move again shortly (it has up to ${DEVICE_PRESENCE_RESTART_GRACE_MS / 1000} s to come back).`,
+        { reason: "device_updating", retryable: true },
+      );
     }
     if (device.remoteExecution === "declined" || !device.remoteExecutionEnabled) {
       throw new RpcError("CONFLICT", `${name} doesn't take work from other devices.`, {

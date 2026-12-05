@@ -324,6 +324,8 @@ export class AuthService {
   private credentialResyncPromise: Promise<void> | null = null;
   private trailingResyncPromise: Promise<void> | null = null;
   private credentialEpoch = 0;
+  /** This main is exiting (`stopForExit`): it mints, re-arms and persists nothing more; the next main owns the sign-in. */
+  private exited = false;
   private refreshRetryAttempt = 0;
   private sessionStateDerived = false;
   private powerResumeBound = false;
@@ -653,13 +655,15 @@ export class AuthService {
    * whenever it refreshes the session, so persisting it keeps this device
    * signed in across the session's sliding renewal.
    */
-  private applyAuthResponseToken(response: Response) {
+  private applyAuthResponseToken(response: Response, sentToken: string | null) {
     const token = response.headers.get("set-auth-token");
-    if (!token) {
+    if (!token || this.exited) {
       return;
     }
     const trimmed = token.trim();
-    if (trimmed && trimmed !== this.getBearerToken()) {
+    // Only a rotation of the session this request was made with: a late reply must not write over a sign-in that
+    // changed meanwhile (here, or by the next main after an in-place swap).
+    if (trimmed && trimmed !== this.getBearerToken() && this.getBearerToken() === sentToken) {
       this.setAuthStorageItem(BETTER_AUTH_TOKEN_STORAGE_KEY, trimmed);
     }
   }
@@ -684,7 +688,7 @@ export class AuthService {
         signal: init.signal,
       },
     );
-    this.applyAuthResponseToken(response);
+    this.applyAuthResponseToken(response, token ?? null);
     return response;
   }
 
@@ -879,7 +883,7 @@ export class AuthService {
   }
 
   private scheduleSessionRetry() {
-    if (this.sessionRefreshRetryTimer || !this.getBearerToken()) return;
+    if (this.exited || this.sessionRefreshRetryTimer || !this.getBearerToken()) return;
     const ceiling = Math.min(
       SESSION_REFRESH_RETRY_MAX_MS,
       SESSION_REFRESH_RETRY_BASE_MS *
@@ -1324,6 +1328,7 @@ export class AuthService {
    * presence down until the next main worked the sign-in out again, which could take minutes after a swap.
    */
   stopForExit() {
+    this.exited = true;
     this.credentialEpoch += 1;
     this.clearHostAuthTokenRefreshTimer();
     this.clearSessionRetryTimer();
@@ -1577,12 +1582,12 @@ export class AuthService {
     if (!forceRefresh && cached) {
       return cached;
     }
-    if (!this.getBearerToken()) {
+    if (this.exited || !this.getBearerToken()) {
       return null;
     }
     const startEpoch = this.credentialEpoch;
     let fresh = (await this.mintHostAuthToken())?.trim() || null;
-    if (!fresh && this.credentialEpoch !== startEpoch && this.getBearerToken()) {
+    if (!fresh && !this.exited && this.credentialEpoch !== startEpoch && this.getBearerToken()) {
       fresh = (await this.mintHostAuthToken())?.trim() || null;
     }
     if (fresh) {
@@ -1693,6 +1698,7 @@ export class AuthService {
 
   private armHostAuthTokenRefresh(delayMs: number) {
     this.clearHostAuthTokenRefreshTimer();
+    if (this.exited) return;
     const timer = setTimeout(
       () => {
         this.hostAuthTokenRefreshTimer = null;
@@ -1751,7 +1757,7 @@ export class AuthService {
   }
 
   private async runScheduledHostAuthRefresh(): Promise<void> {
-    if (!this.getBackendUrl() || !this.getBearerToken()) {
+    if (this.exited || !this.getBackendUrl() || !this.getBearerToken()) {
       return;
     }
     if (this.pendingCredentialResync) {

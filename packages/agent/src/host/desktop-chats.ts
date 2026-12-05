@@ -817,10 +817,14 @@ export function desktopChats(options: DesktopChatsOptions) {
     return host;
   };
   /** Takes the chat over on this computer. `seenEpoch` is the place's epoch the takeover was decided on (null: no
-   * place); the cloud refuses it once the chat has moved since. Without one, the epoch this computer last read. */
-  const failOverHere = async (conversationId: string, seenEpoch?: number | null): Promise<void> => {
+   * place); the cloud refuses it once the chat has moved since, or while its holder is only restarting or reconnecting.
+   * Resolves the holder's placement when the cloud refused (this computer must not answer then), else null. */
+  const failOverHere = async (
+    conversationId: string,
+    seenEpoch?: number | null,
+  ): Promise<Extract<PiChatBrainResult, { here: false }> | null> => {
     const brain = options.brain?.(conversationId);
-    if (!brain || !options.deviceId) return;
+    if (!brain || !options.deviceId) return null;
     const known = brains.get(conversationId);
     const basis = seenEpoch !== undefined ? seenEpoch : known && !known.failed ? (known.record?.epoch ?? null) : undefined;
     try {
@@ -828,6 +832,15 @@ export function desktopChats(options: DesktopChatsOptions) {
         { host: "device", deviceId: options.deviceId },
         { failover: true, ...(basis !== undefined ? { seenEpoch: basis } : {}) },
       );
+      if (record.host !== "device" || record.deviceId !== options.deviceId) {
+        // Refused: the chat stays where it is, so this computer remembers the real holder and leaves the turn to it.
+        const held = await hostOfRecord(conversationId, record);
+        rememberBrain(conversationId, { record, host: held.host, ...(held.away ? { away: held.away } : {}) });
+        console.info(`[pi-chat] ${conversationId} takeover refused: it stays on ${record.host === "device" ? record.deviceId : "the cloud"}.`);
+        const placement = placementOfHost(held.host, held.away);
+        if (!placement.here) return placement;
+        return null;
+      }
       const listed = await options.devices?.(conversationId)?.devices().catch(() => undefined);
       const away = awayOf(record, null, listed);
       rememberBrain(conversationId, { record, host: null, ...(away ? { away } : {}) });
@@ -836,6 +849,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       expireBrain(conversationId);
       options.report(error);
     }
+    return null;
   };
   const brainPlacement = async (conversationId: string): Promise<PiChatBrainResult> => {
     const host = await brainHost(conversationId);
@@ -2975,7 +2989,8 @@ export function desktopChats(options: DesktopChatsOptions) {
       const placement = await brainPlacement(conversationId);
       if (!placement.here) throw new Error(elsewhere(placement));
     } else if (sent.failover) {
-      await failOverHere(conversationId);
+      const refused = await failOverHere(conversationId);
+      if (refused) throw Object.assign(new Error(elsewhere(refused)), { code: PI_BRAIN_ELSEWHERE_CODE });
     }
     const chat = await open(conversationId);
     return await pinChat(chat, async () => {
@@ -3310,7 +3325,8 @@ export function desktopChats(options: DesktopChatsOptions) {
         return { status: "error", finalText: "", error: elsewhere(where), code: PI_BRAIN_ELSEWHERE_CODE };
       }
     } else if (turn.failover) {
-      await failOverHere(conversationId, turn.brainEpoch);
+      const refused = await failOverHere(conversationId, turn.brainEpoch);
+      if (refused) return { status: "error", finalText: "", error: elsewhere(refused), code: PI_BRAIN_ELSEWHERE_CODE };
     }
     const placement: Placement = {};
     if (placementRunId) placements.set(placementRunId, placement);

@@ -131,6 +131,8 @@ export const createExecutionContextSnapshot = (args: {
       deviceId: labelText(device.deviceId),
       ...(device.label ? { label: labelText(device.label) } : {}),
       online: device.online,
+      ...(device.online && device.reconnecting === true ? { reconnecting: true as const } : {}),
+      ...(device.online && device.reconnecting === true && device.updating === true ? { updating: true as const } : {}),
       remoteExecutionEnabled: device.remoteExecutionEnabled,
       remoteExecution: device.remoteExecution,
       ...((): { signedIn?: DeviceEngine[] } => {

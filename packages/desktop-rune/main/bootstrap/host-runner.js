@@ -1,7 +1,7 @@
 import { steadyNow } from "@stella/contracts/server-clock";
 import { app } from "../../host/platform/index.ts";
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { resolveNativeHelperPath } from "../native-helper-path.js";
 import { clearSupersededDeviceId as clearStoredSupersededDeviceId, getOrCreateDeviceIdentity, getOrCreateDeviceSigner, } from "@stella/node-shared/home/device";
@@ -294,6 +294,22 @@ const clearHostRunnerSubscriptions = (context) => {
     state.scheduleUpdateUnsubscribe?.();
     state.scheduleUpdateUnsubscribe = null;
 };
+/**
+ * Whether this computer keeps chats in the cloud (Settings: chat storage), from the window's saved state. A fresh main
+ * (after an in-place swap or a relaunch) must not start the runtime with cloud sync on for someone who chose local:
+ * the window only sends the setting when it changes.
+ */
+const savedCloudSyncEnabled = (stellaDataDirPath) => {
+    if (!stellaDataDirPath)
+        return true;
+    try {
+        const saved = JSON.parse(readFileSync(path.join(stellaDataDirPath, "ui-state.json"), "utf8"));
+        return saved?.["stella:chat-storage-mode"] !== "local";
+    }
+    catch {
+        return true;
+    }
+};
 const connectHostRunner = async (context) => {
     const { lifecycle, services, state } = context;
     const runner = lifecycle.getRunner();
@@ -306,9 +322,11 @@ const connectHostRunner = async (context) => {
     getMainLogger()?.process("startup.host-runner.account", {
         connected: services.authService.getHostHasConnectedAccount(),
         cachedToken: Boolean(services.authService.getCachedAuthToken()),
+        cloudSync: savedCloudSyncEnabled(state.stellaDataDirPath),
         handover: Boolean(state.handover),
     });
     runner.setBackendUrl(services.authService.getBackendUrl());
+    runner.setCloudSyncEnabled(savedCloudSyncEnabled(state.stellaDataDirPath));
     runner.setHasConnectedAccount(services.authService.getHostHasConnectedAccount());
     const cachedAuthToken = services.authService.getCachedAuthToken();
     if (cachedAuthToken) {

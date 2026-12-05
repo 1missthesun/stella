@@ -401,6 +401,9 @@ export class ExecutionPlacementBridge {
   private socketTokenTimer: HostTimerHandle | null = null;
   /** The gate takes a fresh sign-in on the open connection (`connected.reauth`), so a refresh never hangs up. */
   private socketReauth = false;
+  /** The gate takes a `restarting` frame on this connection (`connected.restartNotice`). */
+  private socketRestartNotice = false;
+  private restartNoticeSent = false;
   private pendingReauth: { socket: ExecutionPlacementSocket; token: string } | null = null;
   private reauthAckTimer: HostTimerHandle | null = null;
   private advertisedAvailability = "";
@@ -790,6 +793,7 @@ export class ExecutionPlacementBridge {
     this.socketTokenTimer = null;
     this.clearPendingReauth();
     this.socketReauth = false;
+    this.socketRestartNotice = false;
     const socket = this.socket;
     this.socket = null;
     this.socketProven = false;
@@ -1013,6 +1017,7 @@ export class ExecutionPlacementBridge {
     this.socket = null;
     this.socketProven = false;
     this.socketReauth = false;
+    this.socketRestartNotice = false;
     this.clearPendingReauth();
     this.advertisedAvailability = "";
     this.socketPingTimer?.cancel();
@@ -1073,6 +1078,8 @@ export class ExecutionPlacementBridge {
       });
       this.socketProven = true;
       this.socketReauth = frame.reauth === true;
+      this.socketRestartNotice = frame.restartNotice === true;
+      this.restartNoticeSent = false;
       this.dispatchUpdatesAt = frame.dispatchUpdates === true ? this.steady() : null;
       this.leases.resetReconnectBackoff();
       this.sendKeepalive();
@@ -1479,7 +1486,18 @@ export class ExecutionPlacementBridge {
     }
   }
 
+  /**
+   * Tells the backend at once that Stella here is restarting for an update, before any slow shutdown work, so this
+   * computer reads as updating however the connection then ends (a clean 4010 close or the process exiting mid-stop).
+   */
+  noteRestarting(): void {
+    if (this.restartNoticeSent || !this.socketProven || !this.socketRestartNotice) return;
+    this.restartNoticeSent = this.send({ type: "restarting" });
+    this.options.event?.("placement.presence-restart-notice", { sent: this.restartNoticeSent });
+  }
+
   private async stopAndQuiesce(restarting: boolean): Promise<void> {
+    if (restarting) this.noteRestarting();
     this.options.event?.("placement.bridge-stopping", { restarting });
     this.stopped = true;
     this.started = false;

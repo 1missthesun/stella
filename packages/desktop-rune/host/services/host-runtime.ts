@@ -364,7 +364,7 @@ export async function teardown(options: { keepRuntime?: boolean; settle?: ApplyS
     state.stellaHostRunner = null;
     await safeAsync("runtime-detach", () =>
       options.keepRuntime === false
-        ? runner.stop({ shutdownRuntime: true, quit: true, exitTimeoutMs: 2_500 })
+        ? runner.stop({ shutdownRuntime: true, quit: true, comingBack: true, exitTimeoutMs: 2_500 })
         : runner.stop({ relaunching: true }),
     );
   }

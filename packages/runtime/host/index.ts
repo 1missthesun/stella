@@ -64,7 +64,7 @@ import {
   MAX_DEVICE_SIGNING_INPUT_LENGTH,
 } from "./device-signing-method.js";
 import { isDelegatedDeviceSigningInput } from "@stella/contracts/gateway/dpop";
-import { piBrainHandoffPrompt } from "@stella/contracts/turn-plane/pi-brain";
+import { PI_BRAIN_ELSEWHERE_CODE, piBrainHandoffPrompt } from "@stella/contracts/turn-plane/pi-brain";
 import type {
   HostDeviceIdentity,
   RuntimeAttachmentRef,
@@ -1173,6 +1173,21 @@ export class StellaRuntimeHost {
         );
         if (result.status === "ok") {
           return { status: "ok", finalText: result.finalText };
+        }
+        if (failover && result.status === "error" && result.code === PI_BRAIN_ELSEWHERE_CODE) {
+          // The takeover was refused (its computer is only restarting or came back): Stella there gets this turn
+          // instead of two computers answering it. Named after the dispatch, so a retry cannot leave two.
+          const client = this.getConfiguredHostAuthToken() ? this.ensureHostBackendClient() : null;
+          if (client) {
+            await client.call("schedules.tellStella", {
+              conversationId: dispatch.conversationId,
+              noteId: `failover-refused:${dispatch.dispatchId}`,
+              text: userAuthored
+                ? `[The user sent this while the chat was briefly moving between computers; it was not answered yet:]\n${prompt}`
+                : prompt,
+            });
+            return { status: "ok", finalText: "" };
+          }
         }
         return {
           status: "error",
@@ -2711,6 +2726,11 @@ export class StellaRuntimeHost {
     // on demand via ensureSchedulerAsync if any schedule RPC arrives sooner).
     this.scheduleLocalSchedulerStart(this.schedulerGeneration, LOCAL_SCHEDULER_DEFER_MS);
   }
+  /** Stella here is about to restart for an update: tell the backend now, ahead of the slow parts of shutdown. */
+  noteRestarting(): void {
+    this.hostExecutionPlacementBridge?.noteRestarting();
+  }
+
   async stopHostServices(options?: { restarting?: boolean }) {
     this.schedulerGeneration += 1;
     this.schedulerRetryAttempt = 0;

@@ -26,6 +26,8 @@ export type PresenceAttachment = {
   phase: "challenged" | "begun" | "connected";
   lastSeenAtMs: number;
   closedAtMs?: number;
+  /** The device said it is restarting for an update (a `restarting` frame): its close reads as updating. */
+  restartingAtMs?: number;
 };
 
 export const presenceTag = (deviceId: string): string => `device:${deviceId}`;

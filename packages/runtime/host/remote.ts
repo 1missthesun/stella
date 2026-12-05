@@ -128,6 +128,12 @@ export class RemoteRuntimeHost {
   private connectEpoch = 0;
   private pendingAttachSocket: Socket | null = null;
   private stopShutdownMode: { quit: boolean } | null = null;
+  /** The app stopping the runtime is relaunching (an update) and comes straight back: the worker tells the backend. */
+  private stopComingBack = false;
+
+  private shutdownParams(quit: boolean): Record<string, unknown> {
+    return quit ? { mode: "quit", ...(this.stopComingBack ? { comingBack: true } : {}) } : {};
+  }
   private reconnectTimer: HostTimerHandle | null = null;
   private reconnectAttempt = 0;
   private readonly fenceLogAt = new Map<string, number>();
@@ -161,9 +167,12 @@ export class RemoteRuntimeHost {
       shutdownRuntime?: boolean;
       quit?: boolean;
       relaunching?: boolean;
+      /** With `quit`: Stella is relaunching (an update) and starts a new runtime in moments. */
+      comingBack?: boolean;
       exitTimeoutMs?: number;
     } = {},
   ): Promise<void> {
+    this.stopComingBack = options.comingBack === true;
     // Enforce one absolute deadline across pending attach, shutdown RPC, fallback kill and exit wait.
     const totalBudgetMs = Math.max(0, options.exitTimeoutMs ?? RUNTIME_EXIT_TIMEOUT_MS);
     const deadline = performance.now() + totalBudgetMs;
@@ -200,7 +209,7 @@ export class RemoteRuntimeHost {
           await late.peer
             .request(
               RUNTIME_CLIENT_METHODS.SHUTDOWN,
-              options.quit === true ? { mode: "quit" } : {},
+              this.shutdownParams(options.quit === true),
               { timeoutMs: rpcTimeoutMs },
             )
             .catch(() => undefined);
@@ -268,7 +277,7 @@ export class RemoteRuntimeHost {
             await late.peer
               .request(
                 RUNTIME_CLIENT_METHODS.SHUTDOWN,
-                lateShutdown.quit ? { mode: "quit" } : {},
+                this.shutdownParams(lateShutdown.quit),
                 { timeoutMs: LATE_SHUTDOWN_RPC_TIMEOUT_MS },
               )
               .catch(() => undefined);
@@ -302,7 +311,7 @@ export class RemoteRuntimeHost {
     await connection.peer
       .request(
         RUNTIME_CLIENT_METHODS.SHUTDOWN,
-        quit ? { mode: "quit" } : {},
+        this.shutdownParams(quit),
         { timeoutMs: Math.max(1, timeoutMs) },
       )
       .catch(() => undefined);
@@ -476,7 +485,7 @@ export class RemoteRuntimeHost {
         await connection.peer
           .request(
             RUNTIME_CLIENT_METHODS.SHUTDOWN,
-            this.stopShutdownMode.quit ? { mode: "quit" } : {},
+            this.shutdownParams(this.stopShutdownMode.quit),
             { timeoutMs: LATE_SHUTDOWN_RPC_TIMEOUT_MS },
           )
           .catch(() => undefined);

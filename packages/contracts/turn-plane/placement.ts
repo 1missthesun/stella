@@ -383,6 +383,8 @@ export type DevicePresenceServerFrame =
       dispatchUpdates?: true;
       /** The device refreshes its sign-in with an `auth` frame on this connection instead of reconnecting. */
       reauth?: true;
+      /** The gate takes a `restarting` frame: however this connection then ends, the device reads as updating. */
+      restartNotice?: true;
     }
   | { type: "auth.ok"; authExpiresAtMs: number }
   | {
@@ -448,6 +450,8 @@ export type DevicePresenceDeviceFrame =
     }
   /** A fresh sign-in token for this connection, sent before the current one expires (only when `connected.reauth`). */
   | { type: "auth"; token: string }
+  /** Stella here is restarting for an update and comes straight back (only when `connected.restartNotice`). */
+  | { type: "restarting" }
   | { type: "availability"; availability: DeviceAvailability }
   | { type: "claim"; dispatchId: string; claimRequestId: string }
   | { type: "release"; dispatchId: string; reason?: string }

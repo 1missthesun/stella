@@ -122,6 +122,7 @@ export class RuntimeHostAdapter {
             shutdownRuntime: options.shutdownRuntime === true,
             quit: options.quit === true,
             relaunching: options.relaunching === true,
+            ...(options.comingBack === true ? { comingBack: true } : {}),
             ...(options.exitTimeoutMs !== undefined ? { exitTimeoutMs: options.exitTimeoutMs } : {}),
         });
     }

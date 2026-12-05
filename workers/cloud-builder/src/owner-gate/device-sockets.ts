@@ -305,6 +305,7 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
         serverTimeMs: now,
         dispatchUpdates: true,
         reauth: true,
+        restartNotice: true,
       });
       if (attachment.availability?.ready) {
         await this.offerAgainTo(attachment, now);
@@ -338,6 +339,16 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
         DEVICE_PRESENCE_CLOSE.unauthorized,
         "unauthorized",
       );
+      return;
+    }
+    if (frame.type === "restarting") {
+      attachment.restartingAtMs = now;
+      socket.serializeAttachment(attachment);
+      log("info", "device_presence_restarting", {
+        ownerId: this.ownerId(),
+        deviceId: attachment.deviceId,
+        connectionId: attachment.connectionId,
+      });
       return;
     }
     if (frame.type === "ping") {
@@ -652,9 +663,13 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
     now: number,
     how: { restarting?: boolean; code?: number } = {},
   ): Promise<void> {
+    // A hibernated gate woken first by a close has not migrated yet; the row update below needs the current schema.
+    this.ensureSchema();
     const seen = Math.min(now, this.lastSeenAt(socket, attachment));
-    // A computer that said it is restarting (an update) stays online as updating for a bounded time, not 20 s.
-    const restartingUntil = how.restarting ? now + DEVICE_PRESENCE_RESTART_GRACE_MS : null;
+    // A computer that said it is restarting (an update: a `restarting` frame or a 4010 close) stays online as updating
+    // for a bounded time, not 20 s, however the connection then ended.
+    const restarting = how.restarting === true || attachment.restartingAtMs !== undefined;
+    const restartingUntil = restarting ? now + DEVICE_PRESENCE_RESTART_GRACE_MS : null;
     const updated = this.ctx.storage.sql
       .exec<{ connection_id: string }>(
         `UPDATE device_presence
@@ -672,7 +687,8 @@ export abstract class OwnerGateDeviceSockets extends OwnerGateBase {
       deviceId: attachment.deviceId,
       connectionId: attachment.connectionId,
       ...(how.code !== undefined ? { code: how.code } : {}),
-      restarting: how.restarting === true,
+      restarting,
+      ...(attachment.restartingAtMs !== undefined ? { notice: true } : {}),
       ...(restartingUntil !== null ? { graceMs: DEVICE_PRESENCE_RESTART_GRACE_MS } : {}),
       sinceSeenMs: now - seen,
       current: updated.length > 0,

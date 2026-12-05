@@ -28,6 +28,7 @@ import { forkDelayed, type WorkerTimerHandle } from "../worker/effect-runtime.js
 export type RuntimeClientServerHost = {
   start(): Promise<void>;
   stop(options?: { restarting?: boolean }): Promise<unknown>;
+  noteRestarting?(): void;
   ensureWorkerStarted(): Promise<unknown>;
   checkRuntimeStaleness(): Promise<void>;
   onAny(listener: (eventName: string, payload: unknown) => void): () => void;
@@ -123,6 +124,8 @@ export class RuntimeClientServer {
   private hostReady: Promise<void> | null = null;
   private stalenessTimer: WorkerTimerHandle | null = null;
   private closed = false;
+  /** The app asked this runtime to stop because it is relaunching (an update): its close says it is coming back. */
+  private closeComingBack = false;
 
   constructor(private readonly options: RuntimeClientServerOptions) {}
 
@@ -147,6 +150,11 @@ export class RuntimeClientServer {
       // instead of receiving `runtime-attachment-stale` errors.
       this.detachClient(peer);
       const quit = (params as { mode?: unknown } | null)?.mode === "quit";
+      // A restart (no quit), or a quit for a relaunch that comes straight back: the backend hears it before the slow parts of shutdown.
+      if (!quit || (params as { comingBack?: unknown } | null)?.comingBack === true) {
+        this.closeComingBack = true;
+        this.noteRestarting();
+      }
       if (quit && this.options.onQuitRequested) {
         await this.options.onQuitRequested();
         return { ok: true };
@@ -187,6 +195,11 @@ export class RuntimeClientServer {
   }
 
   /** `restarting`: this runtime is restarting (an update), not going away; the host says so to the backend. */
+  /** Stella here restarts for an update: the backend keeps this computer as updating, not offline. */
+  noteRestarting(): void {
+    this.host?.noteRestarting?.();
+  }
+
   async close(options: { restarting?: boolean } = {}): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -196,7 +209,8 @@ export class RuntimeClientServer {
     const host = this.host;
     this.host = null;
     this.hostReady = null;
-    await host?.stop(options.restarting ? { restarting: true } : undefined).catch(() => undefined);
+    const restarting = options.restarting === true || this.closeComingBack;
+    await host?.stop(restarting ? { restarting: true } : undefined).catch(() => undefined);
     for (const peer of [...this.connections]) peer.dispose();
     this.wakeClientWaiters();
   }

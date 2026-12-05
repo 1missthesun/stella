@@ -10,13 +10,14 @@
 //   - single-coordinator commit (journal/receipt/draft retired ONCE only after host health + UI accept)
 //   - guaranteed outcome: healthy live generation with gate open, or real Kernel emergency relaunch.
 
-import { existsSync, promises as fs, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { Subprocess } from "bun";
 import type { HostSwapBuildReply, HostSwapBuildRequest } from "../services/host-swap-child";
 import type { HostRuntimeStartOptions, HostRuntimeStarted } from "../services/host-runtime";
 import { bridgeListenerCounts } from "./bridge-io";
+import { takeBackMove, type CheckoutGit } from "./checkout-move";
 import {
   currentHostScope,
   HostGenerationScope,
@@ -127,14 +128,6 @@ const UI_APPLY_TIMEOUT_MS = 60_000;
 const COMMIT_TIMEOUT_MS = 20_000;
 const GIT_CMD_TIMEOUT_MS = 30_000;
 const DEP_ROLLBACK_TIMEOUT_MS = 10 * 60_000;
-const APPLY_JOURNAL_FILE = "stella-apply-journal.json";
-/**
- * Packages owed (app-source-service.ts DEPS_REPAIR_FILE), in the checkout's own git dir: Stella arms it before an apply
- * installs any; written again here before git moves back, removed only once `from`'s packages are back. Stella installs
- * them again at every launch, action and safety poll until then. The apply journal can't carry it: launchers settle and
- * remove that journal at start.
- */
-const DEPS_REPAIR_FILE = "stella-deps-repair.json";
 const LAUNCHER_RELAUNCH_EXIT_CODE = 75;
 
 function kernelDelay(ms: number): Promise<void> {
@@ -242,101 +235,6 @@ async function runKernelCmd(
   }
 }
 
-async function restoreGitCheckoutOnce(cwd: string, from: string, to: string): Promise<string | null> {
-  const diff = await runKernelCmd("git", ["diff", "--name-only", "-z", "--no-renames", from, to], { cwd });
-  if (diff.code !== 0) return diff.stderr.trim() || "Could not compute rollback diff.";
-  const changed = diff.stdout.split("\0").filter(Boolean);
-
-  const reset = await runKernelCmd("git", ["reset", "--quiet", "--soft", from], { cwd });
-  if (reset.code !== 0) return reset.stderr.trim() || "Could not move HEAD back.";
-
-  if (changed.length > 0) {
-    const restored = await runKernelCmd(
-      "git",
-      [
-        "restore",
-        `--source=${from}`,
-        "--staged",
-        "--worktree",
-        "--pathspec-from-file=-",
-        "--pathspec-file-nul",
-      ],
-      { cwd, env: { GIT_LITERAL_PATHSPECS: "1" }, input: `${changed.join("\0")}\0` },
-    );
-    if (restored.code !== 0) return restored.stderr.trim() || "Could not restore the changed files.";
-  }
-
-  const headRes = await runKernelCmd("git", ["rev-parse", "HEAD"], { cwd });
-  const head = headRes.stdout.trim();
-  if (headRes.code !== 0 || head !== from) {
-    return `HEAD is ${head.slice(0, 12)}, not ${from.slice(0, 12)}.`;
-  }
-
-  const touched = new Set(changed);
-  const status = await runKernelCmd(
-    "git",
-    ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no"],
-    { cwd },
-  );
-  if (status.code !== 0) return status.stderr.trim() || "Could not read checkout status.";
-  const off = status.stdout
-    .split("\0")
-    .map((entry) => entry.slice(3))
-    .filter((file) => touched.has(file));
-  return off.length > 0 ? `Still changed: ${off.slice(0, 5).join(", ")}` : null;
-}
-
-async function kernelCommonDir(cwd: string): Promise<string | null> {
-  const commonRes = await runKernelCmd(
-    "git",
-    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    { cwd },
-  );
-  return commonRes.code === 0 && commonRes.stdout.trim() ? commonRes.stdout.trim() : null;
-}
-
-/** This checkout's own git dir: the packages record is per worktree (node_modules is). */
-async function kernelGitDir(cwd: string): Promise<string | null> {
-  const res = await runKernelCmd("git", ["rev-parse", "--absolute-git-dir"], { cwd });
-  return res.code === 0 && res.stdout.trim() ? res.stdout.trim() : null;
-}
-
-/** Durable before git moves back; a failure to write it is logged and the rollback goes on. */
-async function oweKernelDeps(gitDir: string, spec: KernelRollbackSpec, why: string): Promise<string> {
-  const file = path.join(gitDir, DEPS_REPAIR_FILE);
-  try {
-    const staging = `${file}.${process.pid}.tmp`;
-    await fs.writeFile(
-      staging,
-      JSON.stringify({ why: `kernel rollback: ${why}`.slice(0, 400), from: spec.from, to: spec.to, at: Date.now() }),
-    );
-    await fs.rename(staging, file);
-  } catch (error) {
-    console.error("[host-swap] could not record the packages this rollback owes:", error);
-  }
-  return file;
-}
-
-async function markKernelJournalTakingBack(commonDir: string | null): Promise<string | null> {
-  if (!commonDir) return null;
-  const journalFile = path.join(commonDir, APPLY_JOURNAL_FILE);
-  try {
-    const raw = await fs.readFile(journalFile, "utf8");
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (parsed && typeof parsed === "object" && parsed.phase !== "taking-back") {
-      const staging = `${journalFile}.${process.pid}.tmp`;
-      await fs.writeFile(staging, JSON.stringify({ ...parsed, phase: "taking-back" }));
-      await fs.rename(staging, journalFile);
-    }
-  } catch (error) {
-    // No journal is nothing to mark; anything else is said, and the rollback goes on (`from` beats `to`).
-    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
-      console.error("[host-swap] could not mark the apply journal taking-back:", error);
-    }
-  }
-  return journalFile;
-}
-
 /**
  * Kernel-owned disk & dependency rollback. Runs strictly on native Kernel timers and `Bun.spawn`,
  * never on a disposed generation's closures or timers. Returns `{ ok: false }` if EITHER git restore
@@ -352,66 +250,41 @@ async function rollbackCheckoutAndDeps(
     `[host-swap] kernel rollback: putting the checkout back from ${to.slice(0, 12)} to ${from.slice(0, 12)}` +
       `${installedDeps ? " (and its packages)" : ""} because ${why}`,
   );
-  const commonDir = await kernelCommonDir(cwd).catch(() => null);
-  // Taken back first, so a cut-short rollback goes on to `from` (a "moved" journal at launch would keep `to`).
-  const journalFile = await markKernelJournalTakingBack(commonDir).catch(() => null);
-  // Owed before git moves (Stella armed it before installing; this says why now): a failed install below, or a crash,
-  // leaves it for Stella to install again at its next launch, action or safety poll (the launcher removes the
-  // journal when it settles the move at start).
-  const gitDir = installedDeps ? await kernelGitDir(cwd).catch(() => null) : null;
-  const depsFile = gitDir ? await oweKernelDeps(gitDir, spec, why) : null;
-
-  let left: string | null = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) await kernelDelay(250 * attempt);
-    left = await restoreGitCheckoutOnce(cwd, from, to).catch((err) =>
-      err instanceof Error ? err.message : String(err),
-    );
-    if (!left) break;
-    console.error(`[host-swap] kernel git rollback attempt ${attempt + 1}/3 failed: ${left}`);
-  }
-  if (left) {
-    return { ok: false, reason: `Git checkout rollback incomplete: ${left}` };
-  }
-
-  if (installedDeps) {
+  const git: CheckoutGit = (args, options) => runKernelCmd("git", args, { cwd, ...options });
+  const install = async () => {
     const bun = process.env.STELLA_BUN_PATH?.trim() || "bun";
-    let depErr: string | null = null;
+    let depErr = "";
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0) await kernelDelay(300 * attempt);
       const res = await runKernelCmd(
         bun,
         ["install", "--frozen-lockfile", "--ignore-scripts", "--no-summary", ...installArgs],
         { cwd, timeoutMs: DEP_ROLLBACK_TIMEOUT_MS },
-      ).catch((err) => ({
-        code: -1,
-        stdout: "",
-        stderr: err instanceof Error ? err.message : String(err),
-      }));
-      if (res.code === 0) {
-        depErr = null;
-        break;
-      }
+      ).catch((err) => ({ code: -1, stdout: "", stderr: err instanceof Error ? err.message : String(err) }));
+      if (res.code === 0) return;
       depErr = (res.stderr || res.stdout).trim().slice(-400) || `bun install exited with code ${res.code}`;
       console.error(`[host-swap] kernel dependency rollback attempt ${attempt + 1}/2 failed: ${depErr}`);
     }
-    if (depErr) {
-      return { ok: false, reason: `Dependency restore failed after rollback: ${depErr}` };
-    }
-    if (depsFile) {
-      await fs.rm(depsFile, { force: true }).catch((error) => {
-        console.error("[host-swap] failed to clear the packages owed after rollback:", error);
-      });
-    }
-  }
-
-  // Only clear the apply journal once BOTH git checkout and dependencies match `from`.
-  if (journalFile) {
-    await fs.rm(journalFile, { force: true }).catch((error) => {
-      console.error("[host-swap] failed to clear apply journal after rollback:", error);
-    });
-  }
-  return { ok: true };
+    throw new Error(depErr);
+  };
+  // checkout-move.ts owns the order: taken back and packages owed before git moves, the journal only once git and
+  // packages are both back. A failure leaves both for Stella's next settle and the launcher.
+  const taken = await takeBackMove({
+    git,
+    from,
+    to,
+    why: `kernel rollback: ${why}`,
+    ...(installedDeps ? { install } : {}),
+    log: (event, fields) => console.error(`[host-swap] ${event}`, JSON.stringify(fields)),
+  });
+  if (taken.ok) return { ok: true };
+  return {
+    ok: false,
+    reason:
+      taken.stage === "git"
+        ? `Git checkout rollback incomplete: ${taken.reason}`
+        : `Dependency restore failed after rollback: ${taken.reason}`,
+  };
 }
 
 function triggerKernelEmergencyRelaunch(reason: string): void {

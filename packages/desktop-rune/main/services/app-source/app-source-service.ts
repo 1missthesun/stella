@@ -80,6 +80,8 @@ import type { CoveredWindow, RelaunchHold } from "./update-transition.js";
 import type { RendererApplyOutcome } from "../../source/renderer-protocol.js";
 import type { ApplySettleSpec, HostSwapOutcome } from "../../../host/kernel/handover.ts";
 import { hostSwapHooks, type SwapHostMainRequest } from "../../../host/kernel/platform-vault.ts";
+import * as checkoutMove from "../../../host/kernel/checkout-move.ts";
+import type { ApplyJournal as CheckoutJournal, CheckoutGit, DepsRepair } from "../../../host/kernel/checkout-move.ts";
 import { launchEnv } from "../../../host/services/ui-env.ts";
 import {
   classifyChangeSet,
@@ -257,30 +259,7 @@ type MomentJudgement = { moment: Moment; detail?: string } | { moment: null; wai
 
 const spokenMs = (ms: number) => (ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
 
-/**
- * An apply that moved (or was about to move) the checkout and hasn't been kept or put back yet, saved before git
- * runs. Until it is cleared nothing is published from this checkout, and a torn or unfinished move is put back.
- * `dirty` holds the paths the change touches that had edits of their own here before git ran: never put back.
- */
-type ApplyJournal = {
-  from: string;
-  to: string;
-  /** "kept": the move stays; only its receipt (`receipt`) is still to be saved, and is saved again until it is. */
-  phase: "moving" | "moved" | "kept" | "taking-back";
-  dirty: string[];
-  at: number;
-  receipt?: Receipt;
-};
-
-/**
- * `<checkout's own git dir>/<DEPS_REPAIR_FILE>`: node_modules may not hold what HEAD's manifests ask for. Armed before an apply
- * touches any package (an apply that can't arm it installs nothing), written again by whatever puts such a move back
- * (Stella or the Kernel); removed once the move is kept on the packages it installed, or once a full install at HEAD
- * succeeds. Its own file, not a field of the apply journal: launchers settle and remove that journal at start, which
- * would lose what is owed. While it is here nothing is settled, published or applied on top, and every launch, action
- * and safety poll installs again.
- */
-type DepsRepair = { at: number; why: string; from?: string; to?: string };
+type ApplyJournal = CheckoutJournal<Receipt>;
 
 /**
  * What an apply records once it is kept, saved with its journal so a crash before it is written is made good at the
@@ -375,9 +354,6 @@ type Share =
   | { kind: "conflict" }
   | { kind: "build" };
 const SKIPPED_FILE = "stella-updates-skipped.json";
-const APPLY_JOURNAL_FILE = "stella-apply-journal.json";
-/** Shared with the Kernel's rollback (host-swapper.ts). */
-const DEPS_REPAIR_FILE = "stella-deps-repair.json";
 /** One file per merge draft (`<draft name>`, MergedChange JSON): the change that task brings, kept until it goes in. */
 const MERGE_CHANGES_DIR = "stella-merge-changes";
 const MERGE_CHANGE_KEEP_MS = 7 * 24 * 60 * 60_000;
@@ -611,20 +587,8 @@ const fetchEnv = (token: string) => remoteEnv(token, "2");
 const pushEnv = (token: string) => remoteEnv(token, "1");
 
 const UPSTREAM_SYNC_REASONS = new Set(["launch", "published", "stale", "update", "account", "retry"]);
-const INLINE_STATUS_PATH_MAX_COUNT = 128;
-const INLINE_STATUS_PATH_MAX_CHARS = 16_000;
 
 type KnownRef = { sha: string; subject: string };
-
-const canPassStatusPathspecs = (paths: string[]): boolean => {
-  if (paths.length === 0 || paths.length > INLINE_STATUS_PATH_MAX_COUNT) return false;
-  let total = 0;
-  for (const p of paths) {
-    total += p.length + 1;
-    if (total > INLINE_STATUS_PATH_MAX_CHARS) return false;
-  }
-  return true;
-};
 
 const statSignature = async (file: string): Promise<string> => {
   try {
@@ -2856,33 +2820,14 @@ export class AppSourceService {
     installedDeps = false,
   ) {
     const deps = phase === "installing" || installedDeps;
-    // Armed again before git moves (the apply armed it before installing): from here `from`'s packages must go back in
-    // before anything counts as settled, whatever stops this (an install that fails now, a crash, a launcher that
-    // settles the journal at the next start). A failure to write it again leaves the apply's own record.
-    if (deps) {
-      await this.armDeps(cwd, { why: `apply stopped while ${phase}`, from, to }).catch((error: unknown) =>
-        this.options.log("app-source.deps-repair-record-failed", { message: errorMessage(error) }),
-      );
-    }
-    // Taken back, said before git moves: cut short from here (a kill, a ref lock), the launcher and the next settle put
-    // it back to `from` rather than keep the refused `to` (which a "moved" journal at launch would). A failure to say
-    // it is logged and the put-back goes on: `from` is still better than `to`.
-    await this.journalPhase(cwd, "taking-back").catch((error: unknown) =>
-      this.options.log("app-source.apply-journal-failed", { phase: "taking-back", message: errorMessage(error) }),
+    const why = `apply stopped while ${phase}`;
+    await this.logRestore("restore", cwd, from, to, why);
+    // In the contract's order (checkout-move.ts): taken back and packages owed before git moves, the journal last.
+    const taken = await this.takeBackMove(cwd, from, to, why, deps).catch(
+      (error: unknown) => ({ ok: false, stage: "git", reason: errorMessage(error) }) as const,
     );
-    const left = await this.restoreCheckout(cwd, from, to, `apply stopped while ${phase}`).catch(errorMessage);
-    // Put back: nothing of it is left to publish or settle but the packages owed above. Otherwise the journal stays
-    // and the next action (or launch) puts it back before anything else.
-    if (!left) await this.endApply(cwd);
-    let reinstalled: boolean | undefined;
-    if (deps && !left) {
-      // A failure keeps the record: every launch, action and safety poll installs again until it goes in.
-      // Installed whether or not a record is there to say so.
-      reinstalled = await this.repairDeps(cwd, "rollback", true).catch((error: unknown) => {
-        this.options.log("app-source.rollback-install-failed", { message: errorMessage(error) });
-        return false;
-      });
-    }
+    const left = taken.ok || taken.stage !== "git" ? null : taken.reason;
+    const reinstalled = deps && !left ? taken.ok : undefined;
     let renderer: string | undefined;
     if (phase === "swapping") {
       renderer = await Promise.resolve()
@@ -2907,48 +2852,39 @@ export class AppSourceService {
    */
   private async restoreCheckout(cwd: string, from: string, to: string, why: string): Promise<string | null> {
     this.assertLive(`put the checkout back to ${from.slice(0, 12)} (${why})`);
-    const literal = { env: { GIT_LITERAL_PATHSPECS: "1" } };
-    const changed = (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to]))
-      .split("\0")
-      .filter(Boolean);
     await this.logRestore("restore", cwd, from, to, why);
-    const reset = await gitRaw(cwd, ["reset", "--quiet", "--soft", from]);
-    if (reset.code !== 0) return reset.stderr.trim() || "Could not move HEAD back.";
-    if (changed.length > 0) {
-      const restored = await gitRaw(
-        cwd,
-        [
-          "restore",
-          `--source=${from}`,
-          "--staged",
-          "--worktree",
-          "--pathspec-from-file=-",
-          "--pathspec-file-nul",
-        ],
-        { ...literal, input: `${changed.join("\0")}\0` },
-      );
-      if (restored.code !== 0) return restored.stderr.trim() || "Could not restore the changed files.";
+    return checkoutMove.restoreCheckout(this.gitIn(cwd), from, to);
+  }
+
+  /** git in this checkout, for checkout-move.ts. */
+  private gitIn(cwd: string): CheckoutGit {
+    return (args, options) => gitRaw(cwd, args, options);
+  }
+
+  /**
+   * checkout-move.ts takeBackMove, live-checked at every step; `install` when the apply installed packages. What it
+   * wrote is read again here afterwards (journal, packages owed), so this generation's view follows the disk.
+   */
+  private async takeBackMove(cwd: string, from: string, to: string, why: string, install: boolean) {
+    try {
+      return await checkoutMove.takeBackMove({
+        git: this.gitIn(cwd),
+        from,
+        to,
+        why,
+        ...(install ? { install: () => this.install(cwd) } : {}),
+        live: (what) => this.assertLive(what),
+        log: (event, fields) => this.options.log(`app-source.${event}`, fields),
+      });
+    } finally {
+      this.applyJournal = undefined;
+      this.depsOwed = undefined;
+      this.applyGen += 1;
+      if (!this.disposed) {
+        await this.readApplyJournal(cwd).catch(() => undefined);
+        await this.readDepsRepair(cwd).catch(() => undefined);
+      }
     }
-    const head = await git(cwd, ["rev-parse", "HEAD"]);
-    if (head !== from) return `HEAD is ${head.slice(0, 12)}, not ${from.slice(0, 12)}.`;
-    if (changed.length === 0) return null;
-    const touched = new Set(changed);
-    const statusArgs = [
-      "--no-optional-locks",
-      "status",
-      "--porcelain=v1",
-      "-z",
-      "--no-renames",
-      "--untracked-files=no",
-      ...(canPassStatusPathspecs(changed) ? ["--", ...changed] : []),
-    ];
-    const status = await gitRaw(cwd, statusArgs, canPassStatusPathspecs(changed) ? literal : undefined);
-    if (status.code !== 0) return status.stderr.trim() || "Could not read the checkout's status.";
-    const off = status.stdout
-      .split("\0")
-      .map((entry) => entry.slice(3))
-      .filter((file) => touched.has(file));
-    return off.length > 0 ? `Still changed: ${off.slice(0, 5).join(", ")}` : null;
   }
 
   /**
@@ -2979,16 +2915,13 @@ export class AppSourceService {
     // Taken back only once the checkout is `from` again: a failed restore (a ref lock held for a
     // moment, say) is tried again a few times, and if it still doesn't hold, nothing is signed and
     // the caller hears that the change is still there rather than that it was taken back.
-    await this.journalPhase(cwd, "taking-back");
-    let left: string | null = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (attempt > 0) await delay(250 * attempt);
-      left = await this.restoreCheckout(cwd, from, to, `the window refused it: ${failure.error}`).catch(errorMessage);
-      if (!left) break;
-      this.options.log("app-source.take-back-retry", { to: to.slice(0, 12), attempt, message: left });
-    }
-    if (!left) await this.endApply(cwd);
-    if (left) {
+    const why = `the window refused it: ${failure.error}`;
+    await this.logRestore("restore", cwd, from, to, why);
+    const taken = await this.takeBackMove(cwd, from, to, why, false).catch(
+      (error: unknown) => ({ ok: false, reason: errorMessage(error) }) as const,
+    );
+    if (!taken.ok) {
+      const left = taken.reason;
       this.options.log("app-source.take-back-incomplete", {
         from: from.slice(0, 12),
         to: to.slice(0, 12),
@@ -3144,7 +3077,7 @@ export class AppSourceService {
   ) {
     this.refuseInCheckout();
     this.assertLive(`move the checkout to ${to.slice(0, 12)}`);
-    const dirty = await this.dirtyPaths(cwd, from, to, changedPaths);
+    const dirty = await checkoutMove.dirtyPaths(this.gitIn(cwd), from, to, changedPaths);
     // `to` signed first: once the branch is there it is a signed version, and the journal below only ever names a move
     // between two signed versions, which the launcher can settle before Stella starts again.
     await this.options.beforeMove?.(cwd, to);
@@ -3180,10 +3113,12 @@ export class AppSourceService {
     try {
       await this.options.afterApply?.(cwd);
     } catch (error) {
-      const left = await this.restoreCheckout(cwd, from, to, `signing it failed: ${errorMessage(error)}`).catch(
-        errorMessage,
+      const why = `signing it failed: ${errorMessage(error)}`;
+      await this.logRestore("restore", cwd, from, to, why);
+      const taken = await this.takeBackMove(cwd, from, to, why, false).catch(
+        (failure: unknown) => ({ ok: false, reason: errorMessage(failure) }) as const,
       );
-      if (!left) await this.endApply(cwd);
+      const left = taken.ok ? null : taken.reason;
       this.options.log("app-source.apply-rolled-back", {
         to: to.slice(0, 12),
         phase: "sign",
@@ -3192,37 +3127,6 @@ export class AppSourceService {
       });
       throw error;
     }
-  }
-
-  /** The paths `from`→`to` touches that already differ from `from` here (staged, unstaged or untracked). */
-  private async dirtyPaths(cwd: string, from: string, to: string, precomputedChanged?: string[]) {
-    const changedList =
-      precomputedChanged ??
-      (await git(cwd, ["diff", "--name-only", "-z", "--no-renames", from, to])).split("\0").filter(Boolean);
-    if (changedList.length === 0) return new Set<string>();
-    const changed = new Set(changedList);
-    const scoped = canPassStatusPathspecs(changedList);
-    // Untrimmed: an entry starts with its two status letters, the first a space for an unstaged edit.
-    const status = await gitRaw(
-      cwd,
-      [
-        "--no-optional-locks",
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--no-renames",
-        "--untracked-files=all",
-        ...(scoped ? ["--", ...changedList] : []),
-      ],
-      scoped ? { env: { GIT_LITERAL_PATHSPECS: "1" } } : undefined,
-    );
-    if (status.code !== 0) throw new Error(status.stderr.trim() || "Could not read the checkout's status.");
-    return new Set(
-      status.stdout
-        .split("\0")
-        .map((entry) => entry.slice(3))
-        .filter((file) => changed.has(file)),
-    );
   }
 
   /**
@@ -3251,153 +3155,32 @@ export class AppSourceService {
   ): Promise<string | null> {
     this.assertLive(`put a torn move back to ${from.slice(0, 12)} (${why})`);
     await this.logRestore("torn-move", cwd, from, to, why);
-    // `:<mode> <mode> <from blob> <to blob> <status>\0<path>\0` per touched path.
-    const raw = (await git(cwd, ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", from, to])).split("\0");
-    const entries: { path: string; fromBlob: string | null; toBlob: string | null }[] = [];
-    const blob = (sha: string) => (/^0+$/.test(sha) ? null : sha);
-    for (let index = 0; index + 1 < raw.length; index += 2) {
-      const [, , fromBlob = "", toBlob = ""] = raw[index]!.slice(1).split(" ");
-      const file = raw[index + 1]!;
-      if (dirty.has(file)) continue;
-      entries.push({ path: file, fromBlob: blob(fromBlob), toBlob: blob(toBlob) });
-    }
-    const inFrom = new Set(entries.filter((entry) => entry.fromBlob !== null).map((entry) => entry.path));
-    const touched = new Set(entries.map((entry) => entry.path));
-    if ((await git(cwd, ["rev-parse", "HEAD"])) !== from) {
-      const reset = await gitRaw(cwd, ["reset", "--quiet", "--soft", from]);
-      if (reset.code !== 0) return reset.stderr.trim() || "Could not move HEAD back.";
-    }
-    if (entries.length === 0) return null;
-    const indexed = new Set(
-      (await git(cwd, ["ls-files", "-z", "--cached"])).split("\0").filter(Boolean),
-    );
-    // What each touched file holds now: `from`'s or `to`'s content is git's own doing; anything else isn't.
-    // A symlink is hashed as git stores it (its target), never followed.
-    const present: string[] = [];
-    const hashes = new Map<string, string>();
-    for (const entry of entries) {
-      const full = path.join(cwd, entry.path);
-      const stat = await fs.lstat(full).catch(() => null);
-      if (!stat) continue;
-      if (stat.isSymbolicLink()) {
-        const target = await fs.readlink(full);
-        hashes.set(entry.path, await git(cwd, ["hash-object", "-t", "blob", "--stdin"], { input: target }));
-      } else if (stat.isFile()) present.push(entry.path);
-    }
-    if (present.length > 0) {
-      const out = await git(cwd, ["hash-object", "--stdin-paths"], { input: `${present.join("\n")}\n` });
-      out.split("\n").forEach((sha, index) => hashes.set(present[index]!, sha.trim()));
-    }
-    const ours: string[] = [];
-    const theirs: string[] = [];
-    const written: string[] = [];
-    for (const entry of entries) {
-      if (entry.fromBlob === null && !indexed.has(entry.path) && !hashes.has(entry.path)) continue;
-      const now = hashes.get(entry.path) ?? null;
-      const owned = now === entry.fromBlob || now === entry.toBlob;
-      if (entry.fromBlob === null && !indexed.has(entry.path)) {
-        // Only a file `to` adds, never indexed. Holding exactly `to`'s content, git wrote it and was stopped before it
-        // wrote the index: it goes (its content stays in `to`). Anything else there isn't git's doing.
-        if (now !== null) (now === entry.toBlob ? written : theirs).push(entry.path);
-        continue;
-      }
-      (owned ? ours : theirs).push(entry.path);
-    }
-    const literal = { env: { GIT_LITERAL_PATHSPECS: "1" } };
-    const restore = async (files: string[], worktree: boolean) => {
-      const restorable = files.filter((file) => indexed.has(file) || inFrom.has(file));
-      if (restorable.length === 0) return null;
-      const result = await gitRaw(
-        cwd,
-        [
-          "restore",
-          `--source=${from}`,
-          "--staged",
-          ...(worktree ? ["--worktree"] : []),
-          "--pathspec-from-file=-",
-          "--pathspec-file-nul",
-        ],
-        { ...literal, input: `${restorable.join("\0")}\0` },
-      );
-      return result.code === 0 ? null : result.stderr.trim() || "Could not restore the changed files.";
-    };
-    const failed = (await restore(ours, true)) ?? (await restore(theirs, false));
-    if (failed) return failed;
-    for (const file of written) await fs.rm(path.join(cwd, file), { force: true });
-    if (theirs.length > 0) {
-      this.options.log("app-source.move-kept-edits", { files: theirs.slice(0, 10), count: theirs.length });
-    }
-    // Every touched path's index entry is `from`'s again, and every file git wrote is too.
-    const mine = new Set(ours);
-    const staged = (await git(cwd, ["diff", "--cached", "--name-only", "-z", "--no-renames", from]))
-      .split("\0")
-      .filter((file) => touched.has(file));
-    const unstaged = (await git(cwd, ["diff", "--name-only", "-z", "--no-renames"]))
-      .split("\0")
-      .filter((file) => mine.has(file));
-    const off = [...new Set([...staged, ...unstaged])];
-    return off.length > 0 ? `Still changed: ${off.slice(0, 5).join(", ")}` : null;
-  }
-
-  private journalFile(commonDir: string) {
-    return path.join(commonDir, APPLY_JOURNAL_FILE);
+    const { left, kept } = await checkoutMove.restoreTornMove(this.gitIn(cwd), cwd, from, to, dirty);
+    if (kept.length > 0) this.options.log("app-source.move-kept-edits", { files: kept.slice(0, 10), count: kept.length });
+    return left;
   }
 
   private async readApplyJournal(cwd: string): Promise<ApplyJournal | null> {
     if (this.applyJournal !== undefined) return this.applyJournal;
-    const file = this.journalFile(await this.commonDir(cwd));
-    let saved: Partial<ApplyJournal> | null = null;
-    let raw: string | null = null;
+    const unreadable = (error: unknown) =>
+      this.options.log("app-source.apply-journal-unreadable", { message: errorMessage(error) });
     try {
-      raw = await fs.readFile(file, "utf8");
+      this.applyJournal = await checkoutMove.readApplyJournal(await this.commonDir(cwd), validReceipt, unreadable);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        // Unknown is not absent: a journal that couldn't be read may name a move, and taking it for none would let it
-        // be settled wrong (or a kept-write skipped). Nothing is cached; whoever asked fails for now and asks again.
-        this.options.log("app-source.apply-journal-unreadable", { message: errorMessage(error) });
-        throw new PlainFailure("in-progress", `The last change's record couldn't be read: ${errorMessage(error)}`);
-      }
+      // Unknown is not absent: a journal that couldn't be read may name a move, and taking it for none would let it
+      // be settled wrong (or a kept-write skipped). Nothing is cached; whoever asked fails for now and asks again.
+      unreadable(error);
+      throw new PlainFailure("in-progress", `The last change's record couldn't be read: ${errorMessage(error)}`);
     }
-    if (raw !== null) {
-      try {
-        saved = JSON.parse(raw) as Partial<ApplyJournal>;
-      } catch (error) {
-        // Written whole by rename, so this isn't a write in progress: an unusable file is no journal.
-        this.options.log("app-source.apply-journal-unreadable", { message: errorMessage(error) });
-      }
-    }
-    const sha = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
-    this.applyJournal =
-      saved &&
-      typeof saved.from === "string" &&
-      sha.test(saved.from) &&
-      typeof saved.to === "string" &&
-      sha.test(saved.to) &&
-      (saved.phase === "moving" || saved.phase === "moved" || saved.phase === "kept" || saved.phase === "taking-back")
-        ? {
-            from: saved.from,
-            to: saved.to,
-            phase: saved.phase,
-            dirty: Array.isArray(saved.dirty) ? saved.dirty.filter((file) => typeof file === "string") : [],
-            at: typeof saved.at === "number" ? saved.at : 0,
-            ...(validReceipt(saved.receipt) ? { receipt: validReceipt(saved.receipt)! } : {}),
-          }
-        : null;
     return this.applyJournal;
   }
 
   private async writeApplyJournal(cwd: string, journal: ApplyJournal | null) {
     this.assertLive("write the apply journal");
-    const file = this.journalFile(await this.commonDir(cwd));
+    const commonDir = await this.commonDir(cwd);
     this.applyGen += 1;
     this.applyJournal = journal;
-    if (!journal) {
-      await fs.rm(file, { force: true });
-      return;
-    }
-    const staging = `${file}.${process.pid}.tmp`;
-    await fs.writeFile(staging, JSON.stringify(journal));
-    await fs.rename(staging, file);
+    await checkoutMove.writeApplyJournal(commonDir, journal);
   }
 
   /** Saved before git moves anything: if it can't be saved, nothing moves. */
@@ -3428,45 +3211,28 @@ export class AppSourceService {
   private readonly ownGitDirs = new Map<string, string>();
 
   /**
-   * In this checkout's own git dir, not the common one: node_modules belongs to one worktree, and a linked worktree
+   * This checkout's own git dir, not the common one: node_modules belongs to one worktree, and a linked worktree
    * (another installed Stella, a draft) must never install for, or clear, another's packages.
    */
-  private async depsRepairFile(cwd: string) {
+  private async ownGitDir(cwd: string) {
     let dir = this.ownGitDirs.get(cwd);
     if (!dir) {
-      dir = await git(cwd, ["rev-parse", "--absolute-git-dir"]);
+      dir = await checkoutMove.ownGitDir(this.gitIn(cwd));
       this.ownGitDirs.set(cwd, dir);
     }
-    return path.join(dir, DEPS_REPAIR_FILE);
+    return dir;
   }
 
   /** The repair owed, from disk (the Kernel writes it too); unknown (unreadable) throws, and callers take it as owed. */
   private async readDepsRepair(cwd: string): Promise<DepsRepair | null> {
-    const file = await this.depsRepairFile(cwd);
-    let raw: string;
     try {
-      raw = await fs.readFile(file, "utf8");
+      const owed = await checkoutMove.readDepsRepair(await this.ownGitDir(cwd));
+      this.depsOwed = owed !== null;
+      return owed;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        this.depsOwed = false;
-        return null;
-      }
       this.depsOwed = true;
       throw error;
     }
-    this.depsOwed = true;
-    let saved: Partial<DepsRepair> | null = null;
-    try {
-      saved = JSON.parse(raw) as Partial<DepsRepair>;
-    } catch {
-      // Half a record is still a record: what it owes is the same install.
-    }
-    return {
-      at: typeof saved?.at === "number" ? saved.at : 0,
-      why: typeof saved?.why === "string" ? saved.why : "unknown",
-      ...(typeof saved?.from === "string" ? { from: saved.from } : {}),
-      ...(typeof saved?.to === "string" ? { to: saved.to } : {}),
-    };
   }
 
   private async depsRepairOwed(cwd: string) {
@@ -3479,10 +3245,7 @@ export class AppSourceService {
    */
   private async armDeps(cwd: string, repair: Omit<DepsRepair, "at">) {
     this.assertLive("record the packages an apply may leave owed");
-    const file = await this.depsRepairFile(cwd);
-    const staging = `${file}.${process.pid}.tmp`;
-    await fs.writeFile(staging, JSON.stringify({ ...repair, at: Date.now() } satisfies DepsRepair));
-    await fs.rename(staging, file);
+    await checkoutMove.oweDeps(await this.ownGitDir(cwd), repair);
     this.depsOwed = true;
     this.applyGen += 1;
   }
@@ -3490,7 +3253,7 @@ export class AppSourceService {
   /** The move was kept on the packages it installed: nothing is owed. A failure leaves an install for the next settle. */
   private async dischargeDeps(cwd: string, why: string) {
     try {
-      await fs.rm(await this.depsRepairFile(cwd), { force: true });
+      await checkoutMove.clearDeps(await this.ownGitDir(cwd));
       this.depsOwed = false;
       this.applyGen += 1;
     } catch (error) {
@@ -3498,51 +3261,33 @@ export class AppSourceService {
     }
   }
 
-  /**
-   * Installs HEAD's packages if they are owed (or always, with `force`); true once none are owed. The record goes only
-   * after an install that succeeded with HEAD unchanged, and only if nothing recorded a newer one meanwhile.
-   */
-  private async repairDeps(cwd: string, why: string, force = false): Promise<boolean> {
-    let owed: DepsRepair | null;
-    try {
-      owed = await this.readDepsRepair(cwd);
-    } catch (error) {
-      this.options.log("app-source.deps-repair-unreadable", { message: errorMessage(error) });
-      if (!force) return false;
-      owed = { at: -1, why: "unreadable record" };
-    }
-    if (!owed && !force) return true;
-    owed ??= { at: -1, why: "nothing recorded" };
-    this.assertLive(`install the packages a put-back owes (${why})`);
-    const head = await git(cwd, ["rev-parse", "HEAD"]);
+  /** Installs HEAD's packages if they are owed; true once none are owed (checkout-move.ts repairDeps). */
+  private async repairDeps(cwd: string, why: string): Promise<boolean> {
     const startedAt = Date.now();
-    try {
-      await this.install(cwd);
-    } catch (error) {
-      this.options.log("app-source.deps-repair-failed", {
-        head: head.slice(0, 12),
-        owedFor: owed.why.slice(0, 200),
+    const result = await checkoutMove
+      .repairDeps(this.gitIn(cwd), await this.ownGitDir(cwd), () => {
+        this.assertLive(`install the packages a put-back owes (${why})`);
+        return this.install(cwd);
+      })
+      .catch((error: unknown): checkoutMove.DepsRepairResult => ({ ok: false, reason: errorMessage(error) }));
+    this.depsOwed = !result.ok;
+    if (result.ok && result.installed) {
+      this.applyGen += 1;
+      this.options.log("app-source.deps-repaired", {
+        head: result.head?.slice(0, 12),
+        owedFor: result.owed?.why.slice(0, 200),
         why,
-        message: errorMessage(error),
+        ms: Date.now() - startedAt,
       });
-      return false;
+    } else if (!result.ok) {
+      this.options.log("app-source.deps-repair-failed", {
+        ...(result.head ? { head: result.head.slice(0, 12) } : {}),
+        ...(result.owed ? { owedFor: result.owed.why.slice(0, 200) } : {}),
+        why,
+        message: result.reason,
+      });
     }
-    if ((await git(cwd, ["rev-parse", "HEAD"])) !== head) {
-      this.options.log("app-source.deps-repair-failed", { head: head.slice(0, 12), why, message: "HEAD moved during the install" });
-      return false;
-    }
-    const now = await this.readDepsRepair(cwd).catch(() => owed);
-    if (now && owed.at !== -1 && now.at !== owed.at) return false;
-    await fs.rm(await this.depsRepairFile(cwd), { force: true });
-    this.depsOwed = false;
-    this.applyGen += 1;
-    this.options.log("app-source.deps-repaired", {
-      head: head.slice(0, 12),
-      owedFor: owed.why.slice(0, 200),
-      why,
-      ms: Date.now() - startedAt,
-    });
-    return true;
+    return result.ok;
   }
 
   /**

@@ -4,6 +4,7 @@
 // subscription APIs automatically bound to the requiring generation's HostGenerationScope.
 
 import * as bridgeIo from "./bridge-io";
+import * as checkoutMove from "./checkout-move";
 import * as hostScope from "./host-scope";
 import * as handover from "./handover";
 import * as kernelFiles from "./kernel-files";
@@ -57,6 +58,7 @@ import type { HostGenerationScope } from "./host-scope";
 
 const BASE_MODULES: Record<string, unknown> = {
   "@stella-kernel/host/kernel/bridge-io": bridgeIo,
+  "@stella-kernel/host/kernel/checkout-move": checkoutMove,
   "@stella-kernel/host/kernel/host-scope": hostScope,
   "@stella-kernel/host/kernel/handover": handover,
   "@stella-kernel/host/kernel/kernel-files": kernelFiles,

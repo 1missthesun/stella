@@ -15,6 +15,7 @@ export const KERNEL_MODULE_REL_PATHS = [
   "host/kernel/platform-vault.ts",
   "host/kernel/kernel-registry.ts",
   "host/kernel/host-swapper.ts",
+  "host/kernel/checkout-move.ts",
   "host/kernel/index.ts",
 
   // Process entry & React reconciler / DOM shell

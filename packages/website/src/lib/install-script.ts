@@ -111,6 +111,16 @@ install_macos() {
     mkdir -p "$apps" || die "could not create $apps."
   fi
 
+  # Another app can be called Stella.app (the Atari 2600 emulator is). Replace
+  # only Stella's own bundle; anything else, or one we can't read, stays put.
+  if [ -e "$apps/Stella.app" ] || [ -L "$apps/Stella.app" ]; then
+    existing="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$apps/Stella.app/Contents/Info.plist" 2>/dev/null)" || existing=""
+    case "$existing" in
+      com.stella.launcher|com.stella.app|com.stella.desktop) ;;
+      *) die "$apps/Stella.app is a different app\${existing:+ ($existing)}; it was left as it is. Move or rename it, then run this again." ;;
+    esac
+  fi
+
   make_tmpdir
   zip="$tmpdir/Stella-macos.zip"
   echo "Downloading Stella for macOS..."

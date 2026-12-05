@@ -260,6 +260,32 @@ export const releaseTimeLabel = (
 
 export const stellaReleases: readonly StellaRelease[] = [
   {
+    date: "2026-12-05",
+    release: 87,
+    at: "2026-12-05T13:08:31.000Z",
+    title: "\"Hey Stella\", and a desktop that opens instantly",
+    summary: "Say \"Hey Stella\" to start talking hands-free, Stella opens on its last screen at once, and you can drop text from any app into a chat.",
+    tags: ["New", "Improvements", "Fixes"],
+    highlights: [
+      "Say \"Hey Stella\" to start talking without touching anything, on Mac, Windows and Linux. In Settings you can make it start dictation instead.",
+      "Stella opens straight onto your last screen and your chat is ready from the first frame, instead of loading in pieces.",
+      "Drag text from any app into a chat and it lands in the message box. A long piece of text becomes an attachment.",
+      "Music has a Start button, a timeline you can scrub, and a library of every song made for you, so you can play any of them again.",
+    ],
+    more: [
+      "Each running task shows one live line about what it's doing, plus a trace of its last few minutes, instead of a checklist.",
+      "Files opens on the files you actually open. Code, logs, archives and programs move to Other files and search.",
+      "Dictation on Windows and Linux starts faster, and its bubble grows smoothly while you talk.",
+      "Views open faster, and big views no longer hit their size limit.",
+      "When Stella changes itself, it tries the change in a draft copy that runs on your own AI before you update.",
+      "Stella asks once before its first automatic Computer cleanup or Memory upkeep.",
+      "File uploads work in your own Chrome when Stella uses it.",
+      "An update that arrives while Stella is minimized keeps it minimized, and one that arrives while it's behind other windows keeps it there.",
+      "Stella uses less memory and power, and hands its graphics memory back after it's been hidden for a while.",
+      "What's New shows each demo under the change it's about.",
+      "The Meet Stella guide that welcomes new users has been redesigned, and you can try Stella right from it.",
+    ],
+  },  {
     date: "2026-12-04",
     release: 86,
     at: "2026-12-04T19:19:50.245Z",

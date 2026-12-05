@@ -481,7 +481,14 @@ export const make = (deps: {
       }
 
       currentSession = session;
-      forkDelayed(0, runnerGate.open);
+      // The runner publishes the model catalog as it starts. Subscribing before it loads means
+      // that catalog always reaches the app, and always before the runner reports ready.
+      forkDelayed(0, () => {
+        void catalog
+          .ensureSubscription()
+          .catch(() => undefined)
+          .finally(runnerGate.open);
+      });
       session.storage.maintenance.start({
         isIdle: () => currentSession === session && !hasSessionWork(),
         attachedClientCount: () => hostBus.attachedClientCount(),

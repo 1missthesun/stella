@@ -1615,13 +1615,26 @@ static char *host_fetch_published(const SkHost *h) { return fetch_published(); }
 static void host_note_returned_from(const SkHost *h, const char *head) { note_returned_from(head); }
 static void host_forget_deps(const SkHost *h) { forget_deps(); }
 static char *host_iso_now(const SkHost *h) { return iso_now(); }
+static int return_to_known_good(int automatic);
+static int has_known_good(void);
+static int host_has_known_good(const SkHost *h) { return has_known_good(); }
+static int host_go_back(const SkHost *h, int automatic) { return return_to_known_good(automatic); }
+static int host_append(const SkHost *h, const char *path, const char *data, size_t len) {
+    FILE *f = fopen(path, "a");
+    if (!f) return -1;
+    fwrite(data, 1, len, f);
+    fclose(f);
+    return 0;
+}
 
 static const SkHost *host(void) {
     static SkHost h = {NULL, SK_HOST_LINUX, NULL, '/', 0, host_git, host_sign, host_verify, host_log, host_progress,
                        host_fail, host_error, host_read, host_write, host_remove, host_remove_dir, host_file_kind,
                        host_copy, host_now_ms, NULL, PUBLISHED_REF, host_fetch_published, NULL,
-                       host_note_returned_from, host_forget_deps, host_iso_now};
+                       host_note_returned_from, host_forget_deps, host_iso_now, NULL, host_has_known_good,
+                       host_go_back, NULL, host_append};
     h.app = P.app;
+    h.root = P.root;
     h.pid = (long)getpid();
     return &h;
 }
@@ -5424,55 +5437,6 @@ static int reinstall(void) {
     return 0;
 }
 
-static int git_succeeds(const char *const *args) {
-    CmdResult r;
-    int ok;
-    if (git_raw(args, P.app, NULL, &r) != 0) return 0;
-    ok = r.code == 0;
-    cmd_free(&r);
-    return ok;
-}
-
-static int is_ancestor(const char *ancestor, const char *of) {
-    return git_succeeds((const char *const[]){"merge-base", "--is-ancestor", ancestor, of, NULL});
-}
-
-/* The commit a ref names, or NULL when there is none. */
-static char *ref_commit(const char *ref) {
-    CmdResult r;
-    char *spec = xasprintf("%s^{commit}", ref), *out = NULL;
-    if (git_raw((const char *const[]){"rev-parse", "--verify", "--quiet", spec, NULL}, P.app, NULL, &r) == 0) {
-        if (r.code == 0) out = trimmed(r.out);
-        cmd_free(&r);
-    }
-    free(spec);
-    if (out && !*out) { free(out); out = NULL; }
-    return out;
-}
-
-/* A merge of two commits as a tree when it is clean, else NULL. With base, the
- * changes from base to theirs go onto ours. */
-static char *clean_merge_tree(const char *base, const char *ours, const char *theirs) {
-    CmdResult r;
-    char *tree = NULL, *nl;
-    /* Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) or merge.default
-     * stays out, as in Stella's merges (BUILTIN_MERGE_CONFIG in node-shared/app-source/git.ts). */
-    int rc = base ? git_raw((const char *const[]){"-c", "core.attributesFile=/dev/null", "-c", "merge.default=text",
-                                                  "merge-tree", "--write-tree", "--merge-base", base, ours, theirs, NULL},
-                            P.app, NULL, &r)
-                  : git_raw((const char *const[]){"-c", "core.attributesFile=/dev/null", "-c", "merge.default=text",
-                                                  "merge-tree", "--write-tree", ours, theirs, NULL},
-                            P.app, NULL, &r);
-    if (rc != 0) return NULL;
-    if (r.code == 0) {
-        tree = trimmed(r.out);
-        if ((nl = strchr(tree, '\n'))) *nl = 0;
-        if (!*tree) { free(tree); tree = NULL; }
-    }
-    cmd_free(&r);
-    return tree;
-}
-
 /* Fetches the version of Stella published now into PUBLISHED_REF and returns it. */
 static char *fetch_published(void) {
     char *out;
@@ -5507,31 +5471,6 @@ static char *fetch_published(void) {
     return GIT("rev-parse", "--verify", PUBLISHED_REF "^{commit}");
 }
 
-/* HEAD moved onto `onto`: a fast-forward when HEAD has nothing of its own, else
- * a clean merge commit. NULL when they don't merge cleanly. */
-static char *onto_published(const char *head, const char *onto) {
-    char *tree, *subject, *commit;
-    if (is_ancestor(head, onto)) return xstrdup(onto);
-    if (!(tree = clean_merge_tree(NULL, head, onto))) return NULL;
-    subject = xasprintf("Merge the published Stella update %.12s", onto);
-    commit = git_run((const char *const[]){"commit-tree", tree, "-p", head, "-p", onto, "-m", subject, NULL}, P.app,
-                     IDENTITY_ENV);
-    free(subject);
-    free(tree);
-    return commit;
-}
-
-static int checkout_clean(void) {
-    StrList dirty = {0};
-    int clean;
-    if (changed_files(&dirty) != 0) return 0;
-    clean = dirty.count == 0;
-    sl_free(&dirty);
-    return clean;
-}
-
-static int advance_head(const char *to) { return sk_advance_head(host(), to); }
-
 /* Stella didn't start: onto a newer published version when there is one (source_keeper.h). */
 static int pull_forward_after_failure(void) {
     char *git_dir;
@@ -5544,7 +5483,6 @@ static int pull_forward_after_failure(void) {
     return sk_pull_forward_after_failure(host());
 }
 
-static char *pinned_engine(const char *rev);
 static void take_published_engine_version(void);
 
 /* What an old launcher's return commit took out comes back once a newer version is published
@@ -8094,7 +8032,6 @@ out:
     return why;
 }
 
-/* The stella-engine version a commit's launcher.json pins, or NULL. */
 /* The last working version would start without the connection: it isn't the version here, and the
  * stella-engine it pins is already downloaded. */
 static int known_good_starts_offline(void) {
@@ -8103,7 +8040,7 @@ static int known_good_starts_offline(void) {
     if (!g_git || !has_known_good()) return 0;
     known = GIT("rev-parse", KNOWN_GOOD_REF "^{tree}");
     head = GIT("rev-parse", "HEAD^{tree}");
-    if (known && head && strcmp(known, head) != 0 && (version = pinned_engine(KNOWN_GOOD_REF))) {
+    if (known && head && strcmp(known, head) != 0 && (version = sk_pinned_engine(host(), KNOWN_GOOD_REF))) {
         char *bin = xasprintf("%s/stella-engine-%s/stella-engine", P.runtimes, version);
         ok = is_executable(bin);
         free(bin);
@@ -8114,126 +8051,28 @@ static int known_good_starts_offline(void) {
     return ok;
 }
 
-static char *pinned_engine(const char *rev) {
-    char *spec = xasprintf("%s:packages/desktop/launcher.json", rev), *text = GIT("show", spec), *version = NULL;
-    mj_value *json = text ? mj_parse(text, strlen(text)) : NULL;
-    const char *v = mj_get_string(mj_get(json, "stellaEngine"), "version");
-    if (v) version = xstrdup(v);
-    mj_free(json);
-    free(text);
-    free(spec);
-    return version;
-}
-
-/* A version from before Stella pinned a stella-engine (Electron only) moves on
- * through its own Electron-era update code, and on some computers that never
- * applies a version that pins one: those installs sat on the last Electron
- * version for days while their launcher kept updating. At start, when HEAD pins
- * no engine and the published version does, move to it the way a failed start
- * does (pull_forward_after_failure). If it can't start, the engine fallback
- * brings this version back, and the version Stella went back from isn't taken
- * again (RETURNED_FROM_REF). */
+/* At start, a version that pins no stella-engine moves onto a published one that does
+ * (source_keeper.h). */
 static void take_published_engine_version(void) {
-    char *head_engine = NULL, *head = NULL, *tip = NULL, *tip_engine = NULL, *fled = NULL, *to = NULL, *git_dir;
+    char *git_dir;
     int has_git;
     if (!g_git || !g_signer || O.engine || O.engine_bin) return;
     git_dir = xasprintf("%s/.git", P.app);
     has_git = file_exists(git_dir);
     free(git_dir);
-    if (!has_git || (head_engine = pinned_engine("HEAD"))) goto out;
-    if (!checkout_clean()) {
-        LOG("engine-version: this version pins no engine, but the checkout has uncommitted changes; not moving it");
-        goto out;
-    }
-    if (!(head = GIT("rev-parse", "HEAD"))) goto out;
-    if (!(tip = fetch_published())) {
-        LOG("engine-version: couldn't check the published version: %s", last_error());
-        goto out;
-    }
-    if (is_ancestor(tip, head) || !(tip_engine = pinned_engine(tip))) goto out;
-    if ((fled = ref_commit(RETURNED_FROM_REF)) && is_ancestor(tip, fled)) {
-        LOG("engine-version: the published %.12s is the version Stella went back from; not taking it again", tip);
-        goto out;
-    }
-    if (!(to = onto_published(head, tip))) {
-        LOG("engine-version: %.12s and the published %.12s don't merge cleanly; leaving it", head, tip);
-        goto out;
-    }
-    progress_show("Updating Stella…", 0.30, 0.40);
-    if (advance_head(to) != 0) {
-        LOG("engine-version: moving to %.12s failed: %s", to, last_error());
-        goto out;
-    }
-    LOG("engine-version: this version pins no engine and the published %.12s pins %s; moved %.12s to %.12s", tip,
-        tip_engine, head, to);
-out:
-    free(head_engine);
-    free(head);
-    free(tip);
-    free(tip_engine);
-    free(fled);
-    free(to);
+    if (has_git) sk_take_published_engine_version(host());
 }
 
-/* A start that failed (Stella stopped before it was ready, reported a failure,
- * or crashed twice right after) heals without asking: the recovery window
- * would leave the person with no Stella until they find the button, and a
- * version that can't start can't update itself. In order:
- *  1. back to the last working version (refs/stella/known-good), with this
- *     install's own changes since then on top when they apply again onto it;
- *  2. back to the last working version without those own changes when they
- *     didn't apply again (they stay under RETURNED_FROM_REF).
- * Once per broken version: <root>/engine-fallback lists the trees already
- * left ("<tree> <engine|electron>"), so a version taken again and failing again goes on to the next
- * step, then to a newer published version, then to the window. 1 when
- * something changed and Stella should start again. */
+/* A start that failed heals without asking (source_keeper.h): 1 when something changed and Stella
+ * should start again. */
 static int recover_start_failure(const char *ran_engine) {
-    char *head_tree = NULL, *known_tree = NULL, *list_path = NULL, *list = NULL, *git_dir;
-    SkRecoverStep step;
-    int rc, kg;
+    char *git_dir;
+    int has_git;
     if (!g_git) return 0;
     git_dir = xasprintf("%s/.git", P.app);
-    rc = file_exists(git_dir);
+    has_git = file_exists(git_dir);
     free(git_dir);
-    if (!rc || !(head_tree = GIT("rev-parse", "HEAD^{tree}"))) return 0;
-    list_path = xasprintf("%s/" SK_FALLBACK_FILE, P.root);
-    list = read_file(list_path, NULL);
-    kg = has_known_good();
-    if (kg) known_tree = GIT("rev-parse", KNOWN_GOOD_REF "^{tree}");
-    step = sk_recover_first(kg, head_tree, known_tree, list);
-    if (step == SK_RECOVER_RETURN_WITH_OWN) {
-        char *known_engine = pinned_engine(KNOWN_GOOD_REF);
-        LOG("recovery: this version (tree %.12s, %s %s) could not start; going back to the last working version "
-            "(tree %.12s, engine %s)",
-            head_tree, ran_engine ? "stella-engine" : "on", ran_engine ? ran_engine : "Electron", known_tree,
-            known_engine ? known_engine : "Electron");
-        free(known_engine);
-    }
-    while (step == SK_RECOVER_RETURN_WITH_OWN || step == SK_RECOVER_RETURN_WITHOUT_OWN) {
-        int automatic = step == SK_RECOVER_RETURN_WITH_OWN;
-        if (!automatic)
-            LOG("recovery: going back to the last working version without this install's own changes since it; they "
-                "stay under %s",
-                RETURNED_FROM_REF);
-        progress_show("Restoring the last working version…", 0, 0.30);
-        rc = return_to_known_good(automatic);
-        if (rc < 0) LOG("recovery: going back failed: %s", last_error());
-        step = sk_recover_next(step, rc);
-    }
-    if (step == SK_RECOVER_RESTART) {
-        char *line = sk_fallback_line(head_tree, ran_engine);
-        FILE *f = fopen(list_path, "a");
-        if (f) {
-            fputs(line, f);
-            fclose(f);
-        }
-        free(line);
-    }
-    free(list);
-    free(list_path);
-    free(known_tree);
-    free(head_tree);
-    return step == SK_RECOVER_RESTART;
+    return has_git && sk_recover_start_failure(host(), ran_engine);
 }
 
 static int launcher_run(void) {

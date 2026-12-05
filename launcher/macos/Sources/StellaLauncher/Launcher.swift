@@ -1822,50 +1822,23 @@ final class Launcher {
         return nil
     }
 
-    /// The stella-engine version a commit's launcher.json pins, or nil.
-    /// A version from before Stella pinned a stella-engine (Electron only) moves on through its
-    /// own Electron-era update code, and on some computers that never applies a version that pins
-    /// one: those installs sat on the last Electron version for days while their launcher kept
-    /// updating. At start, when HEAD pins no engine and the published version does, move to it the
-    /// way a failed start does (pullForwardAfterFailure). If it can't start, the engine fallback
-    /// brings this version back, and the version Stella went back from isn't taken again.
+    /// At start, a version that pins no stella-engine moves onto a published one that does
+    /// (source_keeper.h).
     private func takePublishedEngineVersion(git: GitTool, signer: TreeSigner) {
-        let app = paths.app
         guard options.engine == nil, options.engineBin == nil,
-              FileManager.default.fileExists(atPath: app.appendingPathComponent(".git").path),
-              pinnedEngine(git, "HEAD") == nil else { return }
-        do {
-            guard try signer.changedFiles(git: git, app: app).isEmpty else {
-                log("engine-version: this version pins no engine, but the checkout has uncommitted changes; not moving it")
-                return
-            }
-            let head = try git.run(["rev-parse", "HEAD"], cwd: app)
-            let tip = try fetchPublished(git)
-            if isAncestor(git, tip, of: head) { return }
-            guard let tipEngine = pinnedEngine(git, tip) else { return }
-            if let fled = refCommit(git, Launcher.returnedFromRef), isAncestor(git, tip, of: fled) {
-                log("engine-version: the published \(tip.prefix(12)) is the version Stella went back from; not taking it again")
-                return
-            }
-            guard let to = try ontoPublished(git, head: head, onto: tip) else {
-                log("engine-version: \(head.prefix(12)) and the published \(tip.prefix(12)) don't merge cleanly; leaving it")
-                return
-            }
-            status("Updating Stella…")
-            try InterruptedMove.advance(git: git, signer: signer, app: app, to: to)
-            log("engine-version: this version pins no engine and the published \(tip.prefix(12)) pins \(tipEngine); moved \(head.prefix(12)) to \(to.prefix(12))")
-        } catch {
-            log("engine-version: couldn't move to the published version: \(error)")
-        }
+              FileManager.default.fileExists(atPath: paths.app.appendingPathComponent(".git").path) else { return }
+        sharedHost(git, signer).call { sk_take_published_engine_version($0) }
     }
 
     /// The last working version would start without the connection: it isn't the version here, and
     /// the stella-engine it pins is already downloaded.
     private func knownGoodStartsOffline() -> Bool {
-        guard let git, hasKnownGood(),
+        guard let git, let signer, hasKnownGood(),
               let known = try? git.run(["rev-parse", "\(Launcher.knownGoodRef)^{tree}"], cwd: paths.app),
               let head = try? git.run(["rev-parse", "HEAD^{tree}"], cwd: paths.app), known != head,
-              let version = pinnedEngine(git, Launcher.knownGoodRef) else { return false }
+              let pinned = sharedHost(git, signer).call({ sk_pinned_engine($0, Launcher.knownGoodRef) }) else { return false }
+        let version = String(cString: pinned)
+        free(pinned)
         // The folder is made before the download lands: the engine itself has to be in it (a plain
         // binary, or the signed app the macOS build comes as).
         let fm = FileManager.default, dir = paths.runtimes.appendingPathComponent("stella-engine-\(version)")
@@ -1874,64 +1847,13 @@ final class Launcher {
         return apps.contains { fm.isExecutableFile(atPath: dir.appendingPathComponent("\($0)/Contents/MacOS/stella-engine").path) }
     }
 
-    private func pinnedEngine(_ git: GitTool, _ rev: String) -> String? {
-        guard let text = try? git.run(["show", "\(rev):packages/desktop/launcher.json"], cwd: paths.app),
-              let json = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
-              let engine = json["stellaEngine"] as? [String: Any]
-        else { return nil }
-        return engine["version"] as? String
-    }
-
-    /// A start that failed (Stella stopped before it was ready, reported a failure, or crashed
-    /// twice right after) heals without asking: the recovery window would leave the person with
-    /// no Stella until they find the button, and a version that can't start can't update itself.
-    /// In order:
-    ///  1. back to the last working version (refs/stella/known-good), with this install's own
-    ///     changes since then on top when they apply again onto it;
-    ///  2. back to the last working version without those own changes when they didn't apply
-    ///     again (they stay under returnedFromRef).
-    /// Once per broken version: <root>/engine-fallback lists the trees already left
-    /// ("<tree> <engine|electron>"), so a version
-    /// taken again and failing again goes on to the next step, then to a newer published
-    /// version, then to the window. True when something changed and Stella should start again.
+    /// A start that failed heals without asking (source_keeper.h). True when something changed and
+    /// Stella should start again.
     private func recoverStartFailure() -> Bool {
-        let ran = engine?.version
         guard FileManager.default.fileExists(atPath: paths.app.appendingPathComponent(".git").path),
-              let (git, _) = try? tools(),
-              let headTree = try? git.run(["rev-parse", "HEAD^{tree}"], cwd: paths.app) else { return false }
-        let list = paths.root.appendingPathComponent(SK_FALLBACK_FILE)
-        let known = hasKnownGood()
-        let knownTree = known ? (try? git.run(["rev-parse", "\(Launcher.knownGoodRef)^{tree}"], cwd: paths.app)) : nil
-        var step = sk_recover_first(known ? 1 : 0, headTree, knownTree, try? String(contentsOf: list, encoding: .utf8))
-        if step == SK_RECOVER_RETURN_WITH_OWN {
-            let knownEngine = pinnedEngine(git, Launcher.knownGoodRef)
-            log("recovery: this version (tree \(headTree.prefix(12)), \(ran.map { "stella-engine \($0)" } ?? "on Electron")) could not start; going back to the last working version (tree \((knownTree ?? "").prefix(12)), engine \(knownEngine ?? "Electron"))")
-        }
-        while step == SK_RECOVER_RETURN_WITH_OWN || step == SK_RECOVER_RETURN_WITHOUT_OWN {
-            let automatic = step == SK_RECOVER_RETURN_WITH_OWN
-            if !automatic {
-                log("recovery: going back to the last working version without this install's own changes since it; they stay under \(Launcher.returnedFromRef)")
-            }
-            ui.update {
-                $0.phase = .starting
-                $0.status = "Restoring the last working version…"
-                $0.progress = 0
-                $0.progressTo = 0.30
-            }
-            var rc: Int32
-            do {
-                rc = try returnToKnownGood(automatic: automatic) ? 0 : 1
-            } catch {
-                log("recovery: going back failed: \(error)")
-                rc = -1
-            }
-            step = sk_recover_next(step, rc)
-        }
-        guard step == SK_RECOVER_RESTART, let line = sk_fallback_line(headTree, ran) else { return false }
-        defer { free(line) }
-        let left = (try? String(contentsOf: list, encoding: .utf8)) ?? ""
-        try? (left + String(cString: line)).write(to: list, atomically: true, encoding: .utf8)
-        return true
+              let (git, signer) = try? tools() else { return false }
+        let ran = engine?.version
+        return sharedHost(git, signer).call { sk_recover_start_failure($0, ran) } == 1
     }
 
     /// How the start Stella goes back from ended (setupStartup of the last supervised run), beside returnedFromRef:
@@ -1954,6 +1876,17 @@ final class Launcher {
         host.fetchPublished = { try self.fetchPublished(git) }
         host.noteReturnedFrom = { head in self.noteReturnedFrom(git, head: head) }
         host.forgetDeps = { self.state.forgetDeps(self.paths) }
+        host.root = paths.root
+        host.hasKnownGood = { self.hasKnownGood() }
+        host.goBack = { automatic in try self.returnToKnownGood(automatic: automatic) }
+        host.restoring = { text, from, to in
+            self.ui.update {
+                $0.phase = .starting
+                $0.status = text
+                $0.progress = from
+                $0.progressTo = to
+            }
+        }
         return host
     }
 
@@ -1970,10 +1903,6 @@ final class Launcher {
         let rc = host.call { sk_return_to_known_good($0, automatic ? 1 : 0) }
         if rc < 0 { throw LauncherError(host.error) }
         return rc == 0
-    }
-
-    private func isAncestor(_ git: GitTool, _ ancestor: String, of commit: String) -> Bool {
-        (try? git.raw(["merge-base", "--is-ancestor", ancestor, commit], cwd: paths.app).code) == 0
     }
 
     /// The commit a ref names, or nil when there is none.
@@ -2004,20 +1933,6 @@ final class Launcher {
         }
     }
 
-    /// A merge of two commits as a tree when it is clean, else nil. With a base, the changes
-    /// from base to theirs go onto ours.
-    private func cleanMergeTree(_ git: GitTool, base: String?, ours: String, theirs: String) -> String? {
-        // Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) or merge.default
-        // stays out, as in Stella's merges (BUILTIN_MERGE_CONFIG in node-shared/app-source/git.ts).
-        var args = ["-c", "core.attributesFile=/dev/null", "-c", "merge.default=text", "merge-tree", "--write-tree"]
-        if let base { args += ["--merge-base", base] }
-        args += [ours, theirs]
-        guard let result = try? git.raw(args, cwd: paths.app), result.code == 0,
-              let tree = result.stdout.split(separator: "\n").first.map({ $0.trimmingCharacters(in: .whitespaces) }),
-              !tree.isEmpty else { return nil }
-        return tree
-    }
-
     /// The version of Stella published now, fetched into the upstream branch's remote ref.
     private func fetchPublished(_ git: GitTool) throws -> String {
         let app = paths.app
@@ -2039,16 +1954,6 @@ final class Launcher {
                 ]) }
         }
         return try git.run(["rev-parse", "--verify", "\(upstream)^{commit}"], cwd: app)
-    }
-
-    /// HEAD moved onto `onto`: a fast-forward when HEAD has nothing of its own, else a clean
-    /// merge commit. nil when they don't merge cleanly.
-    private func ontoPublished(_ git: GitTool, head: String, onto: String) throws -> String? {
-        if isAncestor(git, head, of: onto) { return onto }
-        guard let tree = cleanMergeTree(git, base: nil, ours: head, theirs: onto) else { return nil }
-        return try git.run(
-            ["commit-tree", tree, "-p", head, "-p", onto, "-m", "Merge the published Stella update \(onto.prefix(12))"],
-            cwd: paths.app, extraEnv: GitTool.identityEnv)
     }
 
     /// Stella didn't start: onto a newer published version when there is one (source_keeper.h).

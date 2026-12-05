@@ -14,10 +14,23 @@ final class SharedHost {
     var fetchPublished: (() throws -> String)?
     var noteReturnedFrom: ((String) -> Void)?
     var forgetDeps: (() -> Void)?
+    /// For a start that failed: the install root, whether the last working version exists, back to
+    /// it as this launcher goes, and the restoring status shown.
+    var root: URL? {
+        didSet {
+            free(rootPath)
+            rootPath = root.map { strdup($0.path)! }
+            raw.pointee.root = UnsafePointer(rootPath)
+        }
+    }
+    var hasKnownGood: (() -> Bool)?
+    var goBack: ((Bool) throws -> Bool)?
+    var restoring: ((String, Double, Double) -> Void)?
+    private var rootPath: UnsafeMutablePointer<CChar>?
     var error = ""
     private let appPath: UnsafeMutablePointer<CChar>
     private let publishedRef: UnsafeMutablePointer<CChar>
-    let raw: UnsafeMutablePointer<SkHost>
+    private let raw: UnsafeMutablePointer<SkHost>
 
     init(git: GitTool, signer: TreeSigner, app: URL) {
         self.git = git
@@ -124,12 +137,25 @@ final class SharedHost {
         raw.pointee.note_returned_from = { h, head in SharedHost.of(h).noteReturnedFrom?(String(cString: head!)) }
         raw.pointee.forget_deps = { h in SharedHost.of(h).forgetDeps?() }
         raw.pointee.iso_now = { _ in strdup(ISO8601DateFormatter().string(from: Date())) }
+        raw.pointee.has_known_good = { h in SharedHost.of(h).hasKnownGood?() == true ? 1 : 0 }
+        raw.pointee.go_back = { h, automatic in
+            let host = SharedHost.of(h)
+            do {
+                guard let goBack = host.goBack else { throw LauncherError("nothing to go back with") }
+                return try goBack(automatic != 0) ? 0 : 1
+            } catch {
+                host.error = "\(error)"
+                return -1
+            }
+        }
+        raw.pointee.restoring = { h, status, from, to in SharedHost.of(h).restoring?(String(cString: status!), from, to) }
     }
 
     deinit {
         free(errorBuffer)
         free(appPath)
         free(publishedRef)
+        free(rootPath)
         raw.deinitialize(count: 1)
         raw.deallocate()
     }

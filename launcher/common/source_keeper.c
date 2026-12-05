@@ -1095,15 +1095,48 @@ static int sk_onto_published(const SkHost *h, const char *head, const char *onto
     return *to || h->kind == SK_HOST_LINUX ? 0 : -1;
 }
 
-int sk_pull_forward_after_failure(const SkHost *h) {
-    char *head = NULL, *tip = NULL, *fled = NULL, *to = NULL, **dirty;
+/* The stella-engine version a commit's launcher.json pins (malloc'd), or NULL. Windows reads HEAD's
+ * from the checkout itself, which was just found clean. */
+char *sk_pinned_engine(const SkHost *h, const char *rev) {
+    char *text = NULL, *spec, *version = NULL;
+    size_t len = 0;
+    mj_value *json;
+    const char *v;
+    if (h->kind == SK_HOST_WINDOWS && !strcmp(rev, "HEAD")) {
+        char *path = sk_fmt("%s\\packages\\desktop\\launcher.json", h->app);
+        text = h->read_file(h, path, &len);
+        free(path);
+    }
+    if (!text) {
+        spec = sk_fmt("%s:packages/desktop/launcher.json", rev);
+        text = SK_GIT(h, "show", spec);
+        free(spec);
+        if (text) len = strlen(text);
+    }
+    if (!text) return NULL;
+    json = mj_parse(text, len);
+    if ((v = mj_get_string(mj_get(json, "stellaEngine"), "version"))) version = sk_strdup(v);
+    mj_free(json);
+    free(text);
+    return version;
+}
+
+/* Onto the published version: after a start that failed (pull-forward, "start-failure"), or at
+ * start when HEAD pins no engine and the published version does (engine-version). 1 when HEAD moved. */
+static int sk_move_to_published(const SkHost *h, int engine) {
+    const char *step = engine ? "engine-version" : "start-failure";
+    char *head = NULL, *tip = NULL, *fled = NULL, *to = NULL, *head_engine = NULL, *tip_engine = NULL, **dirty;
     int on_linux = h->kind == SK_HOST_LINUX, moved = 0, n, a;
+    if (engine && (head_engine = sk_pinned_engine(h, "HEAD"))) goto out;
     /* Linux reads a status that can't be had as changes. */
     if ((n = sk_changed_files(h, &dirty)) < 0 && !on_linux) goto failed;
     sk_lines_free(dirty, n < 0 ? 0 : n);
     if (n != 0) {
-        sk_logf(h, "start-failure: the checkout has uncommitted changes; not moving it");
-        return 0;
+        if (engine)
+            sk_logf(h, "engine-version: this version pins no engine, but the checkout has uncommitted changes; not moving it");
+        else
+            sk_logf(h, "start-failure: the checkout has uncommitted changes; not moving it");
+        goto out;
     }
     if (!(head = SK_GIT(h, "rev-parse", "HEAD"))) {
         if (on_linux) goto out;
@@ -1111,39 +1144,52 @@ int sk_pull_forward_after_failure(const SkHost *h) {
     }
     if (!(tip = h->fetch_published(h))) {
         if (!on_linux) goto failed;
-        sk_logf(h, "start-failure: couldn't check for a newer version: %s", sk_err(h));
+        if (engine)
+            sk_logf(h, "engine-version: couldn't check the published version: %s", sk_err(h));
+        else
+            sk_logf(h, "start-failure: couldn't check for a newer version: %s", sk_err(h));
         goto out;
     }
     if ((a = sk_is_ancestor(h, tip, head)) < 0) goto failed;
     if (a) {
-        sk_logf(h, "start-failure: nothing newer is published (published %.12s, here %.12s)", tip, head);
+        if (!engine) sk_logf(h, "start-failure: nothing newer is published (published %.12s, here %.12s)", tip, head);
         goto out;
     }
+    if (engine && !(tip_engine = sk_pinned_engine(h, tip))) goto out;
     if (sk_ref_commit(h, SK_RETURNED_FROM_REF, &fled) < 0) goto failed;
     if (fled) {
         if ((a = sk_is_ancestor(h, tip, fled)) < 0) goto failed;
         if (a) {
-            sk_logf(h, "start-failure: the published %.12s is the version Stella went back from; not taking it again", tip);
+            sk_logf(h, "%s: the published %.12s is the version Stella went back from; not taking it again", step, tip);
             goto out;
         }
     }
     if (sk_onto_published(h, head, tip, &to) < 0) goto failed;
     if (!to) {
-        sk_logf(h, "start-failure: %.12s and the published %.12s don't merge cleanly; leaving it", head, tip);
+        sk_logf(h, "%s: %.12s and the published %.12s don't merge cleanly; leaving it", step, head, tip);
         goto out;
     }
     h->progress(h, "Updating Stella…", 0.30, 0.40);
     if (sk_advance_head(h, to) != 0) {
         if (!on_linux) goto failed;
-        sk_logf(h, "start-failure: moving to %.12s failed: %s", to, sk_err(h));
+        sk_logf(h, "%s: moving to %.12s failed: %s", step, to, sk_err(h));
         goto out;
     }
-    sk_logf(h, "start-failure: moved %.12s to %.12s (published %.12s); starting that", head, to, tip);
+    if (engine)
+        sk_logf(h, "engine-version: this version pins no engine and the published %.12s pins %s; moved %.12s to %.12s", tip,
+                tip_engine, head, to);
+    else
+        sk_logf(h, "start-failure: moved %.12s to %.12s (published %.12s); starting that", head, to, tip);
     moved = 1;
     goto out;
 failed:
-    sk_logf(h, "start-failure: couldn't move to a newer version: %s", sk_err(h));
+    if (engine)
+        sk_logf(h, "engine-version: couldn't move to the published version: %s", sk_err(h));
+    else
+        sk_logf(h, "start-failure: couldn't move to a newer version: %s", sk_err(h));
 out:
+    free(head_engine);
+    free(tip_engine);
     free(head);
     free(tip);
     free(fled);
@@ -1151,6 +1197,9 @@ out:
     return moved;
 }
 
+int sk_pull_forward_after_failure(const SkHost *h) { return sk_move_to_published(h, 0); }
+
+void sk_take_published_engine_version(const SkHost *h) { sk_move_to_published(h, 1); }
 /* The next non-empty piece of *rest split at sep (cut in place), or NULL: strtok_r, which C99 and
  * mingw don't promise. */
 static char *sk_token(char **rest, char sep) {
@@ -1468,4 +1517,61 @@ out:
     free(head_tree);
     free(made);
     return rc;
+}
+/* ---- A start that failed (step c) ---- */
+
+int sk_recover_start_failure(const SkHost *h, const char *ran_engine) {
+    char *head_tree, *known_tree = NULL, *list_path, *list, *known_engine, *line;
+    SkRecoverStep step;
+    int kg, rc;
+    size_t len = 0;
+    if (!(head_tree = SK_GIT(h, "rev-parse", "HEAD^{tree}"))) return 0;
+    list_path = sk_fmt("%s%c%s", h->root, h->sep, SK_FALLBACK_FILE);
+    list = h->read_file(h, list_path, &len);
+    kg = h->has_known_good(h);
+    if (kg && !(known_tree = SK_GIT(h, "rev-parse", SK_KNOWN_GOOD_REF "^{tree}")) && h->kind == SK_HOST_WINDOWS) {
+        sk_logf(h, "recovery: going back failed: %s", sk_err(h));
+        step = SK_RECOVER_NOTHING;
+        goto out;
+    }
+    step = sk_recover_first(kg, head_tree, known_tree, list);
+    if (step == SK_RECOVER_RETURN_WITH_OWN) {
+        known_engine = sk_pinned_engine(h, SK_KNOWN_GOOD_REF);
+        sk_logf(h,
+                "recovery: this version (tree %.12s, %s %s) could not start; going back to the last working version "
+                "(tree %.12s, engine %s)",
+                head_tree, ran_engine ? "stella-engine" : "on", ran_engine ? ran_engine : "Electron",
+                known_tree ? known_tree : "", known_engine ? known_engine : "Electron");
+        free(known_engine);
+    }
+    while (step == SK_RECOVER_RETURN_WITH_OWN || step == SK_RECOVER_RETURN_WITHOUT_OWN) {
+        int automatic = step == SK_RECOVER_RETURN_WITH_OWN;
+        if (!automatic)
+            sk_logf(h,
+                    "recovery: going back to the last working version without this install's own changes since it; "
+                    "they stay under %s",
+                    SK_RETURNED_FROM_REF);
+        (h->restoring ? h->restoring : h->progress)(h, "Restoring the last working version…", 0, 0.30);
+        if ((rc = h->go_back(h, automatic)) < 0) sk_logf(h, "recovery: going back failed: %s", sk_err(h));
+        step = sk_recover_next(step, rc);
+    }
+    if (step == SK_RECOVER_RESTART) {
+        /* Best effort: Linux adds the line, the others write the list again whole. */
+        line = sk_fallback_line(head_tree, ran_engine);
+        if (h->append_file) {
+            h->append_file(h, list_path, line, strlen(line));
+        } else {
+            char *now = h->read_file(h, list_path, &len), *whole = sk_fmt("%s%s", now ? now : "", line);
+            h->write_file(h, list_path, whole, strlen(whole));
+            free(now);
+            free(whole);
+        }
+        free(line);
+    }
+out:
+    free(list);
+    free(list_path);
+    free(known_tree);
+    free(head_tree);
+    return step == SK_RECOVER_RESTART;
 }

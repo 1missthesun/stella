@@ -176,6 +176,15 @@ struct SkHost {
     void (*note_returned_from)(const SkHost *h, const char *head);
     void (*forget_deps)(const SkHost *h);
     char *(*iso_now)(const SkHost *h);
+    /* For a start that failed. The install root (engine-fallback's folder); whether
+     * SK_KNOWN_GOOD_REF exists; back to it as this launcher goes (a reinstall when it doesn't
+     * exist: 0 went back, 1 not automatically, -1 after fail); optional: the restoring status shown
+     * (else progress), and a line added to a file (else the file is written again whole). */
+    const char *root;
+    int (*has_known_good)(const SkHost *h);
+    int (*go_back)(const SkHost *h, int automatic);
+    void (*restoring)(const SkHost *h, const char *status, double from, double to);
+    int (*append_file)(const SkHost *h, const char *path, const char *data, size_t len);
 };
 
 /* HEAD signed with the install key once the checkout is clean (and HEAD is `expected`, unless NULL
@@ -206,6 +215,14 @@ int sk_heal_returned_version(const SkHost *h);
 /* Back to SK_KNOWN_GOOD_REF (it exists), this install's own changes on top. Automatic: not when
  * they wouldn't come along (1). 0 when it went back, -1 when a step failed. */
 int sk_return_to_known_good(const SkHost *h, int automatic);
+/* The stella-engine version rev's packages/desktop/launcher.json pins (malloc'd), or NULL for none. */
+char *sk_pinned_engine(const SkHost *h, const char *rev);
+/* At start: onto the published version when HEAD pins no stella-engine and it pins one. */
+void sk_take_published_engine_version(const SkHost *h);
+/* A start that failed heals without asking (sk_recover_first, sk_recover_next), the tree left noted
+ * in engine-fallback: 1 when something changed and Stella should start again. ran_engine: the
+ * stella-engine version that ran, NULL for Electron. */
+int sk_recover_start_failure(const SkHost *h, const char *ran_engine);
 #ifdef __cplusplus
 }
 #endif

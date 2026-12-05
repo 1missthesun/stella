@@ -48,7 +48,6 @@
 #include <memory>
 #include <future>
 #include <mutex>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -99,8 +98,6 @@ static const char *kRuneUpstreamBranch = "rune";
 static const wchar_t *kUpstreamBranchEnv = L"STELLA_LAUNCHER_UPSTREAM_BRANCH";
 static const char *kUpstreamRemoteName = "stella-upstream";
 static const char *kKnownGoodRef = "refs/stella/known-good";
-// What going back to the last working version left (the version that broke).
-static const char *kReturnedFromRef = "refs/stella/returned-from";
 static const char *kNotesRef = "stella-signed";
 static const DWORD kRelaunchExitCode = 75;
 static const size_t kOutputLines = 40;
@@ -4036,7 +4033,7 @@ static bool electronForced();
 // this computer keeps main, whose last version still runs on Electron, so no update leaves it on a
 // version that can't start here. A source already without Electron keeps rune: main has nothing
 // newer for it. A rune version that can't start here goes back to the last working version and is
-// kept out by kReturnedFromRef until a newer one is published.
+// kept out by SK_RETURNED_FROM_REF until a newer one is published.
 static bool followsRune() {
     if (sourceIsRuneOnly()) return true;
     if (electronForced()) return false;
@@ -5372,6 +5369,22 @@ static int hostRefFast(const SkHost *, const char *ref, char **commit) {
 static void hostNoteReturnedFrom(const SkHost *, const char *head) { noteReturnedFrom(head); }
 static void hostForgetDeps(const SkHost *) { forgetDeps(); }
 static char *hostIsoNow(const SkHost *) { return mallocCopy(isoNow()); }
+static bool hasKnownGood();
+static bool returnToKnownGood(bool automatic);
+static int hostHasKnownGood(const SkHost *) { return hasKnownGood(); }
+
+static int hostGoBack(const SkHost *, int automatic) {
+    try {
+        return returnToKnownGood(automatic) ? 0 : 1;
+    } catch (const LauncherError &e) {
+        tSkError = e.message;
+        return -1;
+    }
+}
+
+static void hostRestoring(const SkHost *, const char *status, double from, double to) {
+    gUi->starting(status, from, to, false);
+}
 
 static char *hostCommonDir(const SkHost *) {
     wstring dir = resolveGitCommonDirFast(P.app());
@@ -5383,11 +5396,15 @@ static const SkHost *host() {
     static thread_local SkHost h = {nullptr, SK_HOST_WINDOWS, nullptr, '\\', 0, hostGit, hostSign, hostVerify, hostLog,
                                     hostProgress, hostFail, hostError, hostRead, hostWrite, hostRemove, hostRemoveDir,
                                     hostFileKind, hostCopy, hostNowMs, hostCommonDir, nullptr,
-                                    hostFetchPublished, hostRefFast, hostNoteReturnedFrom, hostForgetDeps, hostIsoNow};
+                                    hostFetchPublished, hostRefFast, hostNoteReturnedFrom, hostForgetDeps, hostIsoNow,
+                                    nullptr, hostHasKnownGood, hostGoBack, hostRestoring, nullptr};
     static const string published = string("refs/remotes/") + kUpstreamRemoteName + "/" + kUpstreamBranch;
+    static thread_local string root;
     h.published_ref = published.c_str();
     app = utf8(P.app());
+    root = utf8(P.root);
     h.app = app.c_str();
+    h.root = root.c_str();
     h.pid = (long)GetCurrentProcessId();
     return &h;
 }
@@ -6565,11 +6582,7 @@ static void reinstall() {
     hydrationRetire();
 }
 
-static bool isAncestor(const string &ancestor, const string &of) {
-    return gGit->raw({"merge-base", "--is-ancestor", ancestor, of}, P.app()).code == 0;
-}
-
-// How the start Stella goes back from ended (gSetupStartup of the last supervised run), beside kReturnedFromRef:
+// How the start Stella goes back from ended (gSetupStartup of the last supervised run), beside SK_RETURNED_FROM_REF:
 // the app adds it to its would_not_start update count. Best effort; a note for another commit is never read.
 static void noteReturnedFrom(const string &head) {
     char note[256];
@@ -6618,45 +6631,6 @@ static string fetchPublished() {
     return gGit->run({"rev-parse", "--verify", upstream + "^{commit}"}, app);
 }
 
-// The commit a ref names, or "" when there is none.
-static string refCommit(const string &ref) {
-    string fast = readGitRefFast(P.app(), ref);
-    if (!fast.empty()) return fast;
-    if (isStandardGitDir(P.app())) return string();
-    CmdResult r = gGit->raw({"rev-parse", "--verify", "--quiet", ref + "^{commit}"}, P.app());
-    return r.code == 0 ? trim(r.out) : string();
-}
-
-// A merge of two commits as a tree when it is clean, else "". With a base, the changes
-// from base to theirs go onto ours.
-static string cleanMergeTree(const string &base, const string &ours, const string &theirs) {
-    // Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) or merge.default
-    // stays out, as in Stella's merges (BUILTIN_MERGE_CONFIG in node-shared/app-source/git.ts). Git for Windows reads
-    // /dev/null as NUL.
-    vector<string> args = {"-c", "core.attributesFile=/dev/null", "-c", "merge.default=text", "merge-tree",
-                           "--write-tree"};
-    if (!base.empty()) {
-        args.push_back("--merge-base");
-        args.push_back(base);
-    }
-    args.push_back(ours);
-    args.push_back(theirs);
-    CmdResult r = gGit->raw(args, P.app());
-    if (r.code != 0) return string();
-    vector<string> lines = splitLines(r.out);
-    return lines.empty() ? string() : trim(lines[0]);
-}
-
-// HEAD moved onto `onto`: a fast-forward when HEAD has nothing of its own, else a clean
-// merge commit. "" when they don't merge cleanly.
-static string ontoPublished(const string &head, const string &onto) {
-    if (isAncestor(head, onto)) return onto;
-    string tree = cleanMergeTree("", head, onto);
-    if (tree.empty()) return string();
-    return gGit->run({"commit-tree", tree, "-p", head, "-p", onto, "-m", "Merge the published Stella update " + short12(onto)},
-                     P.app(), kIdentityEnv);
-}
-
 // Stella didn't start: onto a newer published version when there is one (source_keeper.h).
 static bool pullForwardAfterFailure() {
     if (!gGit || !exists(P.app() + L"\\.git")) return false;
@@ -6680,9 +6654,6 @@ static void healReturnedVersion() {
     }
 }
 
-// The stella-engine version a commit's launcher.json pins, or "".
-static string pinnedEngine(const string &rev);
-
 // The last working version would start without the connection: it isn't the version here, and the
 // stella-engine it pins is already downloaded.
 static bool knownGoodStartsOffline() {
@@ -6693,130 +6664,26 @@ static bool knownGoodStartsOffline() {
     } catch (const LauncherError &) {
         return false;
     }
-    const string version = pinnedEngine(kKnownGoodRef);
+    char *pinned = sk_pinned_engine(host(), kKnownGoodRef);
+    const string version = pinned ? pinned : "";
+    free(pinned);
     if (version.empty() || !exists(P.runtimes() + L"\\stella-engine-" + wide(version) + L"\\stella-engine.exe")) return false;
     LOG("recovery: the last working version is all here; offering Undo beside Try again");
     return true;
 }
 
-static string pinnedEngine(const string &rev) {
-    string version;
-    try {
-        string text;
-        if (rev != "HEAD" || !readFile(P.app() + L"\\packages\\desktop\\launcher.json", text)) {
-            text = gGit->run({"show", rev + ":packages/desktop/launcher.json"}, P.app());
-        }
-        mj_value *json = mj_parse(text.data(), text.size());
-        const char *v = mj_get_string(mj_get(json, "stellaEngine"), "version");
-        if (v) version = v;
-        mj_free(json);
-    } catch (const LauncherError &) {
-    }
-    return version;
-}
-
-// A version from before Stella pinned a stella-engine (Electron only) moves on through its own
-// Electron-era update code, and on some computers that never applies a version that pins one:
-// those installs sat on the last Electron version for days while their launcher kept updating.
-// At start, when HEAD pins no engine and the published version does, move to it the way a failed
-// start does (pullForwardAfterFailure). If it can't start, the engine fallback brings this
-// version back, and the version Stella went back from isn't taken again (kReturnedFromRef).
+// At start, a version that pins no stella-engine moves onto a published one that does
+// (source_keeper.h).
 static void takePublishedEngineVersion() {
     if (!gGit || !O.engine.empty() || !O.engineBin.empty() || !exists(P.app() + L"\\.git")) return;
-    try {
-        if (!pinnedEngine("HEAD").empty()) return;
-        if (!changedFiles().empty()) {
-            LOG("engine-version: this version pins no engine, but the checkout has uncommitted changes; not moving it");
-            return;
-        }
-        wstring app = P.app();
-        string head = gGit->run({"rev-parse", "HEAD"}, app);
-        string tip = fetchPublished();
-        if (isAncestor(tip, head)) return;
-        string tipEngine = pinnedEngine(tip);
-        if (tipEngine.empty()) return;
-        string fled = refCommit(kReturnedFromRef);
-        if (!fled.empty() && isAncestor(tip, fled)) {
-            LOG("engine-version: the published %s is the version Stella went back from; not taking it again",
-                short12(tip).c_str());
-            return;
-        }
-        string to = ontoPublished(head, tip);
-        if (to.empty()) {
-            LOG("engine-version: %s and the published %s don't merge cleanly; leaving it", short12(head).c_str(),
-                short12(tip).c_str());
-            return;
-        }
-        progress("Updating Stella…", 0.30, 0.40);
-        advanceHead(to);
-        LOG("engine-version: this version pins no engine and the published %s pins %s; moved %s to %s",
-            short12(tip).c_str(), tipEngine.c_str(), short12(head).c_str(), short12(to).c_str());
-    } catch (const LauncherError &e) {
-        LOG("engine-version: couldn't move to the published version: %s", e.message.c_str());
-    }
+    sk_take_published_engine_version(host());
 }
 
-// A start that failed (Stella stopped before it was ready, reported a failure, or crashed twice
-// right after) heals without asking: the recovery window would leave the person with no Stella
-// until they find the button, and a version that can't start can't update itself. In order:
-//  1. back to the last working version (refs/stella/known-good), with this install's own changes
-//     since then on top when they apply again onto it;
-//  2. back to the last working version without those own changes when they didn't apply again
-//     (they stay under kReturnedFromRef).
-// Once per broken version: <root>\engine-fallback lists the trees already left
-// ("<tree> <engine|electron>"), so a version taken
-// again and failing again goes on to the next step, then to a newer published version, then to
-// the window. True when something changed and Stella should start again.
+// A start that failed heals without asking (source_keeper.h). True when something changed and
+// Stella should start again.
 static bool recoverStartFailure(const string &ran) {
     if (!gGit || !exists(P.app() + L"\\.git")) return false;
-    wstring app = P.app();
-    string headTree;
-    try {
-        headTree = gGit->run({"rev-parse", "HEAD^{tree}"}, app);
-    } catch (const LauncherError &) {
-        return false;
-    }
-    wstring listPath = P.root + L"\\" + wide(SK_FALLBACK_FILE);
-    string list, knownTree;
-    readFile(listPath, list);
-    bool known = false;
-    try {
-        known = hasKnownGood();
-        if (known) knownTree = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{tree}"}, app);
-    } catch (const LauncherError &e) {
-        LOG("recovery: going back failed: %s", e.message.c_str());
-        return false;
-    }
-    SkRecoverStep step = sk_recover_first(known, headTree.c_str(), knownTree.c_str(), list.c_str());
-    if (step == SK_RECOVER_RETURN_WITH_OWN) {
-        string knownEngine = pinnedEngine(kKnownGoodRef);
-        LOG("recovery: this version (tree %s, %s %s) could not start; going back to the last working version "
-            "(tree %s, engine %s)",
-            short12(headTree).c_str(), ran.empty() ? "on" : "stella-engine", ran.empty() ? "Electron" : ran.c_str(),
-            short12(knownTree).c_str(), knownEngine.empty() ? "Electron" : knownEngine.c_str());
-    }
-    while (step == SK_RECOVER_RETURN_WITH_OWN || step == SK_RECOVER_RETURN_WITHOUT_OWN) {
-        bool automatic = step == SK_RECOVER_RETURN_WITH_OWN;
-        if (!automatic)
-            LOG("recovery: going back to the last working version without this install's own changes since it; they "
-                "stay under %s",
-                kReturnedFromRef);
-        gUi->starting("Restoring the last working version…", 0, 0.3, false);
-        int rc;
-        try {
-            rc = returnToKnownGood(automatic) ? 0 : 1;
-        } catch (const LauncherError &e) {
-            LOG("recovery: going back failed: %s", e.message.c_str());
-            rc = -1;
-        }
-        step = sk_recover_next(step, rc);
-    }
-    if (step != SK_RECOVER_RESTART) return false;
-    char *line = sk_fallback_line(headTree.c_str(), ran.empty() ? nullptr : ran.c_str());
-    readFile(listPath, list);
-    writeFileAtomic(listPath, list + line);
-    free(line);
-    return true;
+    return sk_recover_start_failure(host(), ran.empty() ? nullptr : ran.c_str()) == 1;
 }
 
 static const char *kBrokenUpdateCheck = "packages/desktop/electron/services/app-source/update-gate.ts";

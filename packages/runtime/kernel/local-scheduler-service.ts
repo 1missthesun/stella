@@ -339,14 +339,17 @@ const normalizeOccurrence = (job: LocalCronJobRecord): LocalCronJobRecord => {
   if (raw && typeof raw === 'object' && key !== undefined && dueAtMs !== undefined) {
     const retryAtMs = finiteNumber(raw.retryAtMs)
     const zone = typeof raw.zone === 'string' && raw.zone.trim() ? raw.zone.trim() : undefined
+    const timingRevision = finiteNumber(raw.timingRevision)
     job.occurrence = {
       key: Math.floor(key),
       dueAtMs,
       attempts: Math.max(0, Math.floor(finiteNumber(raw.attempts) ?? 0)),
       ...(retryAtMs !== undefined ? { retryAtMs } : {}),
       ...(zone ? { zone } : {}),
+      ...(timingRevision !== undefined ? { timingRevision } : {}),
     }
   }
+  if (finiteNumber(job.timingRevision) === undefined) delete job.timingRevision
   const lastKey = finiteNumber(job.lastOccurrenceKey)
   if (lastKey === undefined) delete job.lastOccurrenceKey
   if (job.pendingEscalation && !job.occurrence) {
@@ -1293,14 +1296,15 @@ export class LocalSchedulerService {
       job.pendingEscalation = undefined
     }
     // A new schedule or payload drops a firing the job still owed; a watch's recorded finding is kept and still
-    // delivered. A firing running right now finishes as it is. Only a new schedule or a resume moves the next run.
+    // delivered. A firing running right now finishes as it is, and settles against the timing it was claimed under
+    // (timingRevision), so it never spends the new one. Only a new schedule or a resume moves the next run.
     const dropped =
       !inFlight && job.occurrence && !job.pendingEscalation && (timelineChanged || payloadChanged)
         ? job.occurrence
         : undefined
     if (dropped) job.occurrence = undefined
+    if (timelineChanged) job.timingRevision = (job.timingRevision ?? 0) + 1
     if (timelineChanged || resumed) {
-      job.runningAtMs = undefined
       planNextRun(job, now)
     } else if (dropped) {
       planNextRun(job, Math.max(now, dropped.dueAtMs))
@@ -2581,6 +2585,8 @@ export class LocalSchedulerService {
     const dueAtMs = active.occurrence?.dueAtMs ?? 0
     // Occurrences claimed before they carried their zone were planned in the job's zone.
     const dueZone = active.occurrence ? (active.occurrence.zone ?? active.zone) : undefined
+    // The job's timing was edited after this firing was claimed: the edit already planned the next run.
+    const retimed = active.occurrence !== undefined && (active.occurrence.timingRevision ?? 0) !== (active.timingRevision ?? 0)
     active.occurrence = undefined
     if (eventSourceOf(active)) {
       // No clock: it runs again at once for what its source still holds, later after a failure so something it
@@ -2593,6 +2599,7 @@ export class LocalSchedulerService {
           : EVENT_IDLE_AT_MS
       return true
     }
+    if (retimed) return true
     if (active.schedule.kind === 'at') {
       if (failed) {
         active.enabled = false
@@ -2712,7 +2719,13 @@ export class LocalSchedulerService {
       return job.occurrence
     }
     const key = Math.max(Math.floor(job.nextRunAtMs), Math.floor(job.lastOccurrenceKey ?? 0) + 1)
-    job.occurrence = { key, dueAtMs: job.nextRunAtMs, attempts: 0, ...(job.zone ? { zone: job.zone } : {}) }
+    job.occurrence = {
+      key,
+      dueAtMs: job.nextRunAtMs,
+      attempts: 0,
+      ...(job.zone ? { zone: job.zone } : {}),
+      ...(job.timingRevision ? { timingRevision: job.timingRevision } : {}),
+    }
     job.lastOccurrenceKey = key
     return job.occurrence
   }

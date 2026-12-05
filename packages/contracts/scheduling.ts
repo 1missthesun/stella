@@ -115,6 +115,8 @@ export type LocalCronJobRecord = {
   occurrence?: LocalCronOccurrence
   /** The last occurrence key handed out; keys only grow, so two firings never share one. */
   lastOccurrenceKey?: number
+  /** Counts edits to the job's timing, so a firing claimed before one settles without spending the new timing. */
+  timingRevision?: number
   /** An event watch on this computer: where its source left off, so a restart resumes instead of replaying. */
   eventCursor?: string
   /** A webhook's verification secret Stella made, on the create result only. */
@@ -138,6 +140,8 @@ export type LocalCronOccurrence = {
   /** Tries that ended without an answer (the worker went away or could not start). */
   attempts: number
   retryAtMs?: number
+  /** The job's `timingRevision` when this firing was claimed. */
+  timingRevision?: number
 }
 
 export type LocalHeartbeatConfigRecord = {

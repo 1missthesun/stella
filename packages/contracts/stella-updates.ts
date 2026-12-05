@@ -41,7 +41,14 @@ export type AppliedStellaUpdate = {
   took?: StellaUpdateTook;
   /** `moved` only: the version the launcher went back from because it did not start. */
   wentBackFrom?: string;
+  /**
+   * For `took: "runtime"`: whether Stella's runtime already runs the change (`running`) or still runs the code
+   * before it until its next restart (`pending`). Left out, the reader judges it by when its own runtime started.
+   */
+  runtime?: StellaUpdateRuntime;
 };
+
+export type StellaUpdateRuntime = "pending" | "running";
 
 export type StellaUpdatesFile = {
   /** The commit Stella last ran here, as the host last recorded it. */
@@ -75,6 +82,7 @@ const readUpdate = (value: unknown): AppliedStellaUpdate | null => {
   const device = shortText(value.device, 96);
   const took = TOOK.includes(value.took as StellaUpdateTook) ? (value.took as StellaUpdateTook) : undefined;
   const wentBackFrom = typeof value.wentBackFrom === "string" && SHA.test(value.wentBackFrom) ? value.wentBackFrom : undefined;
+  const runtime = value.runtime === "pending" || value.runtime === "running" ? value.runtime : undefined;
   return {
     id,
     at,
@@ -89,6 +97,7 @@ const readUpdate = (value: unknown): AppliedStellaUpdate | null => {
     ...(device ? { device } : {}),
     ...(took ? { took } : {}),
     ...(wentBackFrom ? { wentBackFrom } : {}),
+    ...(runtime ? { runtime } : {}),
   };
 };
 
@@ -116,6 +125,9 @@ const TOOK_TEXT: Record<StellaUpdateTook, string> = {
   runtime: "Stella's runtime (where you and your tasks run) was refreshed to take it.",
   relaunch: "Stella restarted to take it.",
 };
+
+const RUNTIME_PENDING_TEXT =
+  "Its part in Stella's runtime (where you and your tasks run) isn't running yet: the runtime still runs the code from before it until it next restarts.";
 
 /**
  * The note the orchestrator gets: what changed in Stella on `computer`, and when. `highlights` are the release's own
@@ -162,7 +174,8 @@ export const stellaUpdateNoteText = (
       );
       break;
   }
-  if (update.took && update.kind !== "moved") lines.push(TOOK_TEXT[update.took]);
+  if (update.took === "runtime" && update.runtime === "pending") lines.push(RUNTIME_PENDING_TEXT);
+  else if (update.took && update.kind !== "moved") lines.push(TOOK_TEXT[update.took]);
   return lines.join("\n");
 };
 

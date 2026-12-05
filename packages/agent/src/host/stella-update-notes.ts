@@ -77,8 +77,21 @@ export const createStellaUpdateNotes = (options: {
     }
   };
 
+  /**
+   * A change to the runtime the host hasn't said is running yet: this runtime runs it only if it started after the
+   * change went in (the host marks a change swapped in without a restart itself).
+   */
+  const withRuntime = (update: AppliedStellaUpdate): AppliedStellaUpdate =>
+    update.took !== "runtime" || update.runtime
+      ? update
+      : { ...update, runtime: performance.timeOrigin > update.at ? "running" : "pending" };
+
   const noteText = async (update: AppliedStellaUpdate): Promise<string> =>
-    stellaUpdateNoteText(update, options.computer(), update.kind === "version" ? await releaseHighlights(update.release) : undefined);
+    stellaUpdateNoteText(
+      withRuntime(update),
+      options.computer(),
+      update.kind === "version" ? await releaseHighlights(update.release) : undefined,
+    );
 
   /**
    * The updates `root` hasn't been told yet: newer than something already in it (a conversation begun after an

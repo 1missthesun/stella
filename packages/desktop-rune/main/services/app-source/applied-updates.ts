@@ -7,6 +7,7 @@ import {
   STELLA_UPDATES_FILE,
   STELLA_UPDATES_KEPT,
   type AppliedStellaUpdate,
+  type StellaUpdateRuntime,
   type StellaUpdatesFile,
 } from "@stella/contracts/stella-updates";
 
@@ -59,4 +60,14 @@ export const noteRunningHead = (dataDir: string, head: string, wentBackFrom: str
       ...(wentBackFrom && wentBackFrom === file.running ? { wentBackFrom } : {}),
     };
     return { running: head, updates: [...file.updates, moved] };
+  });
+/**
+ * Whether Stella's runtime runs the change that took the checkout to `to` yet (it swapped it in, or it restarted onto
+ * it), or still waits to restart: the note the orchestrator gets says which.
+ */
+export const markStellaUpdateRuntime = (dataDir: string, to: string, runtime: StellaUpdateRuntime): Promise<void> =>
+  change(dataDir, (file) => {
+    const update = file.updates.findLast((entry) => entry.to === to && entry.took === "runtime");
+    if (!update || update.runtime === runtime) return null;
+    return { ...file, updates: file.updates.map((entry) => (entry === update ? { ...entry, runtime } : entry)) };
   });

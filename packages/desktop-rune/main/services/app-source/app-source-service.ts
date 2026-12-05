@@ -65,7 +65,7 @@ import { DRAFT_AGENTS_DIR, installCheckoutGuard } from "./checkout-guard.js";
 import { ReleaseChannel } from "./release-channel.js";
 import { AutoTaker, type AutoCandidate } from "./auto-taker.js";
 import { watchGitState } from "./git-watch.js";
-import { noteRunningHead, recordStellaUpdate, type StellaUpdateRecord } from "./applied-updates.js";
+import { markStellaUpdateRuntime, noteRunningHead, recordStellaUpdate, type StellaUpdateRecord } from "./applied-updates.js";
 import type { StellaUpdateTook } from "@stella/contracts/stella-updates";
 import {
   MERGE_START_GRACE_MS,
@@ -2611,12 +2611,16 @@ export class AppSourceService {
         const applying = this.options.applyRuntimeChanges?.(runtimePaths);
         if (applying) {
           void Promise.resolve(applying)
-            .then((result) =>
+            .then((result) => {
               this.options.log("app-source.runtime-applied", {
                 mode: result?.mode ?? "restart",
                 ...(result?.reason ? { reason: result.reason } : {}),
-              }),
-            )
+              });
+              // Swapped into the running runtime: it runs the change now, with no restart to wait for.
+              if (result?.mode === "swap" && this.options.stellaDataDir) {
+                void markStellaUpdateRuntime(this.options.stellaDataDir, to, "running").catch(() => undefined);
+              }
+            })
             .catch((error: unknown) => {
               this.options.log("app-source.runtime-apply-failed", { message: errorMessage(error) });
               this.options.requestRuntimeRestart();
@@ -2864,12 +2868,16 @@ export class AppSourceService {
             : undefined;
         if (applying) {
           void Promise.resolve(applying)
-            .then((result) =>
+            .then((result) => {
               this.options.log("app-source.runtime-applied", {
                 mode: result?.mode ?? "restart",
                 ...(result?.reason ? { reason: result.reason } : {}),
-              }),
-            )
+              });
+              // Swapped into the running runtime: it runs the change now, with no restart to wait for.
+              if (result?.mode === "swap" && this.options.stellaDataDir) {
+                void markStellaUpdateRuntime(this.options.stellaDataDir, spec.to, "running").catch(() => undefined);
+              }
+            })
             .catch((error: unknown) => {
               this.options.log("app-source.runtime-apply-failed", { message: errorMessage(error) });
               this.options.requestRuntimeRestart();

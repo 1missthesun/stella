@@ -86,11 +86,11 @@ export function OpenSourceAct() {
       </h2>
       <a
         className={o.hot}
-        href="https://github.com/1missthesun/stella"
+        href="https://github.com/stella-sh/stella"
         target="_blank"
         rel="noopener noreferrer"
       >
-        github.com/1missthesun/stella
+        github.com/stella-sh/stella
       </a>
       <span className={o.license}>MIT</span>
     </section>

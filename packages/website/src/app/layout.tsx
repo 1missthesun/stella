@@ -130,7 +130,7 @@ const jsonLd = {
       url: siteUrl.origin,
       logo: new URL("/stella-logo.png", siteUrl).href,
       sameAs: [
-        "https://github.com/1missthesun/stella",
+        "https://github.com/stella-sh/stella",
         "https://apps.apple.com/us/app/stella-your-ai/id6761148311",
         "https://play.google.com/store/apps/details?id=com.fromyou.stella",
       ],
@@ -172,7 +172,7 @@ const jsonLd = {
       sameAs: [
         "https://apps.apple.com/us/app/stella-your-ai/id6761148311",
         "https://play.google.com/store/apps/details?id=com.fromyou.stella",
-        "https://github.com/1missthesun/stella",
+        "https://github.com/stella-sh/stella",
       ],
     },
   ],

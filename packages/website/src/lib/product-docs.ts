@@ -234,7 +234,7 @@ The desktop app runs from its own source code on your computer, and Stella can c
 Stella keeps reusable how-tos as skills (in ~/.stella/skills) and can write new ones from a workflow you worked out together. Your custom skills upload to your account so tasks in the cloud have them.
 
 ## Open source
-MIT licence: https://github.com/1missthesun/stella.
+MIT licence: https://github.com/stella-sh/stella.
 `;
 
 const planLine = (id: (typeof PLAN_ORDER)[number]): string => {

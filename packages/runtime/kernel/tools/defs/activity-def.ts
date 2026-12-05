@@ -34,19 +34,24 @@ export const stepsArgsToOps = (args: Record<string, unknown>): StepOp[] | { erro
   // Claude Code's own task tools, read by the host into ops (never offered to a model).
   if (Array.isArray(args.ops)) return args.ops as StepOp[];
   const ops: StepOp[] = [];
-  if (Array.isArray(args.plan)) {
-    ops.push({
-      plan: args.plan.map((entry) =>
-        typeof entry === "string"
-          ? { subject: entry }
-          : {
-              subject: String((entry as Record<string, unknown>)?.subject ?? ""),
-              ...(typeof (entry as Record<string, unknown>)?.activeForm === "string"
-                ? { activeForm: (entry as Record<string, unknown>).activeForm as string }
-                : {}),
-            },
-      ),
-    });
+  // Models often guess `steps: [{ title }]` (the tool's own name, the common task-list field) before
+  // reading the schema: take that shape as a plan too rather than spend a call on an error.
+  const toStep = (entry: unknown): { subject: string; activeForm?: string } => {
+    if (typeof entry === "string") return { subject: entry };
+    const fields = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+    const subject = [fields.subject, fields.title, fields.name, fields.text, fields.content, fields.step].find(
+      (value) => typeof value === "string" && value.trim() !== "",
+    );
+    return {
+      subject: typeof subject === "string" ? subject : "",
+      ...(typeof fields.activeForm === "string" ? { activeForm: fields.activeForm } : {}),
+    };
+  };
+  if (Array.isArray(args.plan)) ops.push({ plan: args.plan.map(toStep) });
+  else if (Array.isArray(args.steps)) {
+    // The guessed alias counts only when it names a step, so a stray `steps` never wipes the list.
+    const plan = args.steps.map(toStep);
+    if (plan.some((step) => step.subject.trim() !== "")) ops.push({ plan });
   }
   if (typeof args.skip === "number") ops.push({ skip: args.skip });
   if (typeof args.done === "number") {

@@ -3,6 +3,7 @@ import { copyTextToClipboard } from "@/shared/lib/clipboard";
 import { showToast } from "@/kit";
 import { useCanvasShare, useDocumentLink, useSharedCanvasLinks, useViewLink, type CanvasLinkVisibility, type SharedCanvasLink } from "@/features/canvas-share/canvas-share-context";
 import { useCanvasShareDocument } from "./canvas-share-document";
+import { embedCanvasAssetsForShare } from "./use-embedded-canvas-assets";
 import type { CanvasHtmlItem } from "@/shell/display/canvas-tab/canvas-items";
 import { useT } from "@/shared/i18n";
 import { deviceFileMissingMessage } from "@stella/contracts/device-files";
@@ -23,22 +24,38 @@ const readCanvasHtml = async (filePath: string, source: DisplayFileSource | null
   return decoder.decode(result.bytes);
 };
 
-class CanvasTooLargeError extends Error {}
+/** Why a page can't go out as a public link, in words for the user. */
+class CanvasNotShareableError extends Error {}
 
 const megabytes = (bytes: number): string => {
   const value = bytes / (1024 * 1024);
   return `${value >= 10 ? Math.round(value) : Math.round(value * 10) / 10} MB`;
 };
 
+const readCanvasFile = async (filePath: string, source: DisplayFileSource | null, maxBytes: number) => {
+  if (source) return await source.read(filePath, maxBytes);
+  const result = await window.desktop?.display?.readFile?.(filePath, { maxBytes });
+  return result && !result.missing ? result : null;
+};
+
+const fileName = (path: string) => path.split(/[\\/]/u).pop() ?? path;
+
+/** The page with the files beside it that it uses written in: a public link has only this one file. */
 const readShareableHtml = async (filePath: string, source: DisplayFileSource | null): Promise<string> => {
-  const html = await readCanvasHtml(filePath, source);
+  const page = await readCanvasHtml(filePath, source);
+  const documentPath = source?.driveOwner && source.drivePath ? `/${source.drivePath.replace(/^\/+/u, "")}` : filePath;
+  const { html, unread } = await embedCanvasAssetsForShare(page, documentPath, (path, maxBytes) => readCanvasFile(path, source, maxBytes));
+  if (unread.length > 0) {
+    const names = unread.slice(0, 3).map(fileName).join(", ") + (unread.length > 3 ? ` and ${unread.length - 3} more` : "");
+    throw new CanvasNotShareableError(`This page uses ${names}, which couldn't be included, so it would be broken for anyone who opens the link.`);
+  }
   const bytes = new TextEncoder().encode(html).byteLength;
-  if (bytes > SHARE_MAX_HTML_BYTES) throw new CanvasTooLargeError(`This canvas is ${megabytes(bytes)}; a public link can hold up to ${megabytes(SHARE_MAX_HTML_BYTES)}.`);
+  if (bytes > SHARE_MAX_HTML_BYTES) throw new CanvasNotShareableError(`This canvas is ${megabytes(bytes)} with the files it uses; a public link can hold up to ${megabytes(SHARE_MAX_HTML_BYTES)}.`);
   return html;
 };
 
 const publishFailureReason = (error: unknown): string | null => {
-  if (error instanceof CanvasTooLargeError) return error.message;
+  if (error instanceof CanvasNotShareableError) return error.message;
   const code = error && typeof error === "object" && "code" in error ? error.code : null;
   return (code === "BAD_REQUEST" || code === "NOT_FOUND") && error instanceof Error ? error.message : null;
 };

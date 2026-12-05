@@ -10,7 +10,7 @@ import l from "@/components/landing/landing.module.css";
 import { HeroMascot } from "@/components/problems/hero-mascot";
 import h from "@/components/problems/how.module.css";
 import { ModelStrip, PlanCallout } from "@/components/problems/model-strip";
-import { BackLink, GuideGrid, HeroCta, HowTitle } from "@/components/problems/how-ui";
+import { GuideGrid, HeroCta, HowTitle } from "@/components/problems/how-ui";
 import {
   HOW_INDEX_PATH,
   getNiche,
@@ -89,20 +89,15 @@ export default async function NicheHub({ params }: Params) {
         <div className={h.page} data-tone="light" data-bg="#ffffff">
           <header className={h.hero} data-mascot="">
             <HeroMascot />
-            <BackLink href={HOW_INDEX_PATH}>All guides</BackLink>
             <HowTitle text={niche.h1} />
             <p className={h.sub}>{niche.intro.split(/(?<=\.) /)[0]}</p>
-            <HeroCta />
-            {niche.needsTopModel ? (
-              <PlanCallout recommended={niche.recommended} body={niche.planBody} className={h.plan} />
-            ) : niche.recommended ? (
-              <ModelStrip recommended={niche.recommended} className={h.models} />
-            ) : null}
+            <HeroCta also={{ href: "#guides", label: "See the guides" }} />
           </header>
 
-          {nicheSections(niche).map((group, i) =>
+          {nicheSections(niche).map((group, i) => [
             group.title ? (
               <section
+                id={i === 0 ? "guides" : undefined}
                 key={group.title}
                 className={`${h.group} ${i > 0 ? h.groupTight : ""}`}
                 aria-labelledby={`section-${i}`}
@@ -115,11 +110,20 @@ export default async function NicheHub({ params }: Params) {
                 <GuideGrid pages={group.pages} />
               </section>
             ) : (
-              <section key="all" className={h.group} aria-label={`${niche.name} guides`}>
+              <section key="all" id="guides" className={h.group} aria-label={`${niche.name} guides`}>
                 <GuideGrid pages={group.pages} />
               </section>
             ),
-          )}
+            i === 0 && (niche.needsTopModel || niche.recommended) ? (
+              <div key="plan" className={h.hubPlan}>
+                {niche.needsTopModel ? (
+                  <PlanCallout recommended={niche.recommended} body={niche.planBody} className={h.plan} />
+                ) : (
+                  <ModelStrip recommended={niche.recommended!} className={h.models} />
+                )}
+              </div>
+            ) : null,
+          ])}
 
           {others.length ? (
             <nav className={h.group} aria-labelledby="others-title">

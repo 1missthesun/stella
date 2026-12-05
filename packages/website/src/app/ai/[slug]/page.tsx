@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { DownloadButton } from "@/components/download-button";
+import { DownloadButton, HeroAlso } from "@/components/download-button";
 import { TaskClips } from "@/components/task-clip";
 import { Backdrop } from "@/components/landing/backdrop";
 import { Finale } from "@/components/landing/closing";
@@ -13,7 +13,6 @@ import { LinkedText } from "@/components/landing/linked-text";
 import {
   ANSWER_GROUPS,
   ANSWER_PAGES,
-  PRICE_LINE,
   answerJsonLd,
   answerTitle,
   getAnswerPage,
@@ -68,7 +67,7 @@ function Compare({ page }: { page: AnswerPageData }) {
   const c = page.compare;
   if (!c) return null;
   return (
-    <section className={a.compare} data-tone="light" data-bg="#ffffff" aria-labelledby="compare-title">
+    <section id="side-by-side" className={a.compare} data-tone="light" data-bg="#ffffff" aria-labelledby="compare-title">
       <h2 id="compare-title" className={a.sectionTitle}>
         Side by side.
       </h2>
@@ -195,23 +194,24 @@ export default async function AnswerPage({
           <ModelAnswerPage page={page} />
         ) : (
           <>
-        <section className={a.hero} data-tone="light" data-bg="#ffffff" aria-labelledby="answer-title">
-          <nav className={a.crumbs} aria-label="Breadcrumb">
-            <Link href="/ai">Stella answers</Link>
-            <span aria-hidden="true">/</span>
-            <span>{page.eyebrow}</span>
-          </nav>
+        <section className={a.hero} data-tone="light" data-bg="#ffffff" aria-labelledby="answer-title" data-clip={page.kind === "compare" ? "" : undefined}>
           <h1 id="answer-title" className={a.title} data-long={page.headline.length > 34 ? "" : undefined}>
             {page.headline}
           </h1>
+          <div className={a.cta}>
+            <DownloadButton desktopOnly={page.desktopOnly ?? false} />
+            {page.compare ? <HeroAlso href="#side-by-side">Side by side</HeroAlso> : null}
+          </div>
+          {page.kind === "compare" ? <TaskClips clips={CLIP_SETS.compare} className={a.heroClip} /> : null}
+        </section>
+
+        <section className={a.short} data-tone="light" data-bg="#ffffff" aria-labelledby="short-title">
+          <h2 id="short-title" className={a.sectionTitle}>
+            The short answer.
+          </h2>
           <p className={a.answer}>
             <LinkedText text={page.answer} />
           </p>
-          <div className={a.cta}>
-            <DownloadButton desktopOnly={page.desktopOnly ?? false} />
-            <span className={a.free}>{page.answer.includes(PRICE_LINE) ? "No credit card." : PRICE_LINE}</span>
-          </div>
-          {page.kind === "compare" ? <TaskClips clips={CLIP_SETS.compare} className={a.heroClip} /> : null}
         </section>
 
         {page.visual === "change-card" ? <SelfChangeProof /> : null}

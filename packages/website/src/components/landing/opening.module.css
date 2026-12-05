@@ -228,7 +228,6 @@
   .cta {
     flex-wrap: wrap;
     row-gap: 14px;
-    min-height: 142px;
     align-content: flex-start;
   }
 }

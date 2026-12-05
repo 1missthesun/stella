@@ -131,7 +131,7 @@
   color: rgba(10, 10, 13, 0.6);
 }
 
-.hero :global(.download-handoff) {
+.hero :global(.download-pair) {
   justify-content: center;
 }
 

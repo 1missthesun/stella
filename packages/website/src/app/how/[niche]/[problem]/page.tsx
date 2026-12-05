@@ -12,9 +12,9 @@ import f from "@/components/landing/faq.module.css";
 import h from "@/components/problems/how.module.css";
 import { ModelStrip, PlanCallout } from "@/components/problems/model-strip";
 import { TaskClips } from "@/components/task-clip";
-import { guideClips, guideRun } from "@/lib/task-clips";
+import { guideClips, guideRun, hasGuideClip } from "@/lib/task-clips";
 import { RunResult } from "@/components/run-result";
-import { BackLink, GuideGrid, HeroCta, HowTitle, PromptCard } from "@/components/problems/how-ui";
+import { GuideGrid, HeroCta, HowTitle, PromptCard } from "@/components/problems/how-ui";
 import { StellaDemo } from "@/components/stella-demo/stella-demo";
 import {
   PLATFORM_NAMES,
@@ -91,7 +91,10 @@ export default async function ProblemPageRoute({ params }: Params) {
   const site = getSiteUrl();
   const faq = [...page.faq, ...sharedFaq(page)];
   const near = neighbours(page, 3);
-  const run = guideRun(`${niche.slug}/${page.slug}`);
+  const id = `${niche.slug}/${page.slug}`;
+  const run = guideRun(id);
+  // The first screen shows this guide's own job: its real recording when it has one, else its chat.
+  const ownClip = hasGuideClip(id);
 
   return (
     <div className={`${l.root} ${landingFontVars}`} data-landing-root="" data-native-scroll="">
@@ -101,11 +104,16 @@ export default async function ProblemPageRoute({ params }: Params) {
       <main>
         <article className={h.page} data-tone="light" data-bg="#ffffff">
           <header className={h.hero} data-clip="">
-            <BackLink href={nichePath(niche)}>{niche.name}</BackLink>
             <HowTitle text={page.h1} />
             <p className={h.sub}>{page.lede}</p>
-            <HeroCta guide={`${niche.slug}/${page.slug}`} />
-            <TaskClips clips={guideClips(`${niche.slug}/${page.slug}`)} className={h.heroClip} />
+            <HeroCta guide={id} />
+            {ownClip ? (
+              <TaskClips clips={guideClips(id)} className={h.heroClip} />
+            ) : (
+              <div className={h.heroDemo}>
+                <StellaDemo steps={pageDemo(page)} label={`An example chat with Stella: ${page.h1}`} />
+              </div>
+            )}
             {niche.needsTopModel ? (
               <PlanCallout recommended={niche.recommended} body={niche.planBody} className={h.plan} />
             ) : niche.recommended ? (
@@ -113,7 +121,7 @@ export default async function ProblemPageRoute({ params }: Params) {
             ) : null}
           </header>
 
-          <Stage page={page} />
+          {ownClip ? <Stage page={page} /> : null}
 
           <Section id="answer" title="The short answer.">
             <p className={h.answer}>

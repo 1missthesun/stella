@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { CopyPromptButton } from "@/components/copy-prompt-button";
-import { DownloadButton } from "@/components/download-button";
+import { DownloadButton, HeroAlso } from "@/components/download-button";
 import o from "@/components/landing/opening.module.css";
 import { DemoStill } from "@/components/stella-demo/demo-view";
-import { FREE_LINE, GUIDE_LABEL, pageDemo, problemPath, type ProblemPage } from "@/lib/problems";
+import { GUIDE_LABEL, pageDemo, problemPath, type ProblemPage } from "@/lib/problems";
 import h from "./how.module.css";
 
 export function HowTitle({ text, id }: { text: string; id?: string }) {
@@ -23,23 +23,16 @@ export function HowTitle({ text, id }: { text: string; id?: string }) {
   );
 }
 
-export function HeroCta({ guide, desktopOnly = false }: { guide?: string; desktopOnly?: boolean } = {}) {
+export function HeroCta({
+  guide,
+  desktopOnly = false,
+  also,
+}: { guide?: string; desktopOnly?: boolean; also?: { href: string; label: string } } = {}) {
   return (
     <div className={`${o.cta} ${h.heroCta}`}>
       <DownloadButton {...(guide ? { guide } : {})} desktopOnly={desktopOnly} />
-      <span className={o.free}>{FREE_LINE}</span>
+      {also ? <HeroAlso href={also.href}>{also.label}</HeroAlso> : null}
     </div>
-  );
-}
-
-export function BackLink({ href, children }: { href: string; children: React.ReactNode }) {
-  return (
-    <Link href={href} className={h.back}>
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M15 5l-7 7 7 7" />
-      </svg>
-      {children}
-    </Link>
   );
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { cleanAskText, isInstallGuideId } from "@stella/contracts/install-source";
 import { installCommand } from "@/lib/downloads";
 import { detectPlatform, isPhonePlatform, type PhonePlatform, type Platform } from "@/lib/platform";
@@ -177,14 +177,14 @@ export function SendToComputer({ className, guide, ask }: { className?: string; 
   }
 
   return (
-    <p className={["download-handoff", className].filter(Boolean).join(" ")}>
-      <span>
-        For your computer: <strong>stella.sh/download</strong>
-      </span>
-      <button type="button" className="download-handoff__send" onClick={send}>
-        {state === "copied" ? "Link copied" : state === "failed" ? "Copy failed" : "Send link"}
-      </button>
-    </p>
+    <button
+      type="button"
+      className={["button button--quiet download-send", className].filter(Boolean).join(" ")}
+      onClick={send}
+      aria-label="Send the download link to your computer"
+    >
+      {state === "copied" ? "Link copied" : state === "failed" ? "Copy failed" : "Send to computer"}
+    </button>
   );
 }
 
@@ -220,12 +220,11 @@ function GuideToComputer({ guide, ask }: { guide?: string; ask?: string }) {
   }
 
   return (
-    <>
-      <p className="guide-handoff">Stella does this on a Windows, Mac or Linux computer.</p>
+    <div className="download-pair download-pair--one">
       <button type="button" className="button button--primary button--download" onClick={send} data-guide={guide}>
         {state === "copied" ? "Link copied" : state === "failed" ? "Copy failed" : "Send to my computer"}
       </button>
-    </>
+    </div>
   );
 }
 
@@ -391,10 +390,10 @@ export function DownloadButton({
   if (isPhonePlatform(platform)) {
     if (explicitGuide || desktopOnly) return <GuideToComputer {...(guide ? { guide } : {})} {...(ask ? { ask } : {})} />;
     return (
-      <>
+      <div className="download-pair">
         <PhoneStoreLink platform={platform} />
         <SendToComputer {...(guide ? { guide } : {})} {...(ask ? { ask } : {})} />
-      </>
+      </div>
     );
   }
 
@@ -409,12 +408,12 @@ export function DownloadButton({
   if (platform === "linux" && chromebook()) {
     if (explicitGuide || desktopOnly) return <GuideToComputer {...(guide ? { guide } : {})} {...(ask ? { ask } : {})} />;
     return (
-      <>
+      <div className="download-pair">
         <a className="button button--primary button--download" href="/chat">
           Open Stella in Chrome
         </a>
         <SendToComputer {...(guide ? { guide } : {})} {...(ask ? { ask } : {})} />
-      </>
+      </div>
     );
   }
 
@@ -443,6 +442,15 @@ export function DownloadButton({
     >
       Download Stella
       <PlatformIcon size={18} />
+    </a>
+  );
+}
+
+/** A quiet second action beside the download button on wide screens (phones already pair it with "Send to computer"). */
+export function HeroAlso({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a className="button button--quiet hero-also" href={href}>
+      {children}
     </a>
   );
 }

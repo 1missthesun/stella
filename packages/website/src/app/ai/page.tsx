@@ -7,7 +7,7 @@ import { LandingFooter } from "@/components/landing/landing-footer";
 import { landingFontVars } from "@/components/landing/fonts";
 import { LandingHeader } from "@/components/landing/landing-header";
 import l from "@/components/landing/landing.module.css";
-import { ANSWER_GROUPS, ANSWER_PAGES, PRICE_LINE, answerTitle } from "@/lib/answers";
+import { ANSWER_GROUPS, ANSWER_PAGES, answerTitle } from "@/lib/answers";
 import { getSiteUrl } from "@/lib/site-url";
 import a from "./[slug]/answer.module.css";
 import x from "./index.module.css";
@@ -66,18 +66,15 @@ export default function AnswersIndex() {
       <LandingHeader />
       <main>
         <section className={a.hero} data-tone="light" data-bg="#ffffff" aria-labelledby="index-title">
-          <p className={a.eyebrow}>Stella answers</p>
           <h1 id="index-title" className={a.title}>
             Compared and explained.
           </h1>
           <p className={a.answer}>
-            Stella (stella.sh) is an AI assistant for your computer that works with your files, apps and browser,
-            does tasks for you, and is on your phone too. Here’s how it stacks up against the apps you know, and
-            how to use the ChatGPT, Claude or Gemini plan you already pay for.
+            How Stella stacks up against the apps you know, and how to use the ChatGPT, Claude or Gemini plan you
+            already pay for.
           </p>
           <div className={a.cta}>
             <DownloadButton />
-            <span className={a.free}>{PRICE_LINE}</span>
           </div>
         </section>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { DownloadButton } from "@/components/download-button";
+import { DownloadButton, HeroAlso } from "@/components/download-button";
 import { AuroraField } from "./aurora-field";
 import { prefersReducedMotion } from "./motion";
 import { StellaCharacter, useWanderingGaze, type StellaMarkHandle } from "./stella-character";
@@ -100,10 +100,10 @@ export function Opening() {
           <span className={o.titleLine}>personal</span>
           <span className={o.titleLine}>assistant.</span>
         </h1>
-        <p className={o.sub}>The best way to use ChatGPT, Claude or Gemini. It works on your computer, in your browser and from your phone.</p>
+        <p className={o.sub}>The best way to use your ChatGPT, Claude or Gemini plan. On your computer, in your browser and from your phone.</p>
         <div className={o.cta}>
           <DownloadButton />
-          <span className={o.free}>Free with the plan you already pay for, or try Stella’s own model first.</span>
+          <HeroAlso href="/pricing">See pricing</HeroAlso>
         </div>
       </div>
     </section>

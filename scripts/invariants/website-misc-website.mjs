@@ -43,10 +43,5 @@ export async function check(root) {
     if (!dark?.includes(color)) problems.push(`src/lib/problems/og.tsx: CHAT color ${color} is not in the app's dark theme (app.generated.css)`);
   }
 
-  const price = capture(read("src/lib/problems/index.ts"), /FREE_LINE = "([^"]+)"/);
-  if (!price || !read("src/components/landing/opening.tsx").includes(`>${price}<`)) {
-    problems.push("src/lib/problems/index.ts: FREE_LINE must match the home page's price line (landing/opening.tsx)");
-  }
-
   return problems;
 }

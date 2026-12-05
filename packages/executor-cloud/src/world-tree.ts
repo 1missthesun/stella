@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { constants as fsConstants, createReadStream } from "node:fs";
+import { constants as fsConstants, createReadStream, existsSync } from "node:fs";
 import {
   chmod,
   lstat,
@@ -152,6 +152,9 @@ export const listWorldTree = async (
   // Files over the limit stay out of the save (their last saved version, if any, stays as it was); the rest saves.
   const oversized: string[] = [];
   const durableNodeModules = indexedNodeModulesDirectories(previous);
+  // While a restore still fetches large files in the background (world-materialization.ts), a file trusted on size
+  // and time gets no identity: its bytes are still arriving, and each arrival moves its change time.
+  const restoring = existsSync(path.join(path.dirname(root), ".world-restore.pending"));
   const walk = async (
     relative: string,
     insideDurableNodeModules = false,
@@ -190,6 +193,7 @@ export const listWorldTree = async (
         continue;
       }
       let sha256: string | undefined;
+      let trustedBlind = false;
       if (kind === "file" && stat.size > WORLD_FILE_LIMIT_BYTES) {
         oversized.push(child);
         // The last saved version stays, a whole folder when the big file took one's place.
@@ -214,6 +218,7 @@ export const listWorldTree = async (
             (prior.ctimeMs === undefined || (prior.ctimeMs === stat.ctimeMs && prior.ino === stat.ino))
           ) {
             sha256 = prior.sha256;
+            trustedBlind = prior.ctimeMs === undefined && restoring;
             break;
           }
           try {
@@ -242,7 +247,7 @@ export const listWorldTree = async (
         index[child] = { ...common, kind };
         await walk(child, durableNodeModulesEntry);
       } else if (sha256 !== undefined) {
-        const identity = { ino: stat.ino, ctimeMs: stat.ctimeMs };
+        const identity = trustedBlind ? {} : { ino: stat.ino, ctimeMs: stat.ctimeMs };
         // The identity rides to the executor's index only (world-sync.ts listWorldProjection), not to the world.
         const listed: WorldListingEntry = { path: child, ...common, kind, sha256 };
         entries.push(Object.assign(listed, identity));

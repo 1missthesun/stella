@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
@@ -697,6 +697,13 @@ const applyChanges = async (
   }
   for (const { path: entryPath, ...entry } of entries) {
     next[entryPath] = entry;
+    // A file this pull installed is the one its sum names: its identity now, so a rewrite before the next scan that
+    // keeps its size and time is still seen (world-tree.ts WorldLocalIdentity).
+    if (entry.kind !== "file") continue;
+    const installed = await lstat(path.join(root, entryPath)).catch(() => null);
+    if (installed?.isFile() && installed.size === entry.size && Math.trunc(installed.mtimeMs) === entry.mtime) {
+      next[entryPath] = { ...entry, ino: installed.ino, ctimeMs: installed.ctimeMs };
+    }
   }
   for (const key of Object.keys(base)) delete base[key];
   Object.assign(base, next);

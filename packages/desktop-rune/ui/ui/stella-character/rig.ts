@@ -1,3 +1,5 @@
+import { stellaMark } from "@/theme/brand";
+import { fixed } from "@/theme/fixed";
 import {
   clamp,
   toPath,
@@ -273,7 +275,7 @@ export function createStellaMark(
     ]) {
       const s = document.createElementNS(SVGNS, "stop");
       s.setAttribute("offset", String(off));
-      s.setAttribute("stop-color", "#ffffff");
+      s.setAttribute("stop-color", fixed.white);
       s.setAttribute("stop-opacity", String(op));
       g.appendChild(s);
     }
@@ -283,9 +285,9 @@ export function createStellaMark(
     const g = document.createElementNS(SVGNS, "radialGradient");
     g.id = `${id}-glow`;
     for (const [color, op, off] of [
-      ["#4878db", 0.26, 0],
-      ["#00aad8", 0.1, 0.55],
-      ["#00aad8", 0, 1],
+      [stellaMark.aurora[2], 0.26, 0],
+      [stellaMark.aurora[0], 0.1, 0.55],
+      [stellaMark.aurora[0], 0, 1],
     ] as const) {
       const s = document.createElementNS(SVGNS, "stop");
       s.setAttribute("offset", String(off));
@@ -379,7 +381,7 @@ export function createStellaMark(
   ]) {
     const st = document.createElementNS(SVGNS, "stop");
     st.setAttribute("offset", String(off));
-    st.setAttribute("stop-color", "#ffffff");
+    st.setAttribute("stop-color", fixed.white);
     st.setAttribute("stop-opacity", String(op));
     sweepGrad.appendChild(st);
   }

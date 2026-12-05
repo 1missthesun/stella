@@ -1,4 +1,4 @@
-import { mixOklch, sheet, look, fontSize, radius, font } from "../../theme";
+import { sheet, look, fontSize, font } from "../../theme";
 
 export const useDevicesStyles = sheet((c) => ({
   shortBlock: { align: "center", gap: 4 },

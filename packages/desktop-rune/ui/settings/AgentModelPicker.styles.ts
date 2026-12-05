@@ -1,6 +1,6 @@
-import { mixOklch, sheet, look, fontSize, font, radius } from "../theme";
+import { sheet, look, fontSize, font } from "../theme";
 
-export const useAgentModelPicker = sheet((c, t) => ({
+export const useAgentModelPicker = sheet((c) => ({
   agentModelPicker: { grow: 1, shrink: true, minW: 0, gap: 10, minH: 0 },
   agentModelPickerBody: { grow: 1, shrink: true, minW: 0, minH: 0, justify: "start", scrollY: true },
   agentModelPickerHeader: { align: "center", justify: "between", gap: 8 },

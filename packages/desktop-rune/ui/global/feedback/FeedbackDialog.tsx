@@ -126,7 +126,6 @@ export const FeedbackDialog = ({
   onOpenChange,
   onSubmitted,
 }: FeedbackDialogProps) => {
-  const s = useAccountDialogs();
   const t = useT();
   const handleClose = useCallback(() => onOpenChange(false), [onOpenChange]);
 

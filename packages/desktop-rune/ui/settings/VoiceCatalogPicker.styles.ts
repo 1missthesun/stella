@@ -1,4 +1,4 @@
-import { mixOklch, sheet, look, fontSize, radius, font } from "../theme";
+import { fixed, mixOklch, sheet, look, fontSize, radius, font } from "../theme";
 
 export const useVoiceCatalogPicker = sheet((c) => ({
   voiceCatalogPicker: { pt: 13, mt: 14, gap: 10, border: mixOklch(c.border, 50, "transparent"), borderSides: [1, 0, 0, 0] },
@@ -6,7 +6,7 @@ export const useVoiceCatalogPicker = sheet((c) => ({
   voiceCatalogPickerLabel: { ...look(fontSize.xs, 600, { em: 0.04 }), align: "center", justify: "between", gap: 8, textCase: "upper", color: c.textWeak },
   voiceCatalogPickerLabelSource: { ...look(fontSize["2xs"], 500, { em: 0.02 }), textCase: undefined, color: mixOklch(c.textWeak, 80, "transparent") },
   voiceCatalogSubtoggle: { pad: 3, gap: 2, radius: radius.md, border: mixOklch(c.border, 50, "transparent") },
-  voiceCatalogSubtoggleBtn: { ...look(fontSize["2xs"], 600, { em: 0.02 }), py: 3, px: 11, border: "#00000000", radius: radius.sm, textCase: undefined, color: c.textWeak, motion: { dur: 0.12 }, hoverColor: c.textStrong },
+  voiceCatalogSubtoggleBtn: { ...look(fontSize["2xs"], 600, { em: 0.02 }), py: 3, px: 11, border: fixed.clear, radius: radius.sm, textCase: undefined, color: c.textWeak, motion: { dur: 0.12 }, hoverColor: c.textStrong },
   voiceCatalogSubtoggleBtnActive: { border: c.border, color: c.textStrong },
   voiceCatalogSubtoggleBtnDisabled: { opacity: 0.55 },
   voiceCatalogStepperWrap: { gap: 6 },

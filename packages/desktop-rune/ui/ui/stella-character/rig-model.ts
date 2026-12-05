@@ -1,4 +1,5 @@
 import { TAU, clamp, profileMax, spanAt, type Point } from "./geometry";
+import { stellaMark } from "@/theme/brand";
 import { N, C, BLEED, SHAPES } from "./shapes";
 import type { EyePoseName } from "./eyes";
 
@@ -260,19 +261,19 @@ export const faceTune = (state: StellaCharacterState) =>
 
 export const INKS: Record<"aurora" | "vivid", [string, number][]> = {
   aurora: [
-    ["#00aad8", 0],
-    ["#3493d9", 0.25],
-    ["#4878db", 0.5],
-    ["#7449c5", 0.75],
-    ["#be57a4", 1],
+    [stellaMark.aurora[0], 0],
+    [stellaMark.aurora[1], 0.25],
+    [stellaMark.aurora[2], 0.5],
+    [stellaMark.aurora[3], 0.75],
+    [stellaMark.aurora[4], 1],
   ],
 
   vivid: [
-    ["#4ffff7", 0],
-    ["#00b5ff", 0.22],
-    ["#3164ff", 0.45],
-    ["#703cff", 0.68],
-    ["#ff45c3", 1],
+    [stellaMark.vivid[0], 0],
+    [stellaMark.vivid[1], 0.22],
+    [stellaMark.vivid[2], 0.45],
+    [stellaMark.vivid[3], 0.68],
+    [stellaMark.vivid[4], 1],
   ],
 };
 

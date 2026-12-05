@@ -1,4 +1,4 @@
-import { mixOklch, font, sheet, look, fontSize, radius } from "../theme";
+import { fixed, mixOklch, font, sheet, look, fontSize, radius } from "../theme";
 
 export const useSettings = sheet((c, t) => ({
   settingsScreen: { h: "full", w: "full" },
@@ -51,7 +51,7 @@ export const useSettings = sheet((c, t) => ({
   themePickerWordPicker: { pt: 2, px: 8 },
   themePickerWordPickerOption: { ...look(fontSize.md, font.sansWeight), pb: 9 },
   airyWordPickerDot: { absolute: { bottom: 0 }, selfAlign: "center", w: 5, h: 5, radius: radius.full, fill: c.primary },
-  settingsPillBtn: { ...look(fontSize.md, 600, { em: -0.012 }), py: 5, px: 9, mx: -9, my: -5, h: 28, radius: radius.sm, fill: "#00000000", border: "#00000000", color: c.interactive, hover: mixOklch(c.foreground, 6, "transparent"), hoverColor: c.interactive },
+  settingsPillBtn: { ...look(fontSize.md, 600, { em: -0.012 }), py: 5, px: 9, mx: -9, my: -5, h: 28, radius: radius.sm, fill: fixed.clear, border: fixed.clear, color: c.interactive, hover: mixOklch(c.foreground, 6, "transparent"), hoverColor: c.interactive },
   settingsPillBtnDanger: { color: c.destructive, hover: mixOklch(c.destructive, 9, "transparent"), hoverColor: c.destructive },
   settingsInlineInput: { ...look(fontSize.md, font.sansWeight), mt: 8, py: 6, px: 2, w: "full", border: mixOklch(c.foreground, 13, "transparent"), borderSides: [0, 0, 1, 0], color: c.textStrong, focusBorder: c.primary },
   settingsRowControl_select: { w: "fit", minW: 100, maxW: 240 },

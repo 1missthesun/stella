@@ -1,4 +1,4 @@
-import { mixOklch, sheet, look, fontSize, font, radius } from "../theme";
+import { fixed, mixOklch, sheet, look, fontSize, font, radius } from "../theme";
 
 export const useProviderModelPicker = sheet((c, t) => ({
   modelPickerShell: { minH: 0 },
@@ -31,13 +31,13 @@ export const useProviderModelPicker = sheet((c, t) => ({
   modelPickerModelRow_modelPickerModel: { grow: 1, shrink: true, minW: 0 },
   modelPickerModelActions: { absolute: { right: 6 }, align: "center", gap: 3, opacity: 0, inert: true, motion: { dur: 0.12 } },
   modelPickerModelActionsOpen: { opacity: 1 },
-  modelPickerModelStar: { pad: 1, align: "center", justify: "center", w: 24, h: 24, border: "#00000000", radius: radius.sm, color: c.textWeak, motion: { dur: 0.12 }, hoverColor: c.textStrong, hover: mixOklch(c.textStrong, 10, "transparent"), focusFill: mixOklch(c.textStrong, 10, "transparent") },
-  modelPickerModelReason: { pad: 1, align: "center", justify: "center", w: 24, h: 24, border: "#00000000", radius: radius.sm, color: c.textWeak, motion: { dur: 0.12 }, hoverColor: c.textStrong, hover: mixOklch(c.textStrong, 10, "transparent"), focusFill: mixOklch(c.textStrong, 10, "transparent") },
+  modelPickerModelStar: { pad: 1, align: "center", justify: "center", w: 24, h: 24, border: fixed.clear, radius: radius.sm, color: c.textWeak, motion: { dur: 0.12 }, hoverColor: c.textStrong, hover: mixOklch(c.textStrong, 10, "transparent"), focusFill: mixOklch(c.textStrong, 10, "transparent") },
+  modelPickerModelReason: { pad: 1, align: "center", justify: "center", w: 24, h: 24, border: fixed.clear, radius: radius.sm, color: c.textWeak, motion: { dur: 0.12 }, hoverColor: c.textStrong, hover: mixOklch(c.textStrong, 10, "transparent"), focusFill: mixOklch(c.textStrong, 10, "transparent") },
   modelPickerModelStarFavorite: { color: c.warning, hoverColor: c.warning },
   modelPickerModelReasonActive: { color: c.textStrong, border: c.panelSurfaceBorder, gradient: t.gradient.panel },
   modelPickerModelStarDisabled: { opacity: 0.4 },
   modelPickerModelReasonDisabled: { opacity: 0.4 },
-  modelPickerModel: { ...look(fontSize.base, font.sansWeight), py: 6, px: 11, align: "center", justify: "between", gap: 10, border: "#00000000", radius: radius.sm, color: c.textBase, textAlign: "start", motion: { dur: 0.08 }, hover: mixOklch(c.textStrong, 7, "transparent"), hoverColor: c.textStrong, focusFill: mixOklch(c.textStrong, 7, "transparent") },
+  modelPickerModel: { ...look(fontSize.base, font.sansWeight), py: 6, px: 11, align: "center", justify: "between", gap: 10, border: fixed.clear, radius: radius.sm, color: c.textBase, textAlign: "start", motion: { dur: 0.08 }, hover: mixOklch(c.textStrong, 7, "transparent"), hoverColor: c.textStrong, focusFill: mixOklch(c.textStrong, 7, "transparent") },
   modelPickerModelSelected: { gradient: t.gradient.panel, border: c.panelSurfaceBorder, color: c.textStrong },
   modelPickerModelRestricted: { opacity: 0.45, hoverColor: c.textBase },
   modelPickerModelText: { gap: 2, grow: 1, shrink: true, minW: 0 },

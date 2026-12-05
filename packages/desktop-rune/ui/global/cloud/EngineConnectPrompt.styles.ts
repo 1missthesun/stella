@@ -1,4 +1,4 @@
-import { mixOklch, sheet, radius, look, fontSize, font } from "../../theme";
+import { mixOklch, sheet, look, fontSize, font } from "../../theme";
 
 export const useEngineConnectPrompt = sheet((c) => ({
   engineConnectPrompt: { py: 4, gap: 6 },

@@ -1,3 +1,4 @@
+import { fixed } from "../../theme";
 import { Button, Icons, Dialog, DialogHeader, DialogTitle } from "../../kit";
 import { useSelfHost } from "./self-host.styles";
 import { serverNow } from "@stella/contracts/server-clock";
@@ -43,8 +44,8 @@ export function ConnectDeviceDialog({ onClose }: { onClose: () => void }) {
       width: 400,
       margin: 1,
       errorCorrection: "M",
-      dark: "#000000",
-      light: "#ffffff",
+      dark: fixed.black,
+      light: fixed.white,
     });
     pendingId.current = result.pairingId;
     setState({ kind: "ready", pairing: { ...result, qr } });

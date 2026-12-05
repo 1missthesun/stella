@@ -669,8 +669,8 @@ function AgentFollowUpsHeading({ count, open, first, onToggle }: { count: number
       mt={first ? 0 : 10}
       mb={4}
       mx={4}
-      radius={4}
-      focusRing={{ width: 2, offset: 1, color: tk.c.ring, radius: 4 }}
+      radius={radius.xs}
+      focusRing={{ width: 2, offset: 1, color: tk.c.ring, radius: radius.xs }}
       onPress={onToggle}
     >
       <text {...look(fontSize.xs, 500, { em: 0.02 })} color={tk.c.textWeak} nowrap truncate>

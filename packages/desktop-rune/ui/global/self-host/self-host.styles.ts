@@ -1,4 +1,4 @@
-import { mixOklch, sheet, look, fontSize, font, radius } from "../../theme";
+import { fixed, mixOklch, sheet, look, fontSize, font, radius } from "../../theme";
 
 export const useSelfHost = sheet((c, t) => ({
   dialog_selfHostDialog: { pad: 1, w: 460, maxW: "full", fill: c.overlayTop, gradient: t.gradient.overlay, border: c.borderWeak },
@@ -7,7 +7,7 @@ export const useSelfHost = sheet((c, t) => ({
   selfHostDialogText: { ...look(fontSize.md, font.sansWeight, { lh: 1.5, family: "sans" }), color: c.textBase },
   selfHostDialogNotice: { ...look(fontSize.sm, font.sansWeight, { lh: 1.5, family: "sans" }), py: 10, px: 12, color: c.textBase, radius: radius.lg, fill: mixOklch(c.textStrong, 5, "transparent") },
   selfHostDialogMeta: { ...look(fontSize.sm, font.sansWeight, { lh: 1.5, family: "sans" }), color: c.textWeak, textAlign: "center" },
-  selfHostDialogError: { ...look(fontSize.sm, font.sansWeight, { lh: 1.5, family: "sans" }), color: "#c2410c" },
+  selfHostDialogError: { ...look(fontSize.sm, font.sansWeight, { lh: 1.5, family: "sans" }), color: c.destructive },
   selfHostDialog_selfHostDialogText: { pad: 0, pl: 0, pr: 0, pb: 0, mt: 0 },
   selfHostDialogDescription: { ...look(fontSize.md, font.sansWeight), pad: 0, pl: 0, pr: 0, pb: 0 },
   selfHostDialogActions: { mt: 6, justify: "end", gap: 8 },
@@ -16,7 +16,7 @@ export const useSelfHost = sheet((c, t) => ({
   selfHostServerName: { ...look(fontSize.lg, 600), color: c.textStrong },
   selfHostServerHost: { ...look(fontSize.sm, font.sansWeight), mono: true, color: c.textBase },
   selfHostServerMeta: { ...look(fontSize.sm, font.sansWeight), color: c.textWeak },
-  selfHostQr: { pad: 8, selfAlign: "center", w: 200, h: 200, radius: radius["2xl"], fill: "#ffffff" },
+  selfHostQr: { pad: 8, selfAlign: "center", w: 200, h: 200, radius: radius["2xl"], fill: fixed.white },
   selfHostQr_img: { w: "full", h: "full" },
   selfHostQrPlaceholder: { fill: mixOklch(c.textStrong, 6, "transparent") },
   selfHostLink: { shrink: true, minW: 0, align: "center", gap: 8 },

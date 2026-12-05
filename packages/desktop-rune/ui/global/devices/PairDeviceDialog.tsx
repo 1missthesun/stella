@@ -1,3 +1,4 @@
+import { fixed } from "../../theme";
 import { Button, Icons, Dialog, DialogHeader, DialogTitle } from "../../kit";
 import { useSelfHost } from "../self-host/self-host.styles";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -22,7 +23,7 @@ const remaining = (expiresAt: number, now: number) => {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
-const qrFor = (url: string) => qrSvgDataUrl(url, { width: 400, margin: 1, errorCorrection: "L", dark: "#000000", light: "#ffffff" });
+const qrFor = (url: string) => qrSvgDataUrl(url, { width: 400, margin: 1, errorCorrection: "L", dark: fixed.black, light: fixed.white });
 
 /** This computer's one-time code: a QR code for a phone, a short code to type on another computer,
  *  and the full code for when there's no internet. */

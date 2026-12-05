@@ -6406,14 +6406,33 @@ static void hydrateStart();
 static bool hydrationRunning();
 static bool markBundleKnownGood(const string &commit);
 static bool setupActive(int stage);
+enum SetupStage { SetupInstall = 0, SetupHydrate = 1, SetupStart = 2, SetupStages = 3 };
 static SetupStartup gSetupStartup;
 // Provenance only for a bundle this run took from the default published channel.
 static bool gSetupPublishedBundle;
 static void setupEnd(int stage, const char *outcome, const string &failure);
 static void setupCountsFlushLater();
 static bool quitDuringSetupTest();
+static void setupStartBegin(const string &version);
+static void setupStartReady(const string &version);
+static void setupStageTouch(int stage);
+static Outcome superviseRun(const wstring &electron);
 
+// A start that isn't a first install's is the `start` stage until Stella is ready (launcher/common/setup_report.h):
+// one that ends before is counted, unless it ended as meant (an update's restart, a launch Stella handed on).
 static Outcome supervise(const wstring &electron) {
+    Outcome outcome = superviseRun(electron);
+    if (setupActive(SetupStart)) {
+        if (outcome.kind == OutcomeKind::Relaunch || outcome.kind == OutcomeKind::Crashed ||
+            (outcome.kind == OutcomeKind::Quit && outcome.reason.empty()))
+            setupEnd(SetupStart, nullptr, string());
+        else
+            setupEnd(SetupStart, "failed", outcome.reason.empty() ? string("other") : outcome.reason);
+    }
+    return outcome;
+}
+
+static Outcome superviseRun(const wstring &electron) {
     const char *child = isEngine(electron) ? "stella-engine" : "Electron";
     string spawnedHead, spawnedBundle;
     if (!gBundleStage)
@@ -6445,14 +6464,23 @@ static Outcome supervise(const wstring &electron) {
         setup_startup_begin(&gSetupStartup, "", isEngine(electron) ? gEngineVersion.c_str() : nullptr);
     }
     setup_startup_head(&gSetupStartup, spawnedHead.c_str());
+    const bool countsStart = !setupActive(SetupInstall);
+    char startVersion[SETUP_START_VERSION_MAX];
+    setup_start_version(startVersion, !spawnedHead.empty() ? spawnedHead.c_str() : spawnedBundle.c_str(),
+                        isEngine(electron) ? (gEngineVersion.empty() ? "rune" : gEngineVersion.c_str()) : nullptr);
     std::unique_ptr<ElectronProcess> process;
     try {
         process.reset(new ElectronProcess(electron, P.app(), P.electronLog()));
     } catch (const LauncherError &e) {
         gSetupStartup.termination = "spawn-failed";
+        if (countsStart) setupStartBegin(startVersion);
         return {OutcomeKind::Failed, 0, string(), "Stella could not be started: " + e.message, {}};
     }
     if (gSetupStartup.phase) gSetupStartup.phase = "spawned";
+    if (countsStart) {
+        setupStartBegin(startVersion);
+        process->events.after(SETUP_START_TOUCH_SECONDS, "start-touch");
+    }
     gUi->holdIncoming(process->pid());
     SupervisedRegistration registration(&process->events);
     process->events.after(O.readyTimeout, "ready-timeout");
@@ -6476,8 +6504,12 @@ static Outcome supervise(const wstring &electron) {
             if (!message) {
                 LOG("channel: ignored malformed line %s", event.text.substr(0, 200).c_str());
             } else if (op && !strcmp(op, "startup")) {
-                if (!ready && !pending && !announced)
+                if (!ready && !pending && !announced) {
+                    const char *was = gSetupStartup.phase;
                     setup_startup_progress(&gSetupStartup, mj_get_string(message, "phase"));
+                    // How far a start got, for one whose launcher is stopped meanwhile.
+                    if (gSetupStartup.phase != was) setupStageTouch(SetupStart);
+                }
             } else if (op && !strcmp(op, "ready")) {
                 if (pending || announced) {
                     // Already given up on (the ready timeout, a reported failure) or on its way out:
@@ -6496,6 +6528,7 @@ static Outcome supervise(const wstring &electron) {
                         setupEnd(0, "done", string());
                         setupCountsFlushLater();
                     }
+                    setupStartReady(startVersion);
                     if (gBundleStage) {
                         std::lock_guard<std::recursive_mutex> lock(gStateLock);
                         if (!S.bundleCommit.empty() && S.bundleReadyAt.empty()) {
@@ -6561,7 +6594,12 @@ static Outcome supervise(const wstring &electron) {
             mj_free(message);
         } else if (event.kind == Event::Timer) {
             const string &name = event.text;
-            if (name == "ready-timeout" && !ready && !pending) {
+            if (name == "start-touch" && !ready) {
+                // A waiting start's stage file says every few seconds that it still waits, so one whose
+                // launcher is stopped meanwhile is counted with about how long it waited.
+                setupStageTouch(SetupStart);
+                process->events.after(SETUP_START_TOUCH_SECONDS, "start-touch");
+            } else if (name == "ready-timeout" && !ready && !pending) {
                 LOG("supervisor: no ready within %ds", (int)O.readyTimeout);
                 gSetupStartup.termination = "timeout";
                 pending = true;
@@ -6622,6 +6660,12 @@ static Outcome supervise(const wstring &electron) {
             if (shutdownRequested) {
                 DWORD code = announced ? announcedCode : event.code;
                 if (code != 0) LOG("supervisor: %s didn't quit cleanly when shut down (%s); quitting anyway", child, detail.c_str());
+                if (setupActive(SetupStart)) {
+                    // Shut down before it was ready: abandoned, with how its exit went.
+                    if (announced) setup_startup_progress(&gSetupStartup, "host-connected");
+                    gSetupStartup.termination = setup_startup_exit_code(code);
+                    setupEnd(SetupStart, "abandoned", string());
+                }
                 return {OutcomeKind::Quit, 0, detail, string(), output};
             }
             if (pending) return {profileInUse ? OutcomeKind::ProfileInUse : OutcomeKind::Failed, 0, detail, pendingReason, output};
@@ -6977,8 +7021,7 @@ static OutsideChanges gOutside;
 // for test roots and unpublished launchers as Stella does, and are never sent
 // for a self-hosted server. Same as the Linux and macOS launchers.
 
-enum SetupStage { SetupInstall = 0, SetupHydrate = 1, SetupStages = 2 };
-static const char *const kSetupStageNames[SetupStages] = {"install", "hydrate"};
+static const char *const kSetupStageNames[SetupStages] = {"install", "hydrate", "start"};
 // gSetupSendLock: one sender at a time. The queue's own lock is SetupQueueLock. Order: gSetupLock, then the queue.
 static std::mutex gSetupLock, gSetupSendLock, gSetupQueueMutex;
 struct SetupRun {
@@ -7488,10 +7531,12 @@ static void setupCountsFlushLater() {
 }
 
 // A setup_outcome event's queue line under eventId.
-static string setupCountLine(const string &eventId, const char *stage, const char *outcome, const string &step,
+static string setupCountLine(const string &eventId, const char *stage, const char *outcome, const string &stepIn,
                              const char *cause, long long ms, const SetupStartup *startup = nullptr, int attempt = 0) {
     long long seconds = ms < 0 ? 0 : (ms + 500) / 1000;
     if (seconds > 7LL * 24 * 3600) seconds = 7LL * 24 * 3600;
+    // A start whose kind isn't known goes without one.
+    const string step = !strcmp(stage, kSetupStageNames[SetupStart]) && stepIn == "other" ? string() : stepIn;
     string line = format("{\"eventId\":\"%s\",\"occurredAtMs\":%lld,\"event\":{\"type\":\"setup_outcome\",\"stage\":\"%s\","
                          "\"outcome\":\"%s\"",
                          eventId.c_str(), wallMs(), stage, outcome);
@@ -7569,26 +7614,63 @@ static bool setupActive(int stage) {
     return gSetup[stage].active;
 }
 
+// The running stage's file again, with now as its last sign of life.
+static void setupStageTouch(int stage) {
+    std::lock_guard<std::mutex> lock(gSetupLock);
+    if (gSetup[stage].active) setupStageSave(stage);
+}
+
 // failure: the error's message for "failed", else empty. The ending goes in the queue under
-// the id the stage file names, and the stage file goes, under the queue's lock.
+// the id the stage file names, and the stage file goes, under the queue's lock. outcome
+// nullptr: the stage ends without a count (a start that reached ready, or ended as meant).
 static void setupEnd(int stage, const char *outcome, const string &failure = string()) {
     {
         std::lock_guard<std::mutex> lock(gSetupLock);
         if (!gSetup[stage].active) return;
         gSetup[stage].active = false;
-        bool failed = !strcmp(outcome, "failed");
+        bool failed = outcome && !strcmp(outcome, "failed");
         if (stage == SetupInstall && failed) gInstallFailed = true;
         string line;
-        if (setupCountsNoted(setupCountsState()))
+        if (outcome && setupCountsNoted(setupCountsState()))
             line = setupCountLine(gSetup[stage].eventId, kSetupStageNames[stage], outcome,
-                                  strcmp(outcome, "done") ? gSetup[stage].step : string(),
+                                  strcmp(outcome, "done") || stage == SetupStart ? gSetup[stage].step : string(),
                                   failed ? setup_failure_cause(failure.c_str()) : nullptr, wallMs() - gSetup[stage].startedMs,
-                                  stage == SetupInstall && failed ? &gSetupStartup : nullptr);
+                                  (stage == SetupInstall && failed) || (stage == SetupStart && strcmp(outcome, "done"))
+                                      ? &gSetupStartup : nullptr);
         SetupQueueLock queue;
         if (!line.empty()) setupQueueAddLocked(line, gSetup[stage].gen);
         setupWriteDurable(setupStageFile(stage), string());
     }
     setupCountsFlushLater();
+}
+
+// ---- A start that doesn't reach the window (setup_report.h) ----
+
+static wstring setupStartReadyFile() { return P.root + L"\\" + wide(SETUP_START_READY_FILE); }
+
+static const char *setupStartKind(const string &version, string &ready) {
+    if (!readFile(setupStartReadyFile(), ready)) return nullptr;
+    return setup_start_kind(ready.c_str(), version.c_str());
+}
+
+static void setupStartBegin(const string &version) {
+    string ready;
+    setupBegin(SetupStart, setupStartKind(version, ready));
+}
+
+// Stella is ready: the start ends (counted only as the first start of a version after an update),
+// and its version is the one the next start compares with.
+static void setupStartReady(const string &version) {
+    bool afterUpdate;
+    {
+        std::lock_guard<std::mutex> lock(gSetupLock);
+        afterUpdate = gSetup[SetupStart].active && gSetup[SetupStart].step == "after_update";
+    }
+    setupEnd(SetupStart, afterUpdate ? "done" : nullptr, string());
+    string ready;
+    const char *kind = setupStartKind(version, ready);
+    if ((!kind || strcmp(kind, "ordinary")) && !writeFileAtomic(setupStartReadyFile(), version + "\n"))
+        LOG("counts: could not save which version reached ready");
 }
 
 // At start: a stage file left by an earlier launcher is a stage it never finished, unless

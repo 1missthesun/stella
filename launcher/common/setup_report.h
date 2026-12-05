@@ -59,11 +59,13 @@ static const char *setup_failure_cause(const char *message) {
  * its own, since an older telemetry worker refuses it and a refused batch is
  * not sent again. */
 #define SETUP_STARTED_MARK "\"outcome\":\"started\""
+/* A `start` stage's count, which older workers refuse too: it goes with the `started` ones. */
+#define SETUP_START_MARK "\"stage\":\"start\""
 
-/* A step name from SETUP_OUTCOME_STEPS, or "other". */
+/* A step name from SETUP_OUTCOME_STEPS or a start's SETUP_START_KINDS, or "other". */
 static const char *setup_step_name(const char *step) {
-    static const char *const known[] = {"bootstrap", "bundle", "bun",      "engine", "git",
-                                        "source",    "sign",   "packages", "start",  NULL};
+    static const char *const known[] = {"bootstrap", "bundle", "bun",      "engine", "git",          "source",
+                                        "sign",      "packages", "start", "after_update", "ordinary", NULL};
     size_t i;
     for (i = 0; step && known[i]; i++)
         if (!strcmp(step, known[i])) return known[i];
@@ -167,6 +169,32 @@ static const char *setup_startup_signal(int signal_number) {
     }
 }
 #endif
+
+/* ---- A start that doesn't reach Stella's window (the `start` stage) ----
+ * Every start that isn't a first install's runs the `start` stage from Stella's spawn to its
+ * ready; it is counted only when it ends without one (failed, or abandoned: shut down by the
+ * user, or the launcher stopped), or as `done` for the first start of a version after an
+ * update. Which that is comes from <root>/start-ready, the version (SETUP_START_VERSION) the
+ * last start that reached ready ran: its commit (or app bundle's) and its engine. */
+#define SETUP_START_READY_FILE "start-ready"
+#define SETUP_START_VERSION_MAX 160
+#define SETUP_START_TOUCH_SECONDS 5 /* how often a waiting start's stage file is saved again */
+
+/* The version a start runs, into out: "<commit> <engine version, or electron>". */
+static void setup_start_version(char out[SETUP_START_VERSION_MAX], const char *commit, const char *engine) {
+    snprintf(out, SETUP_START_VERSION_MAX, "%.80s %.40s", commit ? commit : "", engine ? engine : "electron");
+}
+
+/* The start's kind (SETUP_START_KINDS) from start-ready's text (NULL: not there or unreadable,
+ * so not known: no kind). */
+static const char *setup_start_kind(const char *ready_text, const char *version) {
+    size_t n;
+    if (!ready_text) return NULL;
+    n = strlen(ready_text);
+    while (n && (ready_text[n - 1] == '\n' || ready_text[n - 1] == '\r')) n--;
+    if (!n) return NULL;
+    return n == strlen(version) && !memcmp(ready_text, version, n) ? "ordinary" : "after_update";
+}
 
 #define SETUP_STARTUP_MARK ",\"startup\":{"
 #define SETUP_STARTUP_FORMAT SETUP_STARTUP_MARK "\"appRelease\":\"%s\",\"engineVersion\":\"%s\"," \

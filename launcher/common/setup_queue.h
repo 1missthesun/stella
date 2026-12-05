@@ -235,12 +235,12 @@ typedef struct {
 typedef struct {
     char ids[SETUP_QUEUE_MAX_EVENTS][37];
     int count;
-    int started;   /* a batch of install `started` events (an older worker refuses those) */
+    int started;   /* a batch of install `started` and `start` stage events (an older worker refuses those) */
     char *events;  /* the lines joined with commas, malloc'd */
 } SetupQueueBatch;
 
 /* Up to SETUP_QUEUE_MAX_EVENTS of the oldest events of generation gen, all `started` or
- * none, within the worker's body size. 0 when none waits. */
+ * `start` stage events or none of them, within the worker's body size. 0 when none waits. */
 static int setup_queue_pick(const char *text, const char *gen, SetupQueueBatch *b) {
     const char *p = text ? text : "", *line;
     size_t len, off = 0, room = SETUP_QUEUE_MAX_BODY - SETUP_QUEUE_ENVELOPE;
@@ -257,7 +257,8 @@ static int setup_queue_pick(const char *text, const char *gen, SetupQueueBatch *
         size_t gen_len;
         if (!setup_queue_line_id(line, len, id) || !setup_queue_line_in(line, len, gen)) continue;
         len = setup_queue_line_body(line, len, &line_gen, &gen_len); /* the tag stays here */
-        started = setup_queue_find(line, len, SETUP_STARTED_MARK) != NULL;
+        started = setup_queue_find(line, len, SETUP_STARTED_MARK) != NULL ||
+                  setup_queue_find(line, len, SETUP_START_MARK) != NULL;
         if (b->started >= 0 && started != b->started) continue;
         if (off + len + 1 > room) {
             if (b->count) break;

@@ -60,9 +60,17 @@ export type SetupStep = (typeof SETUP_STEPS)[number];
  * How a launcher's setup of a new install ended, sent by the launcher itself:
  * `install` is everything before Stella's first window (downloading the app
  * bundle, Bun and the engine, or cloning), `hydrate` the background setup
- * after it (git, the checkout's signature, the packages).
+ * after it (git, the checkout's signature, the packages). `start` is any
+ * other start of Stella by the launcher (not a first install's) that didn't
+ * reach its window (Stella said ready): `failed` (the launcher gave up at its
+ * ready timeout, Stella reported a failure, exited or never started: its
+ * `startup` says which), `abandoned` with `startup` (the user shut Stella
+ * down before it was ready) or without it (the launcher itself was stopped,
+ * counted by the next launch). Its seconds run from Stella's spawn to that
+ * end. Its step is SETUP_START_KINDS; `done` (with its seconds) only for
+ * the first start of a version after an update.
  */
-export const SETUP_OUTCOME_STAGES = ["install", "hydrate"] as const;
+export const SETUP_OUTCOME_STAGES = ["install", "hydrate", "start"] as const;
 export type SetupOutcomeStage = (typeof SETUP_OUTCOME_STAGES)[number];
 
 /**
@@ -90,6 +98,15 @@ export const SETUP_OUTCOME_STEPS = [
   "other",
 ] as const;
 export type SetupOutcomeStep = (typeof SETUP_OUTCOME_STEPS)[number];
+
+/**
+ * A `start`'s step: `after_update` when the version it runs (its commit and
+ * engine) isn't the one the last start that reached ready ran, `ordinary`
+ * when it is; none when the launcher can't tell (no start reached ready since
+ * it was updated to one that keeps track).
+ */
+export const SETUP_START_KINDS = ["after_update", "ordinary"] as const;
+export type SetupStartKind = (typeof SETUP_START_KINDS)[number];
 
 /** Why a setup stage failed, from its error: a class, never its text. */
 export const SETUP_FAILURE_CAUSES = [
@@ -119,7 +136,7 @@ export const SETUP_STARTUP_TERMINATIONS = [
   "windows-stack-overflow", "windows-fast-fail", "windows-control-c", "windows-other-exception", "other",
 ] as const;
 
-/** First install only. No free-form errors, native codes, local Git IDs, or machine data. */
+/** A first install's failure or a `start` that didn't reach ready. No free-form errors, native codes, local Git IDs, or machine data. */
 export interface SetupStartup {
   appRelease: string; // A 12-hex published source revision, none, or other.
   engineVersion: string; // A 12-hex Rune pin, electron, none, or other.
@@ -402,7 +419,8 @@ export type AnonymousCountEvent =
       type: "setup_outcome";
       stage: SetupOutcomeStage;
       outcome: SetupOutcome;
-      step?: SetupOutcomeStep;
+      /** A `start`'s step is a SetupStartKind. */
+      step?: SetupOutcomeStep | SetupStartKind;
       cause?: SetupFailureCause;
       startup?: SetupStartup;
       seconds: number;
@@ -630,11 +648,20 @@ const isEvent = (value: unknown): value is AnonymousCountEvent => {
         hasOnlyKeys(value, ["type", "stage", "outcome", "step", "cause", "seconds", "startup", "attempt"]) &&
         isOneOf(value.stage, SETUP_OUTCOME_STAGES) &&
         isOneOf(value.outcome, SETUP_OUTCOMES) &&
-        (value.step === undefined || (value.outcome !== "started" && isOneOf(value.step, SETUP_OUTCOME_STEPS))) &&
+        (value.step === undefined ||
+          (value.outcome !== "started" &&
+            isOneOf(value.step, value.stage === "start" ? SETUP_START_KINDS : SETUP_OUTCOME_STEPS))) &&
+        // A start is counted only when it didn't reach ready, or (done) as the first start after an update.
+        (value.stage !== "start" ||
+          value.outcome === "failed" ||
+          value.outcome === "abandoned" ||
+          (value.outcome === "done" && value.step === "after_update")) &&
         (value.cause === undefined ||
           (value.outcome === "failed" && isOneOf(value.cause, SETUP_FAILURE_CAUSES))) &&
         (value.startup === undefined ||
-          (value.stage === "install" && value.outcome === "failed" && isSetupStartup(value.startup))) &&
+          (((value.stage === "install" && value.outcome === "failed") ||
+            (value.stage === "start" && (value.outcome === "failed" || value.outcome === "abandoned"))) &&
+            isSetupStartup(value.startup))) &&
         typeof value.seconds === "number" &&
         Number.isInteger(value.seconds) &&
         value.seconds >= 0 &&

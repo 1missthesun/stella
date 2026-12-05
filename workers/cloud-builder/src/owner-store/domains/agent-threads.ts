@@ -3596,6 +3596,8 @@ const routeStop = async (
         return routed;
       }
       if (stopped === "changed") throw threadChanged(thread.thread_id);
+      // Asked, but not known to have stopped yet: the stop stays owed and is asked again.
+      if (stopped === "pending") return { hold: "timeout" };
       return { outcome: "stopped" };
     }
     case "harness": {
@@ -3607,6 +3609,7 @@ const routeStop = async (
         kind: "stop",
       });
       if (outcome === "stopped") return { outcome: "stopped" };
+      if (outcome === "pending") return { hold: "timeout" };
       await settleCloudAttempt(ctx, thread, {
         status: "canceled",
         errorMessage: AGENT_STOPPED_REASON,
@@ -4008,7 +4011,7 @@ const stopCloudAttempt = async (
   ownerGeneration: string,
   cancelRequestId: string,
   source: string,
-): Promise<"stopped" | "changed"> => {
+): Promise<"stopped" | "changed" | "pending"> => {
   const turn = runningTurn(ctx.db, thread);
   if (!turn) {
     await settleCloudAttempt(ctx, thread, {
@@ -4027,7 +4030,7 @@ const stopCloudAttempt = async (
     ownerGeneration,
     cancelRequestId,
   });
-  if (outcome === "changed") return "changed";
+  if (outcome === "changed" || outcome === "pending") return outcome;
   const now = Date.now();
   recordAgentChange(
     ctx.db,

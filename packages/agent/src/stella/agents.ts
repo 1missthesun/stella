@@ -1201,6 +1201,8 @@ export function stellaAgents(host: StellaAgentsHost) {
     noteRemote(state, threadId, { kind: "started", seen: given.slice(0, -1) });
     agent.moved = true;
     agent.away = true;
+    // The engine an agent thread hosted here was started on no longer reaches it: where it moved to does.
+    delete agent.engine;
     agent.placement = moved.deviceId === AGENT_MOVE_CLOUD ? { kind: "cloud" } : { kind: "device", deviceId: moved.deviceId };
     agent.startedAt ??= Date.now();
     if (agent.held?.length) {
@@ -3873,13 +3875,42 @@ export function stellaAgents(host: StellaAgentsHost) {
   const treeAgent = async (harness: Harness, threadId: string, context: Context): Promise<TreeAgent | undefined> =>
     (await agentTree(harness, (await harness.root(context)).id, context, { here: true })).find((agent) => agent.threadId === threadId);
 
+  /**
+   * An agent thread the host runs here, in `hostedConversationId`, as one of this conversation's agents: whatever this
+   * conversation's own record of it says (one it started on the engine that hosts it here is recorded as running there),
+   * it is reached in that conversation, never sent back to the engine.
+   */
+  const hostedOrTreeAgent = async (
+    harness: Harness,
+    threadId: string,
+    hostedConversationId: number | undefined,
+    context: Context,
+  ): Promise<TreeAgent | undefined> => {
+    if (hostedConversationId === undefined) return await treeAgent(harness, threadId, context);
+    const root = await harness.root(context);
+    const state = await harness.snapshot(StellaAgentsDoc, root.id, context);
+    const record = state?.agents[threadId];
+    if (!record || record.away) return await treeAgent(harness, threadId, context);
+    const given = Object.values(state.calls).filter((call) => call.threadId === threadId);
+    const here: AgentRecord = { ...detached(record), conversationId: hostedConversationId };
+    delete here.remote;
+    return {
+      threadId,
+      record: here,
+      parentConversationId: root.id,
+      given: given.length,
+      reports: given.some((call) => call.reporter >= 0),
+    };
+  };
+
   const stopAgentByThread = async (
     harness: Harness,
     threadId: string,
     context: Context,
     stopKey: string = `stop:${threadId}:${crypto.randomUUID()}`,
+    hostedConversationId?: number,
   ): Promise<AgentSubtreeStop | undefined> => {
-    const found = await treeAgent(harness, threadId, context);
+    const found = await hostedOrTreeAgent(harness, threadId, hostedConversationId, context);
     if (!found) return undefined;
     return await stopSubtree(harness, found, (await harness.root(context)).id, context, stopKey);
   };
@@ -3888,6 +3919,7 @@ export function stellaAgents(host: StellaAgentsHost) {
     harness: Harness,
     threadId: string,
     context: Context,
+    hostedConversationId?: number,
   ): Promise<
     | {
         status: StellaAgentRecord["status"];
@@ -3900,7 +3932,7 @@ export function stellaAgents(host: StellaAgentsHost) {
       }
     | undefined
   > => {
-    const found = await treeAgent(harness, threadId, context);
+    const found = await hostedOrTreeAgent(harness, threadId, hostedConversationId, context);
     if (!found) return undefined;
     const attempt = Math.max(1, found.given);
     if (found.record.remote) {
@@ -4828,10 +4860,11 @@ export function stellaAgents(host: StellaAgentsHost) {
     harness: Harness,
     threadId: string,
     context: Context,
+    hostedConversationId?: number,
   ): Promise<"told" | "live" | "unknown" | "not_waiting"> => {
-    const standing = await agentStanding(harness, threadId, context);
+    const standing = await agentStanding(harness, threadId, context, hostedConversationId);
     if (standing?.status !== "waiting" || !standing.waitingFor) return "not_waiting";
-    const found = await treeAgent(harness, threadId, context);
+    const found = await hostedOrTreeAgent(harness, threadId, hostedConversationId, context);
     if (!found || found.record.remote || found.record.conversationId < 0) return "not_waiting";
     const wakers = await wakersOf(harness, found.record.conversationId as ConversationId, context);
     if (wakers === undefined) return "not_waiting";
@@ -4845,6 +4878,7 @@ export function stellaAgents(host: StellaAgentsHost) {
         message: IDLE_STOP_NUDGE,
         fromOrchestrator: true,
         wake: true,
+        ...(hostedConversationId !== undefined ? { hostedConversationId } : {}),
       },
       context,
     );

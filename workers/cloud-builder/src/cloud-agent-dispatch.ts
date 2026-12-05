@@ -903,7 +903,8 @@ export type PiThreadStop = Readonly<{
   attemptGeneration: number;
 }>;
 
-export type PiThreadStopResult = "stopped" | "terminal" | "changed" | "unknown";
+/** `pending`: its stop was asked here, but it was not yet known to have stopped when the call returned. */
+export type PiThreadStopResult = "stopped" | "pending" | "terminal" | "changed" | "unknown";
 
 export type CloudAgentAttemptState =
   | "running"
@@ -928,10 +929,12 @@ export type PiHarnessAgentControl = Readonly<{
   text?: string;
 }>;
 
+/** `pending`: its stop was asked, but it was not yet known to have stopped when the call returned. */
 export type PiHarnessAgentControlResult =
   | "steered"
   | "resumed"
   | "stopped"
+  | "pending"
   | "not_running"
   | "not_found";
 
@@ -1014,7 +1017,7 @@ export const cancelCloudAgentAttempt = async (args: {
   attemptGeneration: number;
   cancelRequestId: string;
   reason: string;
-}): Promise<"canceled" | "changed"> => {
+}): Promise<"canceled" | "changed" | "pending"> => {
   const stopped = await args.env.ORCHESTRATOR_SESSIONS.getByName(
     args.conversationId,
   ).stopPiThread({
@@ -1025,6 +1028,7 @@ export const cancelCloudAgentAttempt = async (args: {
     attemptGeneration: args.attemptGeneration,
   });
   if (stopped === "changed") return "changed";
+  if (stopped === "pending") return "pending";
   if (stopped !== "unknown") return "canceled";
   const response = await args.env.BUILD_SESSIONS.getByName(args.threadId).fetch(
     "https://build-session/cancel",

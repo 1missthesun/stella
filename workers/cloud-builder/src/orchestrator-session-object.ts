@@ -314,8 +314,8 @@ export class OrchestratorSessionObject extends OrchestratorTurnStart {
       const topLevel = tree.filter((entry) => entry.depth === 1).map((entry) => entry.threadId);
       for (const threadId of new Set([...extra, ...topLevel])) {
         try {
-          await runtime.stopThreadAgent(threadId, contextFor());
-          stopped.add(threadId);
+          if (await runtime.stopThreadAgent(threadId, contextFor())) stopped.add(threadId);
+          else log("error", "slack_stop_agent_unconfirmed", { threadId });
         } catch (error) {
           log("error", "slack_stop_agent_failed", { threadId, message: errorMessage(error) });
         }

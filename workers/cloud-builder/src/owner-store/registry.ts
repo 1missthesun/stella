@@ -68,7 +68,7 @@ export type OwnerHost = {
     receipt?: import("@stella/contracts/turn-plane/placement").AgentStopDeviceReceipt;
   }>;
   controlHarnessAgent(input: HarnessAgentControl): Promise<{
-    outcome: "steered" | "resumed" | "stopped" | "not_running" | "not_found";
+    outcome: "steered" | "resumed" | "stopped" | "pending" | "not_running" | "not_found";
   }>;
   cancelDeviceAgentTurn(input: {
     dispatchId: string;
@@ -84,7 +84,7 @@ export type OwnerHost = {
     attemptGeneration: number;
     ownerGeneration: string;
     cancelRequestId: string;
-  }): Promise<"canceled" | "changed">;
+  }): Promise<"canceled" | "changed" | "pending">;
   agentAttemptState(input: {
     threadId: string;
     conversationId: string;

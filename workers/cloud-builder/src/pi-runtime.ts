@@ -100,6 +100,7 @@ import {
   type AgentRun,
   type AgentDirectoryHost,
   type AgentRunEnd,
+  type AgentSubtreeStop,
   type RemoteAgentHost,
   type StellaAgentsHost,
 } from "@stella/agent/stella/agents";
@@ -2578,7 +2579,8 @@ export class PiConversationRuntime {
         context,
       );
       return;
-    }    await agents.startAgent(
+    }
+    await agents.startAgent(
       {
         key,
         description: attempt.description,
@@ -2628,18 +2630,41 @@ export class PiConversationRuntime {
     return (await this.#agentState()).authority;
   }
 
+  /**
+   * The conversation here of a thread this runtime hosts. One this conversation started on the agent-thread engine is
+   * recorded as running there, and acting on it through that record would come straight back here, so it is reached in
+   * its own conversation; such a thread whose conversation here isn't known is refused.
+   */
+  async #hostedConversation(threadId: string, context: Context): Promise<number | undefined> {
+    const hosted = this.#threadAgents.get(threadId);
+    if (!hosted) return undefined;
+    if (hosted.conversationId !== undefined) return hosted.conversationId;
+    const { harness, root } = await this.open();
+    if ((await harness.snapshot(StellaAgentsDoc, root.id, context))?.agents[threadId]?.remote) {
+      throw new Error(`${threadId} runs as an agent thread here, but its conversation here isn't known.`);
+    }
+    return undefined;
+  }
+
   async steerThreadAgent(
     args: { threadId: string; attemptGeneration: number; messageId: string; text: string },
     context: Context,
   ): Promise<void> {
     const { agents } = await this.open();
-    if (isScheduleGoneText(args.text) && (await agents.agentStanding(args.threadId, context))?.status !== "waiting") return;
+    const hostedConversationId = await this.#hostedConversation(args.threadId, context);
+    if (
+      isScheduleGoneText(args.text) &&
+      (await agents.agentStanding(args.threadId, context, hostedConversationId))?.status !== "waiting"
+    ) {
+      return;
+    }
     await agents.messageAgent(
       {
         key: `${threadCallKey(args.threadId, args.attemptGeneration)}:steer:${args.messageId}`,
         threadId: args.threadId,
         message: args.text,
         fromOrchestrator: true,
+        ...(hostedConversationId !== undefined ? { hostedConversationId } : {}),
       },
       context,
     );
@@ -2700,11 +2725,16 @@ export class PiConversationRuntime {
     await (await harness.conversation(conversationId, context))?.abort(context);
   }
 
-  async stopThreadAgent(threadId: string, context: Context): Promise<void> {
+  /** Its stop, once it stopped here (its own conversation and every agent it started) before the hold ran out. */
+  async stopThreadAgent(threadId: string, context: Context): Promise<AgentSubtreeStop | undefined> {
     const { agents } = await this.open();
-    const stopped = agents.stopAgent(threadId, context);
+    const hostedConversationId = await this.#hostedConversation(threadId, context);
+    const stopped = agents.stopAgent(threadId, context, undefined, hostedConversationId);
     stopped.catch((error: unknown) => this.#options.report(error));
-    await Promise.race([stopped, waitFor(ORIGIN_STOP_HOLD_MS)]);
+    return await Promise.race([
+      stopped.then((stop) => (stop && "here" in stop.root ? stop : undefined)),
+      waitFor(ORIGIN_STOP_HOLD_MS).then(() => undefined),
+    ]);
   }
 
   async controlHarnessAgent(
@@ -2717,25 +2747,29 @@ export class PiConversationRuntime {
       text?: string;
     },
     context: Context,
-  ): Promise<"steered" | "resumed" | "stopped" | "not_running" | "not_found"> {
+  ): Promise<"steered" | "resumed" | "stopped" | "pending" | "not_running" | "not_found"> {
     const kept = this.#state ?? (await this.#options.storage.get<PiAgentState>(PI_AGENT_STATE_KEY));
     if (!kept || kept.authority.ownerId !== input.ownerId || kept.authority.ownerGeneration !== input.ownerGeneration) {
       return "not_found";
     }
     const { agents } = await this.open();
-    const standing = await agents.agentStanding(input.threadId, context);
+    const hostedConversationId = await this.#hostedConversation(input.threadId, context);
+    const standing = await agents.agentStanding(input.threadId, context, hostedConversationId);
     if (!standing) return "not_found";
     const running = standing.status === "running";
     if (input.kind === "stop") {
       if (!running) return "not_running";
-      const stopped = agents.stopAgent(input.threadId, context);
-      stopped.catch((error: unknown) => this.#options.report(error));
-      await Promise.race([stopped, waitFor(ORIGIN_STOP_HOLD_MS)]);
-      return "stopped";
+      return (await this.stopThreadAgent(input.threadId, context)) ? "stopped" : "pending";
     }
     if (isScheduleGoneText(input.text ?? "") && standing.status !== "waiting") return running ? "steered" : "resumed";
     await agents.messageAgent(
-      { key: `control:${input.commandId}`, threadId: input.threadId, message: input.text ?? "", fromOrchestrator: true },
+      {
+        key: `control:${input.commandId}`,
+        threadId: input.threadId,
+        message: input.text ?? "",
+        fromOrchestrator: true,
+        ...(hostedConversationId !== undefined ? { hostedConversationId } : {}),
+      },
       context,
     );
     return running ? "steered" : "resumed";
@@ -2743,12 +2777,12 @@ export class PiConversationRuntime {
 
   async recheckWaiting(threadId: string, context: Context): Promise<"told" | "live" | "unknown" | "not_waiting"> {
     const { agents } = await this.open();
-    return await agents.recheckWaiting(threadId, context);
+    return await agents.recheckWaiting(threadId, context, await this.#hostedConversation(threadId, context));
   }
 
   async threadAgentRunning(threadId: string, context: Context): Promise<boolean> {
     const { agents } = await this.open();
-    return (await agents.agentStanding(threadId, context))?.status === "running";
+    return (await agents.agentStanding(threadId, context, await this.#hostedConversation(threadId, context)))?.status === "running";
   }
 
   async harnessAgentAttemptState(
@@ -2760,7 +2794,7 @@ export class PiConversationRuntime {
       return "gone";
     }
     const { agents } = await this.open();
-    const standing = await agents.agentStanding(input.threadId, context);
+    const standing = await agents.agentStanding(input.threadId, context, await this.#hostedConversation(input.threadId, context));
     if (!standing || standing.attempt > input.attemptGeneration) return "gone";
     if (standing.status === "running") return "running";
     const ended = standing.agentStatus;

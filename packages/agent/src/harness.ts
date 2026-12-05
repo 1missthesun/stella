@@ -108,11 +108,15 @@ export type OpenStellaHarness = {
     context: Context,
   ): Promise<{ threadId: string; existing: boolean }>;
   markCatchUp(threadId: string, context: Context): Promise<void>;
-  /** `stopKey` names this stop: every stop it sends on is named from it, so a stop asked again sends the same ones. */
-  stopAgent(threadId: string, context: Context, stopKey?: string): Promise<AgentSubtreeStop | undefined>;
+  /**
+   * `stopKey` names this stop: every stop it sends on is named from it, so a stop asked again sends the same ones.
+   * `hostedConversationId`, as for messageAgent, stops the thread in that conversation here.
+   */
+  stopAgent(threadId: string, context: Context, stopKey?: string, hostedConversationId?: number): Promise<AgentSubtreeStop | undefined>;
   agentStanding(
     threadId: string,
     context: Context,
+    hostedConversationId?: number,
   ): Promise<
     | {
         status: StellaAgentRecord["status"];
@@ -125,7 +129,7 @@ export type OpenStellaHarness = {
       }
     | undefined
   >;
-  recheckWaiting(threadId: string, context: Context): Promise<"told" | "live" | "unknown" | "not_waiting">;
+  recheckWaiting(threadId: string, context: Context, hostedConversationId?: number): Promise<"told" | "live" | "unknown" | "not_waiting">;
   agentRecords(context: Context): Promise<StellaAgentRecord[]>;
   /**
    * A `history` query of `caller` (an agent's thread_id, or undefined for Stella) beyond its own thread: `op: "threads"`,
@@ -280,9 +284,12 @@ export async function openStellaHarness(options: StellaHarnessOptions, context: 
     agentRecords: (recordsContext) => agents.agentRecords(harness, recordsContext),
     threadHistory: (caller, args, own, historyContext, options) => agents.threadHistory(harness, caller, args, own, historyContext, options),
     messageAgent: (args, messageContext) => agents.messageAgent(harness, args, messageContext),
-    stopAgent: (threadId, stopContext, stopKey) => agents.stopAgentByThread(harness, threadId, stopContext, stopKey),
-    agentStanding: (threadId, standingContext) => agents.agentStanding(harness, threadId, standingContext),
-    recheckWaiting: (threadId, recheckContext) => agents.recheckWaiting(harness, threadId, recheckContext),
+    stopAgent: (threadId, stopContext, stopKey, hostedConversationId) =>
+      agents.stopAgentByThread(harness, threadId, stopContext, stopKey, hostedConversationId),
+    agentStanding: (threadId, standingContext, hostedConversationId) =>
+      agents.agentStanding(harness, threadId, standingContext, hostedConversationId),
+    recheckWaiting: (threadId, recheckContext, hostedConversationId) =>
+      agents.recheckWaiting(harness, threadId, recheckContext, hostedConversationId),
     runPlacedAgent: (args, runContext) => agents.runPlacedAgent(harness, args, runContext),
     steerPlacedAgent: (args, steerContext) => agents.steerPlacedAgent(harness, args, steerContext),
     markCatchUp: (threadId, markContext) => agents.markCatchUp(harness, threadId, markContext),

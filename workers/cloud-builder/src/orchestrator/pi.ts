@@ -856,14 +856,33 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         const controlRequestId = `pi-stop:${(await scopedId(authority, parentTurnId, "message", args.key)).replaceAll("-", "")}`;
         if (await hostedPiThread(control.threadId, authority)) {
           if (!isCloudAgentControlActive(control.status) || !control.turnId) return;
-          const stopped = await this.stopPiThread({
+          const { result, stop } = await this.stopPiThreadHere({
             ownerId: authority.ownerId,
             ownerGeneration: authority.ownerGeneration,
             threadId: control.threadId,
             turnId: control.turnId,
             attemptGeneration: control.attemptGeneration,
           });
-          if (stopped !== "unknown") return;
+          if (result === "stopped") {
+            const where = "in Stella's cloud";
+            const below = [
+              ...(stop?.local ?? [])
+                .filter((threadId) => threadId !== control.threadId)
+                .map((threadId) => ({ threadId, outcome: "stopped" as const, where })),
+              ...(stop?.elsewhere ?? []).flatMap((there) => [
+                { threadId: there.threadId, outcome: there.outcome, where: there.where },
+                ...(there.descendants ?? []),
+              ]),
+            ];
+            return {
+              threadId: control.threadId,
+              outcome: "stopped",
+              where,
+              ...(below.length > 0 ? { descendants: below } : {}),
+              ...(stop?.missed.length ? { missed: stop.missed } : {}),
+            };
+          }
+          if (result !== "unknown") return;
         }
         // An agent in its own container: the owner store runs its attempts (one a message just started included, which
         // this conversation's receipt may not show yet), so its thread control stops it, with every agent it started.
@@ -1392,6 +1411,13 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
   }
 
   async stopPiThread(input: PiThreadStop): Promise<PiThreadStopResult> {
+    return (await this.stopPiThreadHere(input)).result;
+  }
+
+  /** A stop of a pi thread hosted here, with what it stopped once it stopped here. */
+  protected async stopPiThreadHere(
+    input: PiThreadStop,
+  ): Promise<{ result: PiThreadStopResult; stop?: import("@stella/agent/stella/agents").AgentSubtreeStop }> {
     const decided = await this.ctx.blockConcurrencyWhile(
       async (): Promise<PiThreadStopResult | "stop"> => {
         const record = await this.ctx.storage.get<PiThreadRecord>(
@@ -1435,11 +1461,11 @@ export abstract class OrchestratorPi extends OrchestratorCloudAgents {
         return attempt?.handedOff ? "stop" : "stopped";
       },
     );
-    if (decided !== "stop") return decided;
+    if (decided !== "stop") return { result: decided };
     const runtime = await this.openPiRuntime(this.piGatewayOrigin());
     const { contextFor } = await import("../pi-runtime.js");
-    await runtime.stopThreadAgent(input.threadId, contextFor());
-    return "stopped";
+    const stop = await runtime.stopThreadAgent(input.threadId, contextFor());
+    return stop ? { result: "stopped", stop } : { result: "pending" };
   }
 
   async piThreadAttemptState(input: CloudAgentAttemptProbe): Promise<CloudAgentAttemptState> {

@@ -278,9 +278,9 @@ const gatewayFetch = async (
   });
 };
 
-const JUDGE_PROMPT = `You label answers from the help chat on stella.sh, where Stella (an AI assistant app) answers visitors' questions about herself from her docs. Reply with exactly one word: UNSURE or ANSWERED.
+const JUDGE_PROMPT = `You label answers from the help chat on stella.sh, where a guide answers visitors' questions about Stella (an AI assistant app) from its docs. Reply with exactly one word: UNSURE or ANSWERED.
 
-UNSURE: the answer doesn't settle what the visitor asked about Stella, because her docs don't say. It says or implies she isn't sure, doesn't know, can't confirm, that something isn't listed, mentioned or covered, or it points them elsewhere instead of answering.
+UNSURE: the answer doesn't settle what the visitor asked about Stella, because its docs don't say. It says or implies the guide isn't sure, doesn't know, can't confirm, that something isn't listed, mentioned or covered, or it points them elsewhere instead of answering.
 ANSWERED: the answer settles it, including a clear yes or no about what Stella can do, a price, a plain "I can't do that", or politely declining an off-topic request.`;
 
 /**
@@ -316,7 +316,7 @@ const judgeAnswer = async (
           { role: "system", content: JUDGE_PROMPT },
           {
             role: "user",
-            content: `Visitor:\n${args.question.slice(0, 2_000)}\n\nStella:\n${args.answer.slice(0, 4_000)}`,
+            content: `Visitor:\n${args.question.slice(0, 2_000)}\n\nGuide:\n${args.answer.slice(0, 4_000)}`,
           },
         ],
         max_completion_tokens: JUDGE_MAX_TOKENS,

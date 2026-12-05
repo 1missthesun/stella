@@ -255,6 +255,10 @@ const DIRECTORY_SESSION_STALE_MS = 7 * 24 * 60 * 60_000;
  * Everyone the caller can reach, as plain rows: its own helpers, teammates (and, for a task, Stella and the one that
  * started it), and other sessions. Agents at work first, then the most recent others; the rest are `older`.
  */
+/** Own helpers a task's listing always holds, and ended threads any listing keeps among many running ones. */
+const LISTING_PINNED_MAX = 100;
+const LISTING_ENDED_MIN = 8;
+
 export const buildThreadListing = (input: {
   caller: AgentDirectoryCaller;
   agents: Array<AgentDirectoryAgentRow & { runningTools?: string[]; heldMessages?: number }>;
@@ -264,13 +268,35 @@ export const buildThreadListing = (input: {
 }): ThreadListing => {
   const now = input.now ?? serverNow();
   const { caller } = input;
-  const roster = selectAgentRoster(
-    input.agents.filter((row) => row.conversationId === caller.conversationId && row.threadId !== caller.threadId),
-  );
   const isOwn = (row: AgentDirectoryAgentRow) => (caller.threadId ? row.parentThreadId === caller.threadId : !row.parentThreadId);
   const relationOf = (row: AgentDirectoryAgentRow) =>
     isOwn(row) ? "you started it" : row.threadId === caller.parentThreadId ? AGENT_MESSAGE_STARTER_RELATION : "teammate";
-  const agents = [...roster.active, ...roster.inactive].map((row) => threadListRow(row, relationOf(row), now));
+  const candidates = [
+    ...new Map(
+      input.agents
+        .filter((row) => row.conversationId === caller.conversationId && row.threadId !== caller.threadId)
+        .map((row) => [row.threadId, row]),
+    ).values(),
+  ];
+  // A task always sees its own helpers and its starter, whatever else runs in the chat.
+  const pinned = caller.threadId
+    ? candidates
+        .filter((row) => isOwn(row) || row.threadId === caller.parentThreadId)
+        .sort((a, b) => Number(isLive(b.status)) - Number(isLive(a.status)) || newestFirst(a, b))
+    : [];
+  const shownPinned = pinned.slice(0, LISTING_PINNED_MAX);
+  const pinnedIds = new Set(pinned.map((row) => row.threadId));
+  const rest = candidates.filter((row) => !pinnedIds.has(row.threadId));
+  const live = rest.filter((row) => isLive(row.status)).sort(newestFirst);
+  const ended = rest.filter((row) => !isLive(row.status)).sort(newestFirst);
+  const shownLive = live.slice(0, AGENT_ROSTER_ACTIVE_LIMIT);
+  // The newest ended threads keep places however many run.
+  const shownEnded = ended.slice(0, Math.max(LISTING_ENDED_MIN, AGENT_ROSTER_SLOTS - shownPinned.length - shownLive.length));
+  const roster = {
+    hiddenActive: live.length - shownLive.length,
+    hiddenInactive: ended.length - shownEnded.length + pinned.length - shownPinned.length,
+  };
+  const agents = [...shownPinned, ...shownLive, ...shownEnded].map((row) => threadListRow(row, relationOf(row), now));
   const sessions = input.sessions
     .filter((row) => row.conversationId !== caller.conversationId && (row.active || now - row.updatedAt < DIRECTORY_SESSION_STALE_MS))
     .sort((a, b) => Number(b.active) - Number(a.active) || b.updatedAt - a.updatedAt)

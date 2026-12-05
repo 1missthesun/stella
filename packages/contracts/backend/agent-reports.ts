@@ -16,8 +16,14 @@ export const AGENT_REPORT_NOTE_MAX_CHARS = 1_000;
  * `routing: `/`presentation: `/`agent_state: ` lines that trail it. Only a run of such lines at the very end is a
  * footer; the same words inside the result (a quoted config, say) are part of it.
  */
-export const agentReportBody = (report: string): string | undefined =>
-  /\n(?:result|error): ([\s\S]*?)(?:\n+(?:agent_state|routing|presentation): [^\n]*)*\s*$/.exec(report)?.[1]?.trim();
+export const agentReportBody = (report: string): string | undefined => {
+  const head = /\n(?:result|error): /.exec(report);
+  if (!head) return undefined;
+  const lines = report.slice(head.index + head[0].length).split("\n");
+  while (lines.length > 1 && (REPORT_FOOTER_LINE.test(lines[lines.length - 1]!) || !lines[lines.length - 1]!.trim())) lines.pop();
+  return lines.join("\n").trim();
+};
+const REPORT_FOOTER_LINE = /^(?:agent_state|routing|presentation): /;
 
 const TWO_32 = 0x1_0000_0000;
 

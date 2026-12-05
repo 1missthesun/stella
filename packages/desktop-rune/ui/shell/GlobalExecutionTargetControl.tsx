@@ -20,6 +20,8 @@ import { fontSize, look, mix, useTokens } from "../theme";
 
 const BLOCKER_LABELS: Record<DeviceExecutionBlocker, string> = {
   offline: "Offline",
+  updating: "Updating",
+  reconnecting: "Reconnecting",
   notEnabled: "Not enabled",
   asking: "Waiting for approval",
   declined: "Declined",

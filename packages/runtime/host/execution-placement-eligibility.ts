@@ -13,6 +13,23 @@ export type ExecutionPlacementEligibilityInput = {
   canSignDeviceInput: boolean;
 };
 
+/** What keeps this computer's presence from running, named for the log (empty when it is eligible). */
+export const executionPlacementMissing = (
+  input: ExecutionPlacementEligibilityInput,
+): string[] => {
+  const missing: string[] = [];
+  if (!input.started) missing.push("started");
+  if (!input.hostReady) missing.push("hostReady");
+  if (!input.deviceIdentity?.deviceId || !input.deviceIdentity?.publicKey) missing.push("deviceIdentity");
+  if (!input.canSignDeviceInput) missing.push("signer");
+  if (!input.hasDatabase) missing.push("database");
+  if (!input.hasConnectedAccount) missing.push("connectedAccount");
+  if (!input.cloudSyncEnabled) missing.push("cloudSync");
+  if (!input.authToken) missing.push("authToken");
+  if (!input.backendUrl) missing.push("backendUrl");
+  return missing;
+};
+
 export const isExecutionPlacementEligible = (
   input: ExecutionPlacementEligibilityInput,
 ): boolean =>

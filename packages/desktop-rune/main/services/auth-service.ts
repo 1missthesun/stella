@@ -1317,6 +1317,35 @@ export class AuthService {
     runner?.setAuthToken(null);
   }
 
+  /**
+   * This main is going away (a quit, a relaunch, or an in-place swap that hands over to the next main): its timers stop
+   * and nothing it still has in flight reaches the runtime, but the runtime keeps the account it has. Leaving is not
+   * signing out: telling the runtime "signed out" here (as `stopAuthRefreshLoop` does) took this computer's
+   * presence down until the next main worked the sign-in out again, which could take minutes after a swap.
+   */
+  stopForExit() {
+    this.credentialEpoch += 1;
+    this.clearHostAuthTokenRefreshTimer();
+    this.clearSessionRetryTimer();
+    this.pendingCredentialResync = false;
+    this.refreshRetryAttempt = 0;
+    if (this.accountNotify) {
+      clearTimeout(this.accountNotify);
+      this.accountNotify = null;
+    }
+  }
+
+  /**
+   * Works out this computer's sign-in from what it has stored and keeps its runtime token fresh, without waiting for
+   * the window to ask (`configurePiRuntime`). After an in-place swap the window stays loaded and never asks again
+   * until its own token runs out, so until this ran the runtime was told no account is connected.
+   */
+  adoptStoredSession() {
+    this.hydrateSessionStateFromDisk();
+    this.bindPowerResumeRefresh();
+    this.ensureHostAuthTokenRefreshArmed();
+  }
+
   bindSingleInstanceHandler() {
     app.on("second-instance", (_event, argv, _cwd, data) => {
       const activation = readSecondInstanceActivation(data);

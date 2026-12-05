@@ -20,6 +20,8 @@ import {
   DEVICE_PRESENCE_PING_INTERVAL_MS,
   DEVICE_PRESENCE_PROOF_PREFIX,
   DEVICE_PRESENCE_PROTOCOL_VERSION,
+  DEVICE_PRESENCE_RESTART_CLOSE_CODE,
+  DEVICE_PRESENCE_RESTART_CLOSE_REASON,
   DEVICE_PRESENCE_SUBPROTOCOL,
   DEVICE_TERMINAL_RESULT_MAX_BYTES,
   DISPATCH_OFFER_WINDOW_MS,
@@ -214,6 +216,8 @@ type PlacementBridgeOptions = {
   onRegistered?: () => void;
   serveDeviceRequest?: ServeDeviceRequest;
   log?: (level: "warn" | "error", message: string, error?: unknown) => void;
+  /** Lifecycle events of the presence connection, for the process log (dialed, connected, closed and why). */
+  event?: (name: string, data: Record<string, unknown>) => void;
   now?: () => number;
   leaseRenewalGraceMs?: number;
   claimAckRetryBaseMs?: number;
@@ -393,6 +397,7 @@ export class ExecutionPlacementBridge {
   private socketPingTimer: HostTimerHandle | null = null;
   private socketProbeTimer: HostTimerHandle | null = null;
   private socketHeardAt = 0;
+  private socketDialedAt = 0;
   private socketTokenTimer: HostTimerHandle | null = null;
   /** The gate takes a fresh sign-in on the open connection (`connected.reauth`), so a refresh never hangs up. */
   private socketReauth = false;
@@ -789,7 +794,10 @@ export class ExecutionPlacementBridge {
     this.socket = null;
     this.socketProven = false;
     this.advertisedAvailability = "";
-    if (socket && socket.readyState < 2) socket.close(code, reason);
+    if (socket && socket.readyState < 2) {
+      this.options.event?.("placement.presence-closing", { code, reason });
+      socket.close(code, reason);
+    }
   }
 
   private scheduleReconnect() {
@@ -877,6 +885,8 @@ export class ExecutionPlacementBridge {
     this.socket = socket;
     this.socketProven = false;
     this.socketHeardAt = this.steady();
+    this.socketDialedAt = this.steady();
+    this.options.event?.("placement.presence-dial", { presenceSessionId });
     this.socketPingTimer?.cancel();
     this.socketPingTimer = forkInterval(DEVICE_PRESENCE_PING_INTERVAL_MS, () => {
       if (this.socket !== socket) return;
@@ -941,7 +951,16 @@ export class ExecutionPlacementBridge {
         this.log("error", "A device presence frame failed.", error),
       );
     });
-    socket.on("close", () => this.dropSocket(socket));
+    socket.on("close", (code?: unknown, reason?: unknown) => {
+      if (this.socket === socket) {
+        this.options.event?.("placement.presence-closed", {
+          code: typeof code === "number" ? code : null,
+          reason: reason ? String(reason).slice(0, 80) : "",
+          proven: this.socketProven,
+        });
+      }
+      this.dropSocket(socket);
+    });
     socket.on("error", (error: unknown) => {
       this.log("warn", "The device presence socket disconnected.", error);
     });
@@ -1048,6 +1067,10 @@ export class ExecutionPlacementBridge {
 
   private readonly serverFrameHandlers: ServerFrameHandlers = {
     connected: async (frame) => {
+      this.options.event?.("placement.presence-connected", {
+        reauth: frame.reauth === true,
+        sinceDialMs: Math.round(this.steady() - this.socketDialedAt),
+      });
       this.socketProven = true;
       this.socketReauth = frame.reauth === true;
       this.dispatchUpdatesAt = frame.dispatchUpdates === true ? this.steady() : null;
@@ -1442,9 +1465,11 @@ export class ExecutionPlacementBridge {
     );
   }
 
-  async stop(): Promise<void> {
+  /** `restarting`: Stella here is restarting (an update) and comes straight back; the backend keeps this computer
+   * as updating instead of counting it gone. */
+  async stop(options: { restarting?: boolean } = {}): Promise<void> {
     if (this.stopTask) return await this.stopTask;
-    const task = this.stopAndQuiesce();
+    const task = this.stopAndQuiesce(options.restarting === true);
     this.stopTask = task;
     try {
       await task;
@@ -1454,7 +1479,8 @@ export class ExecutionPlacementBridge {
     }
   }
 
-  private async stopAndQuiesce(): Promise<void> {
+  private async stopAndQuiesce(restarting: boolean): Promise<void> {
+    this.options.event?.("placement.bridge-stopping", { restarting });
     this.stopped = true;
     this.started = false;
     this.sessionReady = false;
@@ -1508,7 +1534,11 @@ export class ExecutionPlacementBridge {
         );
       }
     }
-    this.closeSocket(1000, "desktop_stopped");
+    if (restarting) {
+      this.closeSocket(DEVICE_PRESENCE_RESTART_CLOSE_CODE, DEVICE_PRESENCE_RESTART_CLOSE_REASON);
+    } else {
+      this.closeSocket(1000, "desktop_stopped");
+    }
     this.rejectPendingWaits("The execution placement bridge stopped.");
     this.lifecycleEpoch += 1;
     if (!cancellationsAcknowledged) {

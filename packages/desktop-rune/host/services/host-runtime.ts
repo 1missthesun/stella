@@ -335,7 +335,8 @@ export async function teardown(options: { keepRuntime?: boolean; settle?: ApplyS
   safe("office-preview-bridge", () => state.officePreviewBridgeStop?.());
   await safeAsync("browser-bridge", () => state.stellaBrowserBridgeService?.stop?.());
 
-  safe("auth-refresh", () => services.authService?.stopAuthRefreshLoop?.());
+  // Handed over, not signed out: the runtime keeps its account and this computer's presence stays up through the swap.
+  safe("auth-refresh", () => services.authService?.stopForExit?.());
   safe("claude-accounts", () => services.claudeLocalAccounts?.dispose?.());
   safe("claude-updater", () => services.claudeCliUpdater?.dispose?.());
   safe("antigravity-updater", () => services.antigravityCliUpdater?.dispose?.());

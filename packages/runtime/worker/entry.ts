@@ -117,6 +117,8 @@ const main = async () => {
     await runtimeServer.shutdown().catch(() => undefined);
   });
   let shuttingDown = false;
+  /** Why the lifecycle is shutting this runtime down: "restart" is an update or a runtime reload, back in seconds. */
+  let shutdownReason: string | null = null;
 
   let lifecycle: WorkerLifecycleServer | null = null;
   let serverIdentity: RuntimeServerIdentity | undefined;
@@ -162,6 +164,7 @@ const main = async () => {
       resumeWork: () => runtimeServer.resumeWork(),
       shouldKeepAlive: () => runtimeServer.holdsWorkerAlive(),
       onShutdown: async (reason) => {
+        shutdownReason = reason;
         const startedAt = Date.now();
         const closed = await Promise.race([
           closeRootScope().then(() => true),
@@ -260,7 +263,8 @@ const main = async () => {
       onQuitRequested: () => runtimeLifecycle.requestQuit(),
       onRelaunching: () => runtimeLifecycle.noteRelaunching(),
     });
-    finalizers.push(() => clientServer.close());
+    // A restart tells the backend this computer is coming straight back, so it reads as updating rather than gone.
+    finalizers.push(() => clientServer.close({ restarting: shutdownReason === "restart" }));
     attachPeer = (peer) => {
       runtimeLifecycle.noteClientConnected();
       peer.on("closed", () => runtimeLifecycle.noteClientDisconnected());

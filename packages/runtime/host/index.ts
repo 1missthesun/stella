@@ -22,7 +22,7 @@ import {
 import { resolveRuntimeWorkerEntry } from "../kernel/shared/runtime-paths.js";
 import { getFileLogger } from "@stella/node-shared/observability/file-logger.js";
 import type { LocalSchedulerService } from "../kernel/local-scheduler-service.js";
-import { isExecutionPlacementEligible } from "./execution-placement-eligibility.js";
+import { executionPlacementMissing, isExecutionPlacementEligible } from "./execution-placement-eligibility.js";
 import {
   ConversationPlacements,
   isCloudHandedOff,
@@ -278,6 +278,8 @@ export class StellaRuntimeHost {
   hostExecutionPlacementSyncQueue: Promise<void> = Promise.resolve();
   hostExecutionPlacementRetryTimer: HostTimerHandle | null = null;
   hostExecutionPlacementRetryAttempt = 0;
+  /** The last reason the placement bridge was off, so the log names each change once. */
+  hostExecutionPlacementOffReason: string | null = null;
   placedDispatchByRunId = new Map<string, PlacedDispatch>();
   placements = new ConversationPlacements();
   claudeCodeLogin: { signedIn: boolean; at: number; pending?: Promise<void> } = { signedIn: false, at: 0 };
@@ -795,7 +797,7 @@ export class StellaRuntimeHost {
   }
   async syncHostExecutionPlacementNow() {
     this.cancelHostExecutionPlacementRetry();
-    const eligible = isExecutionPlacementEligible({
+    const eligibility = {
       started: this.started,
       hostReady: this.hostReady,
       deviceIdentity: this.deviceIdentity,
@@ -806,7 +808,18 @@ export class StellaRuntimeHost {
       backendUrl: this.getConfiguredHostBackendUrl(),
       canSignDeviceInput:
         typeof this.options.hostHandlers.signDeviceInput === "function",
-    });
+    };
+    const eligible = isExecutionPlacementEligible(eligibility);
+    if (!eligible) {
+      const missing = executionPlacementMissing(eligibility).join(",");
+      if (this.hostExecutionPlacementBridge || this.hostExecutionPlacementOffReason !== missing) {
+        getFileLogger()?.process("placement.bridge-off", {
+          missing,
+          wasRunning: Boolean(this.hostExecutionPlacementBridge?.isRunning),
+        });
+      }
+      this.hostExecutionPlacementOffReason = missing;
+    }
     const client = eligible ? this.ensureHostBackendClient() : null;
     if (
       this.hostExecutionPlacementBridge &&
@@ -840,6 +853,10 @@ export class StellaRuntimeHost {
       placementAttachmentPaths,
       resolvePlacementAttachments,
     } = await import("./placement-attachments.js");
+    this.hostExecutionPlacementOffReason = null;
+    getFileLogger()?.process("placement.bridge-start", {
+      replacing: Boolean(previous),
+    });
     const bridge = createExecutionPlacementBridge({
       client,
       database: this.hostDatabase,
@@ -1264,6 +1281,7 @@ export class StellaRuntimeHost {
           );
         }
       },
+      event: (name, data) => getFileLogger()?.process(name, data),
       log: (level, message, error) => {
         const logger = level === "error" ? console.error : console.warn;
         if (error === undefined) {
@@ -1361,7 +1379,8 @@ export class StellaRuntimeHost {
     this.events.emit("runtime-connected", undefined);
     this.events.emit("runtime-ready", await this.buildHealthSnapshot(null));
   }
-  async stop(options?: { killWorker?: boolean }) {
+  /** `restarting`: this runtime is restarting (an update) and comes straight back; the backend hears that. */
+  async stop(options?: { killWorker?: boolean; restarting?: boolean }) {
     this.started = false;
     this.hostReady = false;
     this.workerHealthCache = null;
@@ -1371,13 +1390,31 @@ export class StellaRuntimeHost {
     await this.workerController.stop(
       options?.killWorker ? "restart" : "stopped",
     );
-    await this.stopHostServices();
+    await this.stopHostServices(options?.restarting ? { restarting: true } : undefined);
     this.deviceIdentity = null;
     this.configCache = {};
     this.events.emit("runtime-disconnected", { reason: "stopped" });
   }
   async configure(params: RuntimeConfigureParams) {
+    const before = this.configCache;
     this.configCache = { ...this.configCache, ...params };
+    const after = this.configCache;
+    const signedInBefore = Boolean(before.authToken?.trim());
+    const signedInAfter = Boolean(after.authToken?.trim());
+    if (
+      before.hasConnectedAccount !== after.hasConnectedAccount ||
+      signedInBefore !== signedInAfter ||
+      before.backendUrl !== after.backendUrl ||
+      before.cloudSyncEnabled !== after.cloudSyncEnabled
+    ) {
+      getFileLogger()?.process("host.account-config", {
+        hasConnectedAccount: after.hasConnectedAccount ?? null,
+        token: signedInAfter,
+        tokenChanged: before.authToken !== after.authToken,
+        backendUrl: after.backendUrl ? "set" : null,
+        cloudSync: after.cloudSyncEnabled ?? null,
+      });
+    }
     this.syncHostAccountServices();
     await this.syncHostExecutionPlacement();
     const connection = this.workerController.getConnection();
@@ -2674,7 +2711,7 @@ export class StellaRuntimeHost {
     // on demand via ensureSchedulerAsync if any schedule RPC arrives sooner).
     this.scheduleLocalSchedulerStart(this.schedulerGeneration, LOCAL_SCHEDULER_DEFER_MS);
   }
-  async stopHostServices() {
+  async stopHostServices(options?: { restarting?: boolean }) {
     this.schedulerGeneration += 1;
     this.schedulerRetryAttempt = 0;
     if (this.schedulerStartTimer) {
@@ -2689,7 +2726,7 @@ export class StellaRuntimeHost {
     this.placements.clear();
     this.cancelHostExecutionPlacementRetry();
     await this.hostExecutionPlacementSyncQueue;
-    await this.hostExecutionPlacementBridge?.stop();
+    await this.hostExecutionPlacementBridge?.stop(options?.restarting ? { restarting: true } : undefined);
     this.hostExecutionPlacementBridge = null;
     this.hostDatabase?.close();
     this.hostDatabase = null;

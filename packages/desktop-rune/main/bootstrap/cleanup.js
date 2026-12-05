@@ -33,8 +33,9 @@ export const registerBootstrapProcessCleanups = (context) => {
         }
         return runtimeTeardown.promise;
     };
+    // Quitting or relaunching is not signing out: the runtime (kept across a relaunch) keeps its account.
     processRuntime.registerCleanup("before-quit", "auth-refresh-loop", () => {
-        context.services.authService.stopAuthRefreshLoop();
+        context.services.authService.stopForExit();
     });
     processRuntime.registerCleanup("before-quit", "engine-account-access", () => {
         context.services.claudeLocalAccounts.dispose();

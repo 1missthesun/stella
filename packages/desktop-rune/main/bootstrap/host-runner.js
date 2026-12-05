@@ -300,6 +300,14 @@ const connectHostRunner = async (context) => {
     if (!runner) {
         throw new Error("Host runner did not initialize.");
     }
+    // The sign-in this main has stored, before anything is sent: after an in-place swap or a relaunch the window may not
+    // ask (configurePiRuntime) for minutes, and the runtime must not hear "no account" meanwhile.
+    services.authService.adoptStoredSession();
+    getMainLogger()?.process("startup.host-runner.account", {
+        connected: services.authService.getHostHasConnectedAccount(),
+        cachedToken: Boolean(services.authService.getCachedAuthToken()),
+        handover: Boolean(state.handover),
+    });
     runner.setBackendUrl(services.authService.getBackendUrl());
     runner.setHasConnectedAccount(services.authService.getHostHasConnectedAccount());
     const cachedAuthToken = services.authService.getCachedAuthToken();

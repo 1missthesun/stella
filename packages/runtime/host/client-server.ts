@@ -27,7 +27,7 @@ import { forkDelayed, type WorkerTimerHandle } from "../worker/effect-runtime.js
 
 export type RuntimeClientServerHost = {
   start(): Promise<void>;
-  stop(): Promise<unknown>;
+  stop(options?: { restarting?: boolean }): Promise<unknown>;
   ensureWorkerStarted(): Promise<unknown>;
   checkRuntimeStaleness(): Promise<void>;
   onAny(listener: (eventName: string, payload: unknown) => void): () => void;
@@ -186,7 +186,8 @@ export class RuntimeClientServer {
     return this.clients.length;
   }
 
-  async close(): Promise<void> {
+  /** `restarting`: this runtime is restarting (an update), not going away; the host says so to the backend. */
+  async close(options: { restarting?: boolean } = {}): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     this.stalenessTimer?.cancel();
@@ -195,7 +196,7 @@ export class RuntimeClientServer {
     const host = this.host;
     this.host = null;
     this.hostReady = null;
-    await host?.stop().catch(() => undefined);
+    await host?.stop(options.restarting ? { restarting: true } : undefined).catch(() => undefined);
     for (const peer of [...this.connections]) peer.dispose();
     this.wakeClientWaiters();
   }

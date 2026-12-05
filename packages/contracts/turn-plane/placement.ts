@@ -50,6 +50,8 @@ export type DeviceDestination = {
   online: boolean;
   /** Its presence connection dropped a moment ago and it has until the grace ends to come back; work for it waits. */
   reconnecting?: true;
+  /** With `reconnecting`: it said it was restarting (an update), so it has DEVICE_PRESENCE_RESTART_GRACE_MS to come back. */
+  updating?: true;
   presenceConnectionId?: string;
   availability?: DeviceAvailability;
   lastSeenAt?: number;
@@ -199,6 +201,15 @@ export const DISPATCH_OFFER_WINDOW_MS = 4_000;
  */
 export const DEVICE_PRESENCE_RECONNECT_GRACE_MS = 20_000;
 export const DISPATCH_RECONNECT_GRACE_MS = DEVICE_PRESENCE_RECONNECT_GRACE_MS;
+/**
+ * A computer that closes its presence connection with this code is restarting (an update going in, its runtime
+ * reloading) and comes straight back: the backend keeps it as updating, online, for DEVICE_PRESENCE_RESTART_GRACE_MS
+ * instead of the plain reconnect grace. Any other close is a plain drop.
+ */
+export const DEVICE_PRESENCE_RESTART_CLOSE_CODE = 4010;
+export const DEVICE_PRESENCE_RESTART_CLOSE_REASON = "restarting";
+/** Bounds how long a computer that said it was restarting counts as online; past it, it is offline like any other. */
+export const DEVICE_PRESENCE_RESTART_GRACE_MS = 120_000;
 /**
  * A selected computer that is online (connected, ready, pinging) but slow to claim keeps its offer this
  * long after the send, re-offered every offer window: a busy desktop can take tens of seconds to answer,

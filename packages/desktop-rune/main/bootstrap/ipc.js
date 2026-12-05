@@ -18,6 +18,7 @@ import { mediaPage, voicePage } from "../../host/media/media-page.ts";
 import { toggleRealtimeVoice, } from "../services/realtime-voice-control.js";
 import { WakewordService } from "../services/wakeword-service.js";
 import { EngineWakeWord, engineHasWakeWord } from "../services/engine-wake-word.js";
+import { disposeWakeModelPrefetch } from "../services/wake-word-model.js";
 import { loadLocalPreferences, } from "@stella/node-shared/preferences/local-preferences";
 import { appSourceState, browserViewState } from "../api/events.js";
 import { createAuxWindowsApi } from "../api/aux-windows.js";
@@ -716,6 +717,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     isDictationActive = () => Boolean(dictationTap.isActive?.());
     startHandsFreeDictation = () => dictationTap.toggle({ handsFree: true });
     state.dictationDispose = dictationTap.dispose;
+    state.prefetchLocalDictationModel = dictationTap.prefetchModel;
     services.globalInputHook.setDictationTapHandlers({ isEnabled: dictationTap.isEnabled, toggle: dictationTap.toggle });
     const showStella = createShowStellaApi({
         getStellaDataDir: lifecycle.getStellaDataDir,
@@ -760,12 +762,13 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
     });
     const restartWakewordAfterResume = () => wakeword?.restart();
     powerMonitor.on("resume", restartWakewordAfterResume);
-    const disposeWakeword = () => {
+    const disposeWakeword = async () => {
         wakewordDisposed = true;
         wakewordEnabledForRuntime = false;
         voiceRuntimeOverlayClaimed = false;
         powerMonitor.removeListener("resume", restartWakewordAfterResume);
         wakeword?.dispose();
+        await disposeWakeModelPrefetch();
         wakeword = null;
     };
     state.wakewordDispose = disposeWakeword;

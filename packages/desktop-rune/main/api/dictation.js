@@ -418,6 +418,11 @@ export const createDictationApi = (options) => {
             if (onDevice instanceof LocalDictation)
                 await onDevice.dispose();
         },
+        /** Linux and Windows: kicks off the background Phonon model download after first paint. */
+        prefetchModel: () => {
+            if (onDevice instanceof LocalDictation)
+                onDevice.prefetchModel();
+        },
         api: {
             dictation: {
                 /** @type {(payload: { requestId: string; wav: ArrayBuffer }) => { text: string } | Promise<{ text: string }>} */

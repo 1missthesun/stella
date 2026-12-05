@@ -1,32 +1,42 @@
 // The Phonon-2.5 speech model that local dictation runs (engine/phonon, Linux and Windows).
 //
 // One immutable file, named by its SHA-256 on dl.stella.sh (scripts/publish-dictation-model.mjs puts
-// it there). It downloads in the background a while after launch, so the first window and first-run
-// setup never wait on it, and at once when someone dictates before it's here. The download resumes
-// from what an earlier one left (an HTTP Range request onto `<file>.partial`), is checked against its
-// size and SHA-256, and becomes the model only by a rename, so a half-written model never loads.
+// it there). It downloads in the background after the first window paints (deferred-startup.js), so
+// launching Stella never waits on it, and at once when someone dictates before it's here.
+//
+// Uses 4-way parallel HTTP Range requests with per-segment resume and 2 MiB write coalescing
+// (model-download.ts), verifies size and SHA-256 with Bun's native CryptoHasher, and becomes the
+// model only by an atomic rename.
 //
 // The SHA-256 is checked once, when the file arrives (or when a model of unknown origin is first
 // used), and recorded beside it (`<file>.verified`: the hash and the identity of the file that had it:
 // volume, file id, size, modified and changed times). Later launches trust that record while the same
 // file is there unchanged, so the first dictation after a launch never re-reads 173 MB before it can
-// start (a fraction of a second to over a second on a laptop, plus 173 MB of file cache).
+// start.
 //
 // When upgrading from v1 (`PHONON_MODEL_V1`) to v2 (`PHONON_MODEL`), an existing v1 file stays ready
 // and usable for dictation the entire time v2 downloads in the background. v1 is only removed after
 // v2 is SHA-256 verified on disk AND successfully loaded by the engine.
 
-import { createHash, randomUUID } from "node:crypto";
-import { type BigIntStats, createReadStream, existsSync, promises as fs, statSync } from "node:fs";
-import os from "node:os";
+import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { getFileLogger } from "@stella/node-shared/observability/file-logger";
+import {
+  DownloadLockedError,
+  ModelDownloadError,
+  type ModelFileSpec,
+  downloadVerifiedFile,
+  installRoot,
+  installedWithSize,
+  isLockHeld,
+  pathIdentity,
+  stampPath,
+  verifyInstalledFile,
+  withDownloadLock,
+} from "./model-download.js";
 
-export type PhononModelSpec = {
-  readonly name: string;
-  readonly bytes: number;
-  readonly sha256: string;
-};
+export type PhononModelSpec = ModelFileSpec;
+export { ModelDownloadError };
 
 /** v2 streaming-layer Phonon-2.5 model (<=100 MB RAM, <0.05 s cold start, <1 ms key-up). */
 export const PHONON_MODEL: PhononModelSpec = {
@@ -57,21 +67,11 @@ export const phononModelUrl = (spec: PhononModelSpec = activeTargetSpec()): stri
   return `${base}/models/dictation/${spec.name}/${spec.sha256}/${spec.name}.sphn`;
 };
 
-/** The launchers' install root (STELLA_LAUNCHER_DATA_DIR, as chrome-runtime.ts reads it), else where it would be: local, never roaming. */
-const installRoot = (): string => {
-  const launcher = process.env.STELLA_LAUNCHER_DATA_DIR?.trim() || process.env.STELLA_LAUNCHER_ROOT?.trim();
-  if (launcher) return path.resolve(launcher.replace(/^~(?=$|[\\/])/, os.homedir()));
-  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Stella");
-  if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Application Support", "Stella");
-  const xdg = process.env.XDG_DATA_HOME?.trim();
-  return path.join(xdg || path.join(os.homedir(), ".local", "share"), "stella");
-};
-
 export const modelDir = (): string => path.join(installRoot(), "models", "dictation");
 export const modelPath = (spec: PhononModelSpec = activeTargetSpec()): string => path.join(modelDir(), fileNameOf(spec));
 
-/** How long after launch the background download starts: setup and the first window come first. */
-const BACKGROUND_DELAY_MS = 45_000;
+/** Fallback delay if `scheduleBackground()` is called outside deferred-startup (e.g. after invalidation). */
+const BACKGROUND_DELAY_MS = 10_000;
 const RETRY_MIN_MS = 30_000;
 const RETRY_MAX_MS = 30 * 60_000;
 /** Nothing arrived for this long: the connection is dead even if the socket isn't. */
@@ -82,171 +82,31 @@ const LOCK_RETRY_MS = 15_000;
 const WAITED_RETRY_MS = 5_000;
 const WAITER_FAILURES = 3;
 
-/** Download locks this process holds now, by token: shared by every host generation in it (a host swap
- * reloads this module), so a lock with this process's pid is stale only when no generation holds it. */
-const heldLocks: Set<string> = ((globalThis as Record<symbol, unknown>)[Symbol.for("stella.localDictation.heldLocks")] ??= new Set<string>()) as Set<string>;
+const note = (event: string, data?: Record<string, unknown>, warn = false): void => {
+  const logger = getFileLogger();
+  if (warn) logger?.warn(`local-dictation.${event}`, data);
+  else logger?.process(`local-dictation.${event}`, data);
+};
 
-/** The installed model for `spec`, if it is there whole (a short file never counts). */
 const installedSpec = (spec: PhononModelSpec): string | null => {
   const file = modelPath(spec);
-  try {
-    return statSync(file).size === spec.bytes ? file : null;
-  } catch {
-    return null;
-  }
+  return installedWithSize(file, spec.bytes) ? file : null;
 };
 
 export type ModelState =
-  | { phase: "ready"; path: string }
   | { phase: "missing" }
   | { phase: "downloading"; receivedBytes: number; totalBytes: number }
+  | { phase: "ready"; path: string }
   | { phase: "failed"; receivedBytes: number; totalBytes: number; error: string };
-
-class ModelDownloadError extends Error {}
-
-const note = (event: string, fields: Record<string, unknown>, warn = false): void => {
-  const logger = getFileLogger();
-  if (warn) logger?.warn(`local-dictation.${event}`, fields);
-  else logger?.process(`local-dictation.${event}`, fields);
-  console.error(`[local-dictation] ${event}`, JSON.stringify(fields));
-};
-
-const pidAlive = (pid: number): boolean => {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
-
-const hashFile = (file: string, hash: ReturnType<typeof createHash>): Promise<void> =>
-  new Promise((resolve, reject) => {
-    const stream = createReadStream(file);
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("error", reject);
-    stream.on("end", () => resolve());
-  });
-
-type VerifiedStamp = { sha256: string; identity: string };
-
-const stampPath = (file: string): string => `${file}.verified`;
-
-/** Which file this is, and whether it changed: replacing, rewriting or restoring it changes one of these. */
-const identityOf = (st: BigIntStats): string => [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(":");
-
-const pathIdentity = async (file: string): Promise<string | null> => {
-  try {
-    return identityOf(await fs.stat(file, { bigint: true }));
-  } catch {
-    return null;
-  }
-};
-
-/** `identity` is a file that hashed to `spec`: one launch records it, so later ones needn't read it again. */
-const writeStamp = async (file: string, spec: PhononModelSpec, identity: string): Promise<void> => {
-  const staged = `${stampPath(file)}.${process.pid}.${randomUUID().slice(0, 8)}`;
-  try {
-    const stamp: VerifiedStamp = { sha256: spec.sha256, identity };
-    await fs.writeFile(staged, JSON.stringify(stamp));
-    // One try: a scanner holding the record only means the next launch hashes the file again.
-    await fs.rename(staged, stampPath(file));
-  } catch {
-    await fs.rm(staged, { force: true }).catch(() => undefined);
-  }
-};
-
-/** The file now at `file` is the very one whose hash was recorded: its identity, if so. */
-const stampedIdentity = async (file: string, spec: PhononModelSpec): Promise<string | null> => {
-  try {
-    const [identity, raw] = await Promise.all([pathIdentity(file), fs.readFile(stampPath(file), "utf8")]);
-    const stamp = JSON.parse(raw) as Partial<VerifiedStamp>;
-    return identity !== null && stamp.sha256 === spec.sha256 && stamp.identity === identity ? identity : null;
-  } catch {
-    return null;
-  }
-};
-
-/** `ok`: the file at `file` (`identity`) has `spec`'s hash. `identity` is null when there was no file, or it
- * changed while it was read (the result says nothing then). */
-type Check = { ok: boolean; identity: string | null };
-
-/** Hashes one open file, and counts the result only if that same file, unchanged, is still at `file`. */
-const hashCheck = async (file: string, spec: PhononModelSpec): Promise<Check> => {
-  let handle: Awaited<ReturnType<typeof fs.open>>;
-  try {
-    handle = await fs.open(file, "r");
-  } catch {
-    return { ok: false, identity: null };
-  }
-  try {
-    const before = identityOf(await handle.stat({ bigint: true }));
-    const hash = createHash("sha256");
-    const buffer = Buffer.allocUnsafe(1 << 20);
-    let total = 0;
-    for (;;) {
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, total);
-      if (bytesRead <= 0) break;
-      hash.update(buffer.subarray(0, bytesRead));
-      total += bytesRead;
-    }
-    const after = identityOf(await handle.stat({ bigint: true }));
-    if (after !== before || (await pathIdentity(file)) !== before) return { ok: false, identity: null };
-    return { ok: total === spec.bytes && hash.digest("hex") === spec.sha256, identity: before };
-  } catch {
-    return { ok: false, identity: null };
-  } finally {
-    await handle.close().catch(() => undefined);
-  }
-};
-
-/** Verified without reading the file when its record matches; otherwise hashed, and recorded if it matches. */
-const verifyInstalled = async (file: string, spec: PhononModelSpec): Promise<Check> => {
-  const stamped = await stampedIdentity(file, spec);
-  if (stamped) return { ok: true, identity: stamped };
-  // A file replaced while it was read (another Stella installing it) is read again.
-  let check: Check = { ok: false, identity: null };
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    check = await hashCheck(file, spec);
-    if (check.identity !== null || !existsSync(file)) break;
-  }
-  if (check.ok && check.identity) await writeStamp(file, spec, check.identity);
-  else if (check.identity) await fs.rm(stampPath(file), { force: true }).catch(() => undefined);
-  return check;
-};
-
-/** Windows: an antivirus scanning the file it just saw written holds it for a moment, and the rename fails until it lets go. */
-const renameWithRetry = async (from: string, to: string): Promise<void> => {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await fs.rename(from, to);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (attempt >= 20 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-  }
-};
-
-const isLockHeld = async (lockFile: string): Promise<boolean> => {
-  const owner = await fs.readFile(lockFile, "utf8").catch(() => "");
-  if (!owner) return false;
-  const pid = Number.parseInt(owner.split(":")[0] ?? "", 10);
-  return pid === process.pid ? heldLocks.has(owner) : pidAlive(pid);
-};
 
 export class PhononModel {
   private readonly target: PhononModelSpec;
-  /** Explicitly older superseded specs (empty when running on a v1-only engine so newer models are never touched). */
   private readonly superseded: readonly PhononModelSpec[];
   private readonly fallback: PhononModelSpec | null;
   private state: ModelState;
-  /** The target file this process has seen pass its check (by identity), and the one it last judged. */
   private verifiedIdentity: string | null = null;
   private checkedIdentity: string | null = null;
-  private verifying: Promise<Check> | null = null;
+  private verifying: Promise<{ ok: boolean; identity: string | null; hashed: boolean; ms: number }> | null = null;
   private lastReceivedBytes = 0;
   private running: Promise<string> | null = null;
   private waiters: Array<{ resolve: (file: string) => void; reject: (error: Error) => void; failures: number }> = [];
@@ -300,8 +160,7 @@ export class PhononModel {
       this.checkedIdentity = now;
       return true;
     }
-    // A hover, the press and the upgrade check can all ask at once: they share one check.
-    const verifying = (this.verifying ??= verifyInstalled(file, this.target).finally(() => {
+    const verifying = (this.verifying ??= verifyInstalledFile(file, this.target).finally(() => {
       if (this.verifying === verifying) this.verifying = null;
     }));
     const check = await verifying;
@@ -317,7 +176,6 @@ export class PhononModel {
     const judged = this.checkedIdentity;
     this.verifiedIdentity = null;
     this.checkedIdentity = null;
-    // Only the file that was judged goes: another Stella may have put a good one in its place since.
     const replaced = judged !== null && (await pathIdentity(target)) !== judged;
     note("model-target-invalidated", { path: target, reason, replaced }, true);
     if (!replaced) {
@@ -356,7 +214,6 @@ export class PhononModel {
       }
       return this.state;
     }
-    // Peer process may have finished installing the model while we were waiting or failed.
     const best = this.installedBest();
     if (best) {
       this.state = { phase: "ready", path: best };
@@ -369,7 +226,18 @@ export class PhononModel {
     return () => this.listeners.delete(listener);
   }
 
-  /** Starts the download a while after launch, unless the target model is already here.
+  /** Starts the background download immediately (called from deferred-startup.js after first paint). */
+  prefetchNow(): void {
+    if (this.hasTarget() || this.running || this.disposed) return;
+    if (this.backgroundTimer) {
+      clearTimeout(this.backgroundTimer);
+      this.backgroundTimer = null;
+    }
+    if (this.retryTimer) return;
+    this.run();
+  }
+
+  /** Starts the download after a short delay, unless the target model is already here.
    * For existing v1 users, this silently upgrades to v2 in the background while v1 stays ready. */
   scheduleBackground(): void {
     if (this.hasTarget() || this.running || this.backgroundTimer || this.retryTimer || this.disposed) return;
@@ -417,8 +285,7 @@ export class PhononModel {
   }
 
   /** Removes explicitly older superseded models (e.g. v1) ONLY once the target model is verified on
-   * disk and the caller has confirmed the engine successfully loaded the target model. Never touches
-   * newer models or any other version's active `.partial`/`.lock` files. */
+   * disk and the caller has confirmed the engine successfully loaded the target model. */
   async removeSuperseded(): Promise<void> {
     if (this.superseded.length === 0) return;
     if (!(await this.verifyTargetOnDisk())) return;
@@ -433,6 +300,7 @@ export class PhononModel {
       }
       if (!existsSync(oldFile)) await fs.rm(stampPath(oldFile), { force: true }).catch(() => undefined);
       await fs.rm(`${oldFile}.partial`, { force: true }).catch(() => undefined);
+      await fs.rm(`${oldFile}.partial.ranges.json`, { force: true }).catch(() => undefined);
     }
     if (removed > 0) note("model-superseded-removed", { removed, kept: fileNameOf(this.target) });
   }
@@ -501,7 +369,7 @@ export class PhononModel {
           this.settleWaiters(error);
           throw error;
         }
-        const locked = error instanceof LockedError;
+        const locked = error instanceof DownloadLockedError;
         if (!locked) this.failures += 1;
         const fallbackPath = this.installedFallback();
         note(
@@ -510,7 +378,6 @@ export class PhononModel {
           true,
         );
         if (fallbackPath) {
-          // Keep dictation seamlessly ready on v1 while retrying the background v2 upgrade.
           if (this.state.phase !== "ready" || this.state.path !== fallbackPath) {
             this.set({ phase: "ready", path: fallbackPath });
           }
@@ -521,8 +388,6 @@ export class PhononModel {
               ? this.state.receivedBytes
               : this.lastReceivedBytes;
           this.set({ phase: "failed", receivedBytes: received, totalBytes: this.target.bytes, error: error.message });
-          // A dictation waiting on the model rides out a blip (the download resumes in a few seconds) and
-          // is told only after several failures in a row.
           if (!locked) {
             for (const waiter of this.waiters) waiter.failures += 1;
             const failed = this.waiters.filter((waiter) => waiter.failures >= WAITER_FAILURES);
@@ -538,7 +403,6 @@ export class PhononModel {
         this.retryTimer = setTimeout(() => {
           this.retryTimer = null;
           if (this.disposed || this.running) return;
-          // If a peer host finished installing the target while we waited on its lock, adopt & settle waiters!
           if (this.adoptInstalledTarget()) return;
           this.run();
         }, delay);
@@ -552,159 +416,42 @@ export class PhononModel {
   }
 
   private async download(): Promise<string> {
-    const dir = modelDir();
-    const target = modelPath(this.target);
-    const partial = `${target}.partial`;
-    await fs.mkdir(dir, { recursive: true });
-    const release = await this.lock(`${target}.lock`);
-    try {
-      if (installedSpec(this.target)) {
-        if ((await verifyInstalled(target, this.target)).ok) return target;
-        // On-disk target matched size but failed SHA-256: delete corrupt copy and re-download cleanly.
-        await fs.rm(target, { force: true });
-        await fs.rm(stampPath(target), { force: true }).catch(() => undefined);
-      } else {
-        await fs.rm(target, { force: true });
-      }
-      return await this.fetchInto(partial, target);
-    } finally {
-      await release();
-    }
-  }
-
-  /** One downloader on this computer at a time. The lock file appears whole, with its owner, in one
-   * step (a hard link of a file already written), so nobody reads it half-made. A lock whose process
-   * is gone, or this process's when no host generation here holds it, is taken over. */
-  private async lock(file: string): Promise<() => Promise<void>> {
-    const token = `${process.pid}:${randomUUID()}`;
-    const staged = `${file}.${process.pid}.${randomUUID().slice(0, 8)}`;
-    await fs.writeFile(staged, token);
-    try {
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        try {
-          await fs.link(staged, file);
-          heldLocks.add(token);
-          return async () => {
-            heldLocks.delete(token);
-            const held = await fs.readFile(file, "utf8").catch(() => "");
-            if (held === token) await fs.rm(file, { force: true });
-          };
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-          const owner = await fs.readFile(file, "utf8").catch(() => "");
-          const pid = Number.parseInt(owner.split(":")[0] ?? "", 10);
-          const live = pid === process.pid ? heldLocks.has(owner) : pidAlive(pid);
-          if (live) throw new LockedError();
-          await fs.rm(file, { force: true });
-        }
-      }
-      throw new LockedError();
-    } finally {
-      await fs.rm(staged, { force: true }).catch(() => undefined);
-    }
-  }
-
-  private async fetchInto(partial: string, target: string): Promise<string> {
-    const spec = this.target;
-    let have = await fs.stat(partial).then((s) => s.size, () => 0);
-    if (have > spec.bytes) {
-      await fs.rm(partial, { force: true });
-      have = 0;
-    }
-    const url = phononModelUrl(spec);
     const abort = new AbortController();
     this.abort = abort;
-    let stallTimer: ReturnType<typeof setTimeout> | null = null;
-    const armStall = () => {
-      if (stallTimer) clearTimeout(stallTimer);
-      stallTimer = setTimeout(() => abort.abort(new ModelDownloadError("The download stalled.")), STALL_MS);
-    };
-    this.setDownloadProgress(have);
-    note(this.installedFallback() ? "model-upgrade-download" : "model-download", { url, resumeFrom: have });
+    if (this.disposed) abort.abort(new ModelDownloadError("Stella is closing."));
     try {
-      armStall();
-      const response =
-        have < spec.bytes
-          ? await fetch(url, { headers: have > 0 ? { Range: `bytes=${have}-` } : {}, signal: abort.signal })
-          : null;
-      const hash = createHash("sha256");
-      if (response) {
-        if (response.status === 404 || response.status === 403) {
-          throw new ModelDownloadError(`The dictation model isn't available (HTTP ${response.status}).`);
-        }
-        if (!response.ok || !response.body) throw new ModelDownloadError(`The dictation model download failed (HTTP ${response.status}).`);
-        // Append only when the server resumed exactly where the partial file ends.
-        const range = response.headers.get("content-range");
-        const resumed = response.status === 206 && have > 0 && range?.startsWith(`bytes ${have}-`) === true;
-        if (!resumed) have = 0;
-        const expected = spec.bytes - have;
-        const length = Number.parseInt(response.headers.get("content-length") ?? "", 10);
-        if (Number.isFinite(length) && length !== expected) {
-          throw new ModelDownloadError(`The dictation model download has the wrong size (${length}, expected ${expected}).`);
-        }
-        if (resumed) await hashFile(partial, hash);
-        const out = await fs.open(partial, resumed ? "a" : "w");
-        let received = have;
-        let lastReport = 0;
-        try {
-          for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-            armStall();
-            received += chunk.byteLength;
-            if (received > spec.bytes) throw new ModelDownloadError("The dictation model download is larger than expected.");
-            hash.update(chunk);
-            for (let offset = 0; offset < chunk.byteLength; ) {
-              const { bytesWritten } = await out.write(chunk, offset, chunk.byteLength - offset);
-              if (bytesWritten <= 0) throw new ModelDownloadError("Writing the dictation model failed.");
-              offset += bytesWritten;
-            }
-            if (received - lastReport >= 1 << 20 || received === spec.bytes) {
-              lastReport = received;
-              this.setDownloadProgress(received);
-            }
+      const dir = modelDir();
+      const target = modelPath(this.target);
+      await fs.mkdir(dir, { recursive: true });
+      abort.signal.throwIfAborted();
+      return await withDownloadLock(
+        `${target}.lock`,
+        async () => {
+          abort.signal.throwIfAborted();
+          if (installedSpec(this.target)) {
+            if ((await verifyInstalledFile(target, this.target, abort.signal)).ok) return target;
+            await fs.rm(target, { force: true }).catch(() => undefined);
+            await fs.rm(stampPath(target), { force: true }).catch(() => undefined);
+          } else {
+            await fs.rm(target, { force: true }).catch(() => undefined);
           }
-          await out.sync();
-        } finally {
-          await out.close();
-        }
-        // A clean end of stream can still be a truncated body: count it.
-        if (received !== spec.bytes) throw new ModelDownloadError(`The dictation model download ended early (${received} of ${spec.bytes} bytes).`);
-      } else {
-        await hashFile(partial, hash);
-      }
-      // What is on disk, not what arrived, becomes the model.
-      const onDisk = (await fs.stat(partial)).size;
-      if (onDisk !== spec.bytes) {
-        await fs.rm(partial, { force: true });
-        throw new ModelDownloadError(`The dictation model file is ${onDisk} bytes, not ${spec.bytes}.`);
-      }
-      const actual = hash.digest("hex");
-      if (actual !== spec.sha256) {
-        await fs.rm(partial, { force: true });
-        throw new ModelDownloadError(`The dictation model download was corrupted (sha256 ${actual.slice(0, 12)}…).`);
-      }
-      await fs.rm(stampPath(target), { force: true }).catch(() => undefined);
-      const hashed = await fs.stat(partial, { bigint: true });
-      await renameWithRetry(partial, target);
-      // The record names the file just hashed: same volume, file id, size and contents' time (a rename
-      // changes only its change time).
-      const placed = await fs.stat(target, { bigint: true }).catch(() => null);
-      if (placed && placed.dev === hashed.dev && placed.ino === hashed.ino && placed.size === hashed.size && placed.mtimeNs === hashed.mtimeNs) {
-        await writeStamp(target, spec, identityOf(placed));
-      }
-      return target;
-    } catch (error) {
-      const reason = abort.signal.aborted ? abort.signal.reason : error;
-      if (reason instanceof ModelDownloadError) throw reason;
-      throw new ModelDownloadError(`The dictation model download failed: ${(reason as Error)?.message ?? String(reason)}`);
+          const isUpgrade = this.installedFallback() !== null;
+          await downloadVerifiedFile({
+            url: phononModelUrl(this.target),
+            target,
+            spec: this.target,
+            signal: abort.signal,
+            stallMs: STALL_MS,
+            label: "dictation model",
+            onProgress: (received) => this.setDownloadProgress(received),
+            onNote: (_ev, data) => note(isUpgrade ? "model-upgrade-download" : "model-download", data),
+          });
+          return target;
+        },
+        "Another Stella on this computer is downloading the dictation model.",
+      );
     } finally {
-      if (stallTimer) clearTimeout(stallTimer);
       if (this.abort === abort) this.abort = null;
     }
-  }
-}
-
-class LockedError extends ModelDownloadError {
-  constructor() {
-    super("Another Stella on this computer is downloading the dictation model.");
   }
 }

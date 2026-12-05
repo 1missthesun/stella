@@ -1,14 +1,25 @@
 // The "Hey Stella" wake word's two models (engine/wake, every platform): stage 1, a 1.7 MB
 // streaming Conformer that hears every 80 ms, and stage 2, a 20.6 MB verifier it asks when it
 // thinks it heard it. Immutable files named by their SHA-256 on dl.stella.sh
-// (scripts/publish-wake-word-model.mjs puts them there). They download only once someone turns
-// the wake word on, are checked against size and SHA-256, and become a model only by a rename.
+// (scripts/publish-wake-word-model.mjs puts them there).
+//
+// Both files prefetch in the background after the first window paints (deferred-startup.js),
+// download in parallel with 4-way Range requests (for stage 2) and resumable `.partial` files,
+// are verified once against size and SHA-256 with a `.verified` identity stamp (so later launches
+// check in <1 ms without re-reading 22 MB), and become a model only by an atomic rename.
 
-import { createHash, randomUUID } from "node:crypto";
-import { promises as fs, statSync } from "node:fs";
-import os from "node:os";
+import { promises as fs } from "node:fs";
 import path from "node:path";
 import { getFileLogger } from "@stella/node-shared/observability/file-logger";
+import {
+  DownloadLockedError,
+  downloadVerifiedFile,
+  installRoot,
+  installedWithSize,
+  stampPath,
+  verifyInstalledFile,
+  withDownloadLock,
+} from "./model-download.js";
 
 export type WakeModelFile = { readonly name: string; readonly bytes: number; readonly sha256: string };
 
@@ -24,155 +35,223 @@ export const WAKE_STAGE2: WakeModelFile = {
   sha256: "59318803178e037f95fe00f115be22b390c3a01f089f13bbbd9a99ffad503ce3",
 };
 
+const WAKE_MODELS: readonly WakeModelFile[] = [WAKE_STAGE1, WAKE_STAGE2];
+
 /** Where a published file lives: `<releases>/models/wake/<name>/<sha256>/<name>.stwk`. */
 export const wakeModelUrl = (file: WakeModelFile): string => {
   const base = (process.env.STELLA_WAKE_MODEL_BASE_URL?.trim() || `${(process.env.STELLA_RELEASES_URL?.trim() || "https://dl.stella.sh").replace(/\/+$/, "")}/models/wake`).replace(/\/+$/, "");
   return `${base}/${file.name}/${file.sha256}/${file.name}.stwk`;
 };
 
-/** The launchers' install root (as local-dictation-model.ts reads it): local, never roaming. */
-const installRoot = (): string => {
-  const launcher = process.env.STELLA_LAUNCHER_DATA_DIR?.trim() || process.env.STELLA_LAUNCHER_ROOT?.trim();
-  if (launcher) return path.resolve(launcher.replace(/^~(?=$|[\\/])/, os.homedir()));
-  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "Stella");
-  if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Application Support", "Stella");
-  const xdg = process.env.XDG_DATA_HOME?.trim();
-  return path.join(xdg || path.join(os.homedir(), ".local", "share"), "stella");
-};
-
 export const wakeModelPath = (file: WakeModelFile): string =>
   path.join(installRoot(), "models", "wake", `${file.name}-${file.sha256.slice(0, 12)}.stwk`);
 
-const sizeMatches = (file: WakeModelFile): boolean => {
-  try {
-    return statSync(wakeModelPath(file)).size === file.bytes;
-  } catch {
-    return false;
-  }
-};
-
-/** Files whose content was checked in this process (a check reads 22 MB once). */
-const verified = new Set<string>();
+/** Files whose content (or `.verified` identity stamp) was checked in this process. */
+const verifiedInProcess = new Set<string>();
 
 /** The installed file is whole and right; a wrong one is removed so it downloads again. */
-const installed = async (file: WakeModelFile): Promise<boolean> => {
+const installed = async (file: WakeModelFile, signal?: AbortSignal): Promise<boolean> => {
   const target = wakeModelPath(file);
-  if (verified.has(target)) return sizeMatches(file);
-  if (!sizeMatches(file)) return false;
-  const hash = createHash("sha256");
-  hash.update(await fs.readFile(target));
-  if (hash.digest("hex") === file.sha256) {
-    verified.add(target);
+  if (verifiedInProcess.has(target)) return installedWithSize(target, file.bytes);
+  if (!installedWithSize(target, file.bytes)) return false;
+  const check = await verifyInstalledFile(target, file, signal);
+  if (check.ok) {
+    verifiedInProcess.add(target);
     return true;
   }
   getFileLogger()?.warn("wake-word.model-damaged", { name: file.name });
-  await fs.rm(target, { force: true });
+  await fs.rm(target, { force: true }).catch(() => undefined);
+  await fs.rm(stampPath(target), { force: true }).catch(() => undefined);
   return false;
 };
 
+/** Fast synchronous check used to skip unnecessary work when both models are already on disk. */
+export const hasWakeModelsOnDisk = (): boolean =>
+  WAKE_MODELS.every((file) => installedWithSize(wakeModelPath(file), file.bytes));
+
 /** Forgets the installed models (the engine said one is damaged), so the next start fetches them again. */
 export async function discardWakeModels(): Promise<void> {
-  for (const file of [WAKE_STAGE1, WAKE_STAGE2]) {
-    verified.delete(wakeModelPath(file));
-    await fs.rm(wakeModelPath(file), { force: true });
+  for (const file of WAKE_MODELS) {
+    const target = wakeModelPath(file);
+    verifiedInProcess.delete(target);
+    await fs.rm(target, { force: true }).catch(() => undefined);
+    await fs.rm(stampPath(target), { force: true }).catch(() => undefined);
   }
 }
 
-/** Windows: an antivirus scanning the file it just saw written holds it for a moment. */
-const renameWithRetry = async (from: string, to: string): Promise<void> => {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await fs.rename(from, to);
-      return;
-    } catch (error) {
-      if (attempt >= 5 || process.platform !== "win32") throw error;
-      await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
-    }
-  }
-};
-
 /** Nothing arrived for this long: the connection is dead even if the socket isn't. */
 const STALL_MS = 30_000;
+const RETRY_MIN_MS = 15_000;
+const RETRY_MAX_MS = 15 * 60_000;
+const PREFETCH_MAX_ATTEMPTS = 3;
 
-const download = async (file: WakeModelFile, signal: AbortSignal): Promise<void> => {
-  const target = wakeModelPath(file);
-  await fs.mkdir(path.dirname(target), { recursive: true });
-  signal.throwIfAborted();
-  // A name of its own: two Stellas on this computer can fetch at once, and the first rename wins.
-  const partial = `${target}.${process.pid}-${randomUUID().slice(0, 8)}.partial`;
-  const stall = new AbortController();
-  let stallTimer = setTimeout(() => stall.abort(), STALL_MS);
-  const abort = () => stall.abort();
-  signal.addEventListener("abort", abort, { once: true });
+type SharedDownload = {
+  promise: Promise<void>;
+  controller: AbortController;
+  waiters: Set<AbortSignal>;
+};
+
+/** Single-flight per-file downloads shared between background prefetch and user-initiated enable.
+ * A download is only aborted when EVERY interested caller has aborted. */
+const inflight = new Map<string, SharedDownload>();
+
+const downloadFileShared = async (file: WakeModelFile, callerSignal: AbortSignal): Promise<void> => {
+  callerSignal.throwIfAborted();
+  if (await installed(file, callerSignal)) return;
+  callerSignal.throwIfAborted();
+
+  const key = wakeModelPath(file);
+  let entry = inflight.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    const waiters = new Set<AbortSignal>();
+    const started = performance.now();
+    const lockFile = `${key}.lock`;
+
+    const promise = withDownloadLock(
+      lockFile,
+      async () => {
+        if (await installed(file, controller.signal)) return;
+        const result = await downloadVerifiedFile({
+          url: wakeModelUrl(file),
+          target: key,
+          spec: file,
+          signal: controller.signal,
+          stallMs: STALL_MS,
+          label: `wake word model (${file.name})`,
+        });
+        verifiedInProcess.add(key);
+        getFileLogger()?.process("wake-word.model-downloaded", {
+          name: file.name,
+          bytes: file.bytes,
+          streams: result.streams,
+          resumedBytes: result.resumedBytes,
+          ms: Math.round(performance.now() - started),
+        });
+      },
+      "Another Stella on this computer is downloading the wake word model.",
+    ).finally(() => {
+      if (inflight.get(key) === entry) inflight.delete(key);
+    });
+
+    void promise.catch(() => undefined);
+    entry = { promise, controller, waiters };
+    inflight.set(key, entry);
+  }
+
+  entry.waiters.add(callerSignal);
+  let onAbort: (() => void) | null = null;
   try {
-    const response = await fetch(wakeModelUrl(file), { signal: stall.signal });
-    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-    const hash = createHash("sha256");
-    const handle = await fs.open(partial, "w");
-    let received = 0;
-    try {
-      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-        clearTimeout(stallTimer);
-        stallTimer = setTimeout(() => stall.abort(), STALL_MS);
-        received += chunk.byteLength;
-        if (received > file.bytes) throw new Error(`more than ${file.bytes} bytes`);
-        hash.update(chunk);
-        for (let at = 0; at < chunk.byteLength; ) {
-          const { bytesWritten } = await handle.write(chunk, at, chunk.byteLength - at);
-          at += bytesWritten;
-        }
+    await new Promise<void>((resolve, reject) => {
+      if (callerSignal.aborted) {
+        reject(callerSignal.reason ?? new Error("aborted"));
+        return;
       }
-    } finally {
-      await handle.close();
-    }
-    const sha = hash.digest("hex");
-    if (received !== file.bytes || sha !== file.sha256) throw new Error(`got ${received} bytes with SHA-256 ${sha}`);
-    if (!(await installed(file))) await renameWithRetry(partial, target);
-    verified.add(target);
+      onAbort = () => {
+        entry!.waiters.delete(callerSignal);
+        if (entry!.waiters.size === 0) entry!.controller.abort(callerSignal.reason ?? new Error("aborted"));
+        reject(callerSignal.reason ?? new Error("aborted"));
+      };
+      callerSignal.addEventListener("abort", onAbort, { once: true });
+      entry!.promise.then(resolve, reject);
+    });
   } finally {
-    clearTimeout(stallTimer);
-    signal.removeEventListener("abort", abort);
-    await fs.rm(partial, { force: true }).catch(() => undefined);
+    if (onAbort) callerSignal.removeEventListener("abort", onAbort);
+    entry.waiters.delete(callerSignal);
   }
 };
 
-const RETRY_MIN_MS = 15_000;
-const RETRY_MAX_MS = 15 * 60_000;
+const sleepWithAbort = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason ?? new Error("aborted"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new Error("aborted"));
+    };
+    signal.addEventListener("abort", stop, { once: true });
+  });
 
 /**
- * The model files' paths once both are on disk, downloading what is missing; tries again with a
- * growing wait until it has them or `signal` aborts (then it rejects).
+ * The model files' paths once both are on disk, downloading what is missing in parallel; tries
+ * again with a growing wait until it has them or `signal` aborts (then it rejects).
  */
 export async function ensureWakeModels(signal: AbortSignal): Promise<{ stage1: string; stage2: string }> {
   let wait = RETRY_MIN_MS;
   for (;;) {
     signal.throwIfAborted();
     try {
-      for (const file of [WAKE_STAGE1, WAKE_STAGE2]) {
-        signal.throwIfAborted();
-        if (await installed(file)) continue;
-        const started = performance.now();
-        await download(file, signal);
-        getFileLogger()?.process("wake-word.model-downloaded", { name: file.name, bytes: file.bytes, ms: Math.round(performance.now() - started) });
-      }
+      await Promise.all(WAKE_MODELS.map((file) => downloadFileShared(file, signal)));
       return { stage1: wakeModelPath(WAKE_STAGE1), stage2: wakeModelPath(WAKE_STAGE2) };
     } catch (error) {
       if (signal.aborted) throw signal.reason ?? error;
       const message = error instanceof Error ? error.message : String(error);
-      getFileLogger()?.warn("wake-word.model-download-failed", { error: message, retryInMs: wait });
-      console.warn(`[wake-word] model download failed (${message}); trying again in ${Math.round(wait / 1000)} s`);
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          signal.removeEventListener("abort", stop);
-          resolve();
-        }, wait);
-        const stop = () => {
-          clearTimeout(timer);
-          reject(new Error("aborted"));
-        };
-        signal.addEventListener("abort", stop, { once: true });
-      });
-      wait = Math.min(RETRY_MAX_MS, wait * 2);
+      const retryMs = error instanceof DownloadLockedError ? RETRY_MIN_MS : wait;
+      getFileLogger()?.warn("wake-word.model-download-failed", { error: message, retryInMs: retryMs });
+      console.warn(`[wake-word] model download failed (${message}); trying again in ${Math.round(retryMs / 1000)} s`);
+      await sleepWithAbort(retryMs, signal);
+      if (!(error instanceof DownloadLockedError)) {
+        wait = Math.min(RETRY_MAX_MS, wait * 2);
+      }
     }
   }
+}
+
+let prefetchController: AbortController | null = null;
+let prefetchPromise: Promise<boolean> | null = null;
+
+/**
+ * Downloads both wake word models in the background after launch so turning "Hey Stella" on is
+ * instant. Safe to call repeatedly; never throws. Returns true once both models are ready on disk.
+ */
+export function prefetchWakeModels(): Promise<boolean> {
+  if (prefetchPromise) return prefetchPromise;
+  const controller = new AbortController();
+  prefetchController = controller;
+  const run = (async () => {
+    let wait = RETRY_MIN_MS;
+    for (let attempt = 0; attempt < PREFETCH_MAX_ATTEMPTS; attempt += 1) {
+      if (controller.signal.aborted) return false;
+      try {
+        const allReady = (await Promise.all(WAKE_MODELS.map((file) => installed(file, controller.signal)))).every(Boolean);
+        if (allReady) return true;
+        await Promise.all(WAKE_MODELS.map((file) => downloadFileShared(file, controller.signal)));
+        return true;
+      } catch (error) {
+        if (controller.signal.aborted) return false;
+        const message = error instanceof Error ? error.message : String(error);
+        getFileLogger()?.warn("wake-word.model-prefetch-failed", { error: message, attempt: attempt + 1 });
+        if (attempt + 1 >= PREFETCH_MAX_ATTEMPTS) return false;
+        try {
+          await sleepWithAbort(wait, controller.signal);
+        } catch {
+          return false;
+        }
+        wait = Math.min(RETRY_MAX_MS, wait * 2);
+      }
+    }
+    return false;
+  })().finally(() => {
+    if (prefetchPromise === run) prefetchPromise = null;
+    if (prefetchController === controller) prefetchController = null;
+  });
+  prefetchPromise = run;
+  return run;
+}
+
+/** Stops any in-flight background prefetch on quit or host handover and waits for it to let go of locks. */
+export async function disposeWakeModelPrefetch(): Promise<void> {
+  const reason = new Error("Stella is closing.");
+  prefetchController?.abort(reason);
+  for (const entry of inflight.values()) {
+    if (entry.waiters.size === 0) entry.controller.abort(reason);
+  }
+  await prefetchPromise?.catch(() => undefined);
+  await Promise.allSettled([...inflight.values()].map((entry) => entry.promise));
 }

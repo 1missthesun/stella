@@ -6,9 +6,12 @@ import { resolveStellaBrowserBinaryPath } from "../utils/stella-browser-paths.js
 import { getCompanionEnabled } from "@stella/node-shared/preferences/local-preferences";
 import { noticeLinuxRealtimeLimitOnce } from "../linux-realtime-limit.js";
 import { removeEngineTimingLinesOnce } from "../observability/launcher-log-cleanup.js";
+import { engineHasWakeWord } from "../services/engine-wake-word.js";
+import { prefetchWakeModels } from "../services/wake-word-model.js";
 const CLI_UPDATERS_START_DELAY_MS = 1_500;
 const REALTIME_LIMIT_NOTICE_DELAY_MS = 2_000;
 const ORPHANED_HELPERS_DELAY_MS = 3_000;
+const VOICE_MODELS_PREFETCH_DELAY_MS = 4_000;
 const LAUNCHER_LOG_CLEANUP_DELAY_MS = 15_000;
 const ORPHAN_SWEEP_DONE_SYMBOL = Symbol.for("stella.rune.orphanedHelpersSwept");
 const runDeferredStartupTask = async (context, task) => {
@@ -33,6 +36,26 @@ const scheduleManagedAfterPaint = (context, delayMs, run) => {
         }
         run();
     }, delayMs);
+};
+const scheduleVoiceModelsPrefetch = (context) => {
+    if (process.env.STELLA_DISABLE_MODEL_PREFETCH === "1") {
+        return;
+    }
+    scheduleManagedAfterPaint(context, VOICE_MODELS_PREFETCH_DELAY_MS, () => {
+        void (async () => {
+            // Wake word models (22.4 MB, all three desktop OSes) go first so they finish quickly
+            // even on slow links, then local dictation (173 MB, Windows/Linux) follows immediately.
+            if (engineHasWakeWord()) {
+                await prefetchWakeModels();
+            }
+            if (context.state.isQuitting || context.state.processRuntime.isShuttingDown()) {
+                return;
+            }
+            context.state.prefetchLocalDictationModel?.();
+        })().catch((error) => {
+            console.debug("[startup] Voice model prefetch failed:", error instanceof Error ? error.message : String(error));
+        });
+    });
 };
 const startCliUpdaters = (context) => {
     const { services } = context;
@@ -78,6 +101,7 @@ const createDeferredStartupTasks = (context) => {
                     state.startHostRunner?.();
                     startCliUpdaters(context);
                     scheduleOrphanedHelperSweepIfPending(context);
+                    scheduleVoiceModelsPrefetch(context);
                 },
             },
         ];
@@ -148,6 +172,13 @@ const createDeferredStartupTasks = (context) => {
             afterAppPaint: true,
             run: () => {
                 scheduleOrphanedHelperSweepIfPending(context);
+            },
+        },
+        {
+            label: "voice-models-prefetch-schedule",
+            afterAppPaint: true,
+            run: () => {
+                scheduleVoiceModelsPrefetch(context);
             },
         },
         {

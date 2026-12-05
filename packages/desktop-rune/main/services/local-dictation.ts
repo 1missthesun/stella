@@ -182,7 +182,6 @@ export class LocalDictation {
         this.reconcileUpgradedModel();
       }
     });
-    this.model.scheduleBackground();
     // A host generation before this one may have left the model loaded (or a session open) in the
     // engine, which outlives it: adopt it, so it unloads on this one's idle timer.
     void engine()
@@ -219,6 +218,12 @@ export class LocalDictation {
   }
 
   invalidate(): void {}
+
+  /** Starts the background model download after the first window has painted (deferred-startup.js). */
+  prefetchModel(): void {
+    if (!engineHasLocalDictation()) return;
+    this.model.prefetchNow();
+  }
 
   /** Someone is about to dictate (the pointer is on the microphone): load the model now, or fetch it first. */
   warm(): void {

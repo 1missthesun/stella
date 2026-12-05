@@ -1067,11 +1067,14 @@ const hasView = async (request: Request, env: Cloudflare.Env, teamId: string): P
   return false;
 };
 
+const DISCONNECTED_MESSAGE =
+  "This preview is paused because this Slack workspace isn't connected to a Stella account. It comes back when the workspace connects one again.";
+
 export const servePreview = async (
   request: Request,
   env: Cloudflare.Env,
-  exports?: unknown,
-  waiter?: { waitUntil(promise: Promise<unknown>): void },
+  exports: unknown,
+  waiter: { waitUntil(promise: Promise<unknown>): void },
 ): Promise<Response> => {
   const url = new URL(request.url);
   const readOnly = request.method === "GET" || request.method === "HEAD";
@@ -1136,11 +1139,15 @@ export const servePreview = async (
       `<p>This preview is for members of the ${escapeHtml(install.teamName)} Slack workspace.</p><a class="button" href="${escapeHtml(target.toString())}">Sign in</a>`,
     );
   }
-  const paused = install.ownerId ? await hostingPause(env, install.ownerId) : null;
+  // Hosting is paid by the Stella account the workspace is connected to. With none connected (`/stella disconnect`,
+  // or that account was deleted) nobody pays, so previews pause until an account connects again.
+  const ownerId = install.ownerId;
+  if (!ownerId) return pausedHostingPage(DISCONNECTED_MESSAGE);
+  const paused = await hostingPause(env, ownerId);
   if (paused) return pausedHostingPage(`This preview is paused. ${paused}`);
   const startedAt = Date.now();
   const meter = (sku: HostingSku) => {
-    if (install.ownerId && waiter) recordHosting(env, waiter, install.ownerId, sku, sku === "static-site" ? 0 : Date.now() - startedAt);
+    recordHosting(env, waiter, ownerId, sku, sku === "static-site" ? 0 : Date.now() - startedAt);
   };
   if (isWorker) {
     if (shared) return page(503, "This preview can't run here", "<p>Live previews of apps need their own sites domain on this Stella server.</p>");

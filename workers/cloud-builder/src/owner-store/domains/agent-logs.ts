@@ -308,6 +308,7 @@ export const setAgentLogHolder = (
     `INSERT INTO agent_log_holders (thread_id, conversation_id, holder, cwd, updated_at, archive_after) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (thread_id) DO UPDATE SET holder = excluded.holder,
        cwd = COALESCE(excluded.cwd, agent_log_holders.cwd),
+       cwd_holder = CASE WHEN excluded.holder = agent_log_holders.holder THEN agent_log_holders.cwd_holder END,
        updated_at = excluded.updated_at,
        archive_after = COALESCE(agent_log_holders.archive_after, excluded.archive_after)`,
     args.threadId,
@@ -462,7 +463,8 @@ const commitAppend = (
     // Where the agent works on that computer now: what a move by someone else says stayed behind.
     if (args.cwd) {
       ctx.db.run(
-        "UPDATE agent_log_holders SET cwd = ? WHERE thread_id = ? AND holder = ? AND cwd IS NOT ?",
+        `UPDATE agent_log_holders SET cwd = ?, cwd_holder = holder
+           WHERE thread_id = ? AND holder = ? AND (cwd IS NOT ? OR cwd_holder IS NOT holder)`,
         args.cwd,
         args.threadId,
         args.holder,
@@ -657,6 +659,13 @@ const cloudAppend = (ctx: OwnerContext, raw: unknown) => {
   return append(ctx, { ...args, holder: AGENT_LOG_CLOUD_HOLDER });
 };
 
+// Whose folder `cwd` is: the holder that reported it with its own log, so a move by someone else names a folder only
+// as the departing computer's own (a self-move stores its source's folder as a hint for the destination, not as fact).
+export const AGENT_LOGS_CWD_HOLDER_MIGRATION = {
+  id: "agent-logs.6-cwd-holder",
+  statements: ["ALTER TABLE agent_log_holders ADD COLUMN cwd_holder TEXT"],
+};
+
 export const agentLogsDomain = {
   name: "agent-logs",
   migrations: [
@@ -665,6 +674,7 @@ export const agentLogsDomain = {
     AGENT_LOGS_LEAN_INDEX_MIGRATION,
     AGENT_LOGS_ORPHAN_SWEEP_MIGRATION,
     AGENT_LOGS_HOLDER_ARCHIVE_MIGRATION,
+    AGENT_LOGS_CWD_HOLDER_MIGRATION,
   ],
   jobs: {
     [AGENT_LOG_ARCHIVE_JOB]: { run: (ctx) => archiveColdRecords(ctx), maxAttempts: 10 },

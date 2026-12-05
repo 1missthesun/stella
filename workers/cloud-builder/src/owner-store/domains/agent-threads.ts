@@ -1843,7 +1843,12 @@ const moveFromOutside = async (ctx: OwnerContext, args: MoveArgs): Promise<MoveR
     "SELECT COUNT(*) AS entries, MAX(created_at) AS synced_at FROM agent_log_records WHERE thread_id = ?",
     thread.thread_id,
   );
-  const cwd = ctx.db.one<{ cwd: string | null }>("SELECT cwd FROM agent_log_holders WHERE thread_id = ?", thread.thread_id)?.cwd;
+  // Only a folder the departing computer reported itself: an older one it took over may not be where it worked.
+  const cwd = ctx.db.one<{ cwd: string | null }>(
+    "SELECT cwd FROM agent_log_holders WHERE thread_id = ? AND holder = ? AND cwd_holder = holder",
+    thread.thread_id,
+    agentLogDeviceHolder(fromDeviceId),
+  )?.cwd;
   const running = ctx.db.one<TurnRow>(
     `SELECT * FROM agent_turns WHERE thread_id = ? AND attempt_generation = ?
        AND status IN ('running', 'waiting_for_user') ORDER BY created_at DESC LIMIT 1`,
@@ -1869,9 +1874,14 @@ const moveFromOutside = async (ctx: OwnerContext, args: MoveArgs): Promise<MoveR
       reason: "device_not_found",
     });
   }
+  // Both ends as the moved agent and its starter read them: same-named computers carry their device ids.
+  const ends = moveEnds(
+    { name, deviceId: fromDeviceId },
+    target ? { name: target.label?.trim() || target.deviceId, deviceId: target.deviceId } : { name: "Stella's cloud", deviceId: CLOUD_DESTINATION },
+  );
   const receipt: MoveReceipt = {
     ...facts,
-    where: target ? `on ${target.label?.trim() || target.deviceId}` : "in Stella's cloud",
+    where: ends.where,
     to: target ? { kind: "device", deviceId: target.deviceId } : { kind: "cloud" },
   };
   const execution = toCloud ? await executionForCloudMove(ctx, thread, args.execution) : undefined;
@@ -1884,10 +1894,7 @@ const moveFromOutside = async (ctx: OwnerContext, args: MoveArgs): Promise<MoveR
     conversationId: args.conversationId,
     targetDeviceId: target?.deviceId ?? CLOUD_DESTINATION,
     prompt: relocatedAgentBrief({
-      ...moveEnds(
-        { name, deviceId: fromDeviceId },
-        target ? { name: target.label?.trim() || target.deviceId, deviceId: target.deviceId } : { name: "Stella's cloud", deviceId: CLOUD_DESTINATION },
-      ),
+      ...ends,
       ...(mover ? { by: { label: mover.description || "An agent", threadId: mover.thread_id } } : {}),
       why: AGENT_MOVE_REASON_TEXT[why],
       entries: facts.history.entries,

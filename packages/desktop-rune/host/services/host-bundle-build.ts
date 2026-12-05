@@ -204,7 +204,7 @@ const lazyReady =
   (await Bun.file(path.join(folder.path, "lazy-zod.js")).exists());
 const stamps =
   result.success && runtimeRaw.success && runtimeBytecodeOk && lazyReady && file
-    ? await stampAll([...allInputs, ...pageInputs, ...externals], BUILD_TOOLS)
+    ? await stampAll([...allInputs, ...pageInputs, ...externals, sucraseEntry], BUILD_TOOLS)
     : null;
 const changedWhileBuilding = !stamps || Object.values(stamps).some((stamp) => Number(stamp.split(":")[0]) > startedAt);
 if (!result.success || !runtimeRaw.success || !runtimeBytecodeOk || !lazyReady || !file || !bytecode || !stamps || changedWhileBuilding) {

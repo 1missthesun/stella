@@ -36,7 +36,7 @@ export type ViewCompileError = { message: string; line?: number; column?: number
 const FACTORY_PARAMS = [
   "require", "exports", "module", "console", "stella",
   "setTimeout", "clearTimeout", "setInterval", "clearInterval",
-  "requestAnimationFrame", "cancelAnimationFrame", "__h", "__F", "__hk", "__rows",
+  "requestAnimationFrame", "cancelAnimationFrame", "__h", "__F", "__hk", "__sv_rows",
 ].join(", ");
 
 /** The web's globals a view has under their usual names (runtime/dialect.js `webGlobals`); its own declarations shadow them. */
@@ -108,8 +108,10 @@ export function compileView(source: string, fileName = "view.tsx"): { ok: true; 
   const prelude = missing.names.length || missing.react ? `${missing.names.length ? `import { ${missing.names.join(", ")} } from "@stella/view"; ` : ""}${missing.react ? `import * as React from "@stella/view"; ` : ""}` : "";
   const out = prelude ? transform(source, fileName, prelude) : first;
   if (!out.ok) return out;
-  const rows = rowSitesOn() ? markRowSites(out.code) : null;
-  const stamped = mergeInserts(rows, stampHooks(rows ? rows.code : out.code));
+  // Hooks are stamped first, so a hook's signature never holds what the row-site pass inserts.
+  const hooked = stampHooks(out.code);
+  const rows = rowSitesOn() ? markRowSites(hooked.code) : null;
+  const stamped = rows ? composeInserts(hooked.inserts, rows) : hooked;
   const usesIntl = USES_INTL_RE.test(source);
   const head = usesIntl ? intlHead : plainHead;
   // The tail tells the runtime which lucide-react icons the view imports and the catalog name of each (the VM has no Proxy to answer any name).
@@ -449,23 +451,23 @@ export function lintView(source: string): ViewCompileError[] {
 const rowSitesOn = (): boolean => typeof process === "undefined" || process.env?.STELLA_VIEWS_ROWS !== "0";
 
 /**
- * The inserts of the row-site pass (made first, at offsets in its own output) and of `stampHooks`
- * (made on that output), as one list at offsets in the module as run, in order.
+ * Inserts of two passes, the second run on the first's output, as one list at offsets in the second's
+ * output, in order: what `locateInSource` takes back out. Each pass's list is at offsets in its own output.
  */
-function mergeInserts(rows: { inserts: Array<[number, number]> } | null, stamped: { code: string; inserts: Array<[number, number]> }): { code: string; inserts: Array<[number, number]> } {
-  if (!rows || rows.inserts.length === 0) return stamped;
+function composeInserts(first: Array<[number, number]>, second: { code: string; inserts: Array<[number, number]> }): { code: string; inserts: Array<[number, number]> } {
+  if (second.inserts.length === 0) return { code: second.code, inserts: first };
   const out: Array<[number, number]> = [];
-  let s = 0;
+  let j = 0;
   let shift = 0;
-  // A stamp insert sits at `at` in the final text; before it, `shift` of stamp text came first.
-  for (const [at, length] of rows.inserts) {
-    while (s < stamped.inserts.length && stamped.inserts[s]![0] - shift <= at) {
-      out.push(stamped.inserts[s]!);
-      shift += stamped.inserts[s]![1];
-      s++;
+  for (const [at, length] of first) {
+    // The second pass's inserts before this one (at offsets in the first pass's output) move it on.
+    while (j < second.inserts.length && second.inserts[j]![0] - shift <= at) {
+      out.push(second.inserts[j]!);
+      shift += second.inserts[j]![1];
+      j++;
     }
     out.push([at + shift, length]);
   }
-  for (; s < stamped.inserts.length; s++) out.push(stamped.inserts[s]!);
-  return { code: stamped.code, inserts: out };
+  for (; j < second.inserts.length; j++) out.push(second.inserts[j]!);
+  return { code: second.code, inserts: out };
 }

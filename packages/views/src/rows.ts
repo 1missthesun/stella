@@ -1,5 +1,5 @@
 // Row skipping: the compiler half. A `.map` callback that builds a list's rows is wrapped as
-// `__rows(callback, [captures], site)`, so the runtime can hand back last render's row for an item
+// `__sv_rows(callback, () => [captures], site)`, so the runtime can hand back last render's row for an item
 // whose value (and every value the callback reads while it renders) is unchanged, without running
 // the callback (runtime/runtime.js `rowsSite`). This file decides which callbacks qualify and what
 // they read. It works on Sucrase's output (plain JavaScript, JSX already `__h` calls, imports
@@ -41,10 +41,21 @@ const isAccess = (role: number | null | undefined) => role === ROLE_ACCESS || ro
 const PURE_GLOBALS = new Set([
   "undefined", "NaN", "Infinity", "Math", "JSON", "String", "Number", "Boolean", "Array", "Object", "Symbol", "BigInt",
   "parseInt", "parseFloat", "isNaN", "isFinite", "encodeURIComponent", "decodeURIComponent", "encodeURI", "decodeURI",
-  "RegExp", "Error", "TypeError", "RangeError", "Intl", "Set", "WeakMap", "WeakSet", "Promise",
+  "RegExp", "Error", "TypeError", "RangeError", "Intl", "Set", "Map", "WeakMap", "WeakSet",
 ]);
 /** Names the program's frame and Sucrase give every module: the kit and JSX. */
-const FRAME_NAMES = new Set(["__h", "__F", "__hk", "__rows", "require", "exports", "module"]);
+const FRAME_NAMES = new Set(["__h", "__F", "__hk", "__sv_rows", "require", "exports", "module"]);
+/** "@stella/view" names a row may use besides its elements. */
+const SAFE_KIT = new Set(["Fragment", "createElement", "h", "moveItem"]);
+/** Methods of the language's own values a row may call on an outer value: they only read it. */
+const BUILTIN_METHODS = new Set([
+  "map", "filter", "find", "findIndex", "findLast", "findLastIndex", "some", "every", "reduce", "reduceRight", "includes", "indexOf", "lastIndexOf",
+  "join", "slice", "concat", "flat", "flatMap", "at", "keys", "values", "entries", "get", "has", "toString", "toFixed", "toPrecision",
+  "toUpperCase", "toLowerCase", "trim", "trimStart", "trimEnd", "split", "replace", "replaceAll", "startsWith", "endsWith", "padStart", "padEnd",
+  "charAt", "charCodeAt", "codePointAt", "substring", "substr", "repeat", "localeCompare", "toLocaleString", "match", "test", "search", "normalize",
+  "max", "min", "abs", "round", "floor", "ceil", "sqrt", "pow", "sign", "trunc", "log", "log10", "log2", "exp", "hypot", "sin", "cos", "atan2",
+  "stringify", "parse", "isArray", "isInteger", "isFinite", "isNaN", "fromEntries", "assign", "freeze",
+]);
 const MUTATORS = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "add", "set", "delete", "clear"]);
 const ASSIGN_OPS = new Set(["=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=", "??="]);
 const BANNED_WORDS = new Set(["this", "arguments", "await", "yield", "delete", "super", "eval", "debugger"]);
@@ -154,8 +165,10 @@ export function markRowSites(code: string): RowSites {
     let any = false;
     for (let j = fn.params; j < tokens.length; j++) {
       const t = text(j);
-      if (t === "(" || t === "[" || t === "{") depth++;
-      else if (t === ")" || t === "]" || t === "}") {
+      if (t === "(" || t === "[" || t === "{") {
+        if (depth === 1) any = true;
+        depth++;
+      } else if (t === ")" || t === "]" || t === "}") {
         depth--;
         if (depth === 0) return any ? count + 1 : 0;
       } else if (depth === 1) {
@@ -232,8 +245,15 @@ export function markRowSites(code: string): RowSites {
       if (!handlerValue(k)) continue;
       const fn = functionAt(k);
       if (fn) lazyEnd.set(k, fn.end);
-      else if (isAccess(tokens[k]!.identifierRole) && (text(k + 1) === "," || text(k + 1) === "}")) lazyEnd.set(k, k + 1);
+      else if (isAccess(tokens[k]!.identifierRole) && (text(k + 1) === "," || text(k + 1) === "}")) {
+        // A named handler is lazy only when it is always a function: `onPress={save}`, not `onPress={can ? save : undefined}`.
+        const d = resolve(text(k), k);
+        if (d !== null && declaredFunction(d.tok)) lazyEnd.set(k, k + 1);
+      }
     }
+    // A handler resolved at event time runs a new closure each time: one over the callback's own mutable
+    // variables would start them over at every event.
+    if (lazyEnd.size > 0) for (let k = start; k < end; k++) if (text(k) === "let" || text(k) === "var") throw new Unfit("let");
     for (let k = start; k < end; k++) {
       const skipTo = lazyEnd.get(k);
       if (skipTo !== undefined) {
@@ -242,27 +262,38 @@ export function markRowSites(code: string): RowSites {
       }
       const tok = tokens[k]!;
       const t = text(k);
-      if (BANNED_WORDS.has(t) && tok.identifierRole !== ROLE_OBJECT_KEY && text(k - 1) !== "." && text(k - 1) !== "?.") throw new Unfit(t);
+      const member = text(k - 1) === "." || text(k - 1) === "?.";
+      if (BANNED_WORDS.has(t) && tok.identifierRole !== ROLE_OBJECT_KEY && !member) throw new Unfit(t);
       if (HOOK_RE.test(t) && tok.identifierRole !== ROLE_OBJECT_KEY) throw new Unfit("hook");
-      if (ASSIGN_OPS.has(t) || t === "++" || t === "--") {
-        // The written name: the root of the chain before the operator (after it, for a prefix `++x`).
-        const before = text(k - 1);
-        let root = -1;
-        if (t === "++" || t === "--") root = tokens[k - 1] && (isAccess(tokens[k - 1]!.identifierRole) || before === "]" || tokens[k - 1]!.identifierRole === null) ? chainRoot(k - 1) : k + 1;
-        else if (before === "}" || (before === "]" && !isChainEnd(k - 1))) root = -2;
-        else root = chainRoot(k - 1);
-        if (root === -2) {
-          // A destructuring pattern: every name it writes must be the function's own.
-          const o = openerOf(k - 1);
-          for (let j = o; j < k; j++) if (isAccess(tokens[j]!.identifierRole) && !ownAt(text(j), j, start, end)) throw new Unfit("writes " + text(j));
-        } else if (root >= 0 && isAccess(tokens[root]!.identifierRole) && !ownAt(text(root), root, start, end)) throw new Unfit("writes " + text(root));
-        else if (root < 0 && t !== "=") throw new Unfit("writes");
-        continue;
+      if (ASSIGN_OPS.has(t)) {
+        // Writes only to the callback's own plain variables (declarations, defaults, `x = …`, `x += …`).
+        const before = k - 1;
+        const plainName = (tokens[before]!.identifierRole !== null && tokens[before]!.identifierRole !== undefined) && text(before - 1) !== "." && text(before - 1) !== "?.";
+        if (plainName && (isDecl(tokens[before]!.identifierRole) || ownAt(text(before), before, start, end))) continue;
+        if (t === "=" && (text(before) === "}" || text(before) === "]")) {
+          // A destructuring declaration: every name in the pattern is declared by it.
+          const o = openerOf(before);
+          let declares = o >= 0;
+          for (let j = o; declares && j < before; j++) if (isAccess(tokens[j]!.identifierRole)) declares = false;
+          if (declares && (text(o - 1) === "const" || text(o - 1) === "let" || text(o - 1) === "var" || text(o - 1) === "(" || text(o - 1) === ",")) continue;
+        }
+        throw new Unfit("writes");
       }
-      if (MUTATORS.has(t) && (text(k - 1) === "." || text(k - 1) === "?.") && text(k + 1) === "(") {
-        const root = chainRoot(k - 2);
-        if (root < 0 || !isAccess(tokens[root]!.identifierRole) || !ownAt(text(root), root, start, end)) throw new Unfit("mutates");
-        continue;
+      if (t === "++" || t === "--") {
+        const prev = k - 1;
+        const next = k + 1;
+        const postfix = tokens[prev] && isAccess(tokens[prev]!.identifierRole) && text(prev - 1) !== "." && text(prev - 1) !== "?.";
+        const prefix = tokens[next] && isAccess(tokens[next]!.identifierRole) && text(next + 1) !== "." && text(next + 1) !== "[" && text(next + 1) !== "?.";
+        if (postfix && ownAt(text(prev), prev, start, end)) continue;
+        if (prefix && ownAt(text(next), next, start, end)) continue;
+        throw new Unfit("writes");
+      }
+      if (MUTATORS.has(t) && member && text(k + 1) === "(") {
+        // Only on an array or object the callback just made (`const parts = []; parts.push(…)`).
+        const root = k - 2;
+        const d = isAccess(tokens[root]!.identifierRole) ? resolve(text(root), root) : null;
+        if (d && d.tok >= start && d.tok < end && text(d.tok - 1) === "const" && text(d.tok + 1) === "=" && ((text(d.tok + 2) === "[" && text(d.tok + 3) === "]") || (text(d.tok + 2) === "{" && text(d.tok + 3) === "}") || text(d.tok + 2) === "new")) continue;
+        throw new Unfit("mutates");
       }
       if (!isAccess(tok.identifierRole)) continue;
       if (FRAME_NAMES.has(t)) continue;
@@ -270,14 +301,15 @@ export function markRowSites(code: string): RowSites {
       const d = resolve(t, k);
       if (d === null) {
         if (!PURE_GLOBALS.has(t)) throw new Unfit("global " + t);
-        if (t === "Math" && text(k + 2) === "random") throw new Unfit("random");
+        if (t === "Math" && (text(k + 1) !== "." || text(k + 2) === "random")) throw new Unfit("random");
         continue;
       }
-      if (NAMESPACE_RE.test(t) || /^_interop/u.test(t)) continue;
-      if (out.has(t)) {
-        if (out.get(t)?.tok !== d.tok) throw new Unfit("shadowed " + t);
+      if (NAMESPACE_RE.test(t)) {
+        // The kit's elements; anything else of "@stella/view" (`stella`, a hook, storage) isn't a value a row may read.
+        if (text(k + 1) !== "." || !(KIT_HOSTS.has(text(k + 2)) || SAFE_KIT.has(text(k + 2)))) throw new Unfit("kit " + text(k + 2));
         continue;
       }
+      if (/^_interop/u.test(t) || /^_[a-z]+\d*$/u.test(t) && text(k + 1) === "." && decls.get(t)?.every((x) => x.scope < 0)) continue;
       // An outer function it calls: what that reads, in its place.
       const fn = declaredFunction(d.tok);
       if (fn) {
@@ -286,10 +318,19 @@ export function markRowSites(code: string): RowSites {
         reads(fn.start, fn.end, out, depth + 1, seen);
         continue;
       }
+      // A captured value it calls (or a method of one other than the language's own) could read anything.
+      if (text(k + 1) === "(") throw new Unfit("calls " + t);
+      for (let j = k + 1; text(j) === "." || text(j) === "?."; j += 2) {
+        if (text(j + 2) === "(" && !BUILTIN_METHODS.has(text(j + 1))) throw new Unfit("calls ." + text(j + 1));
+        if (text(j + 2) === "[") break;
+      }
+      if (out.has(t)) {
+        if (out.get(t)?.tok !== d.tok) throw new Unfit("shadowed " + t);
+        continue;
+      }
       out.set(t, d);
     }
-  };
-  const isChainEnd = (k: number) => {
+  };  const isChainEnd = (k: number) => {
     // `a[0] = …` writes into `a`; `[a, b] = …` is a pattern.
     const o = openerOf(k);
     const t = text(o - 1);
@@ -343,8 +384,9 @@ export function markRowSites(code: string): RowSites {
       continue;
     }
     const site = sites++;
-    inserts.push([tokens[fn.start]!.start, 0, "__rows("]);
-    inserts.push([tokens[fn.end - 1]!.end, 0, `, ${captured.size ? `[${[...captured.keys()].join(", ")}]` : "null"}, ${site})`]);
+    inserts.push([tokens[fn.start]!.start, 0, "__sv_rows("]);
+    // Captures come as a function: one declared by the very statement the `.map` is in isn't initialised yet.
+    inserts.push([tokens[fn.end - 1]!.end, 0, `, ${captured.size ? `() => [${[...captured.keys()].join(", ")}]` : "null"}, ${site})`]);
   }
   if (sites === 0) return { ...none, skipped };
   inserts.sort((a, b) => a[0] - b[0]);

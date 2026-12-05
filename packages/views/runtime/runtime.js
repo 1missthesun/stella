@@ -240,10 +240,11 @@ const __sv_main = (() => {
         if (c !== null && typeof c === "object") {
           const e = c.$$rowE;
           if (e !== undefined) {
-            if (plain && e.hit === renderEpoch && e.seen !== renderEpoch && e.parent === path) {
+            if (plain && e.hit === renderEpoch && e.seen !== renderEpoch && e.parent === path && e.owner === owner) {
               const ref = e.ref;
               if (ref !== null && ref.sent && ref.wireRef !== null) {
                 e.seen = renderEpoch;
+                e.holder.rendered++;
                 out.push(ref.wireRef);
                 subtreeHasAutoRef = true;
                 continue;
@@ -503,7 +504,7 @@ const __sv_main = (() => {
     const bp = b.props;
     if (type === FRAGMENT) return rowChild(t, i, bp.children, fns);
     // An element kept from an earlier render may be a cached host entry of its component (`renderHost`).
-    if (!top && b.$$e !== renderEpoch && bp.children !== undefined) return -1;
+    if (!top && !rowLenient && b.$$e !== renderEpoch && bp.children !== undefined) return -1;
     let count = 0;
     for (const name in bp) {
       if (name === "children") continue;
@@ -613,139 +614,183 @@ const __sv_main = (() => {
   // ------------------------------------------------------------------ row skipping
 
   // The compiler wraps a list's row callback (`items.map((item, i) => <Row key=…>…</Row>)`) as
-  // `rowsSite(callback, captures, site)` (src/rows.ts): `captures` are the outer values the callback
-  // reads while it renders. When they are unchanged since the last render, an item equal by value to
-  // the one at its index then gets that render's row back, without running the callback; a row the
-  // host holds is then sent as its wire ref and costs one compare. Handlers of a skipped row are
-  // resolved when they fire, by running the newest callback for its item (`rowHandler`).
+  // `rowsSite(callback, captures, site)` (src/rows.ts): `captures()` gives the outer values the callback
+  // reads while it renders. When they are the same values as last render, an item that is the same value
+  // as the one at its index then gets that render's row back, without running the callback; a row the
+  // host holds is sent as its wire ref and costs one compare. Handlers of a skipped row are resolved when
+  // they fire, by running the newest callback for its item (`rowHandler`). Only the component that made
+  // a row answers for it by ref: a row rendered elsewhere renders as any other element.
 
-  /** A capture or item as it is now, copied deep; functions, elements and other objects by identity. */
+  /**
+   * A value as it is now: plain objects and arrays copied deep, each with the object it was taken of
+   * (`sameSnap` wants the very objects, unchanged). Elements, class instances, accessors and big values
+   * can't be held this way: `SNAP_NO`, which is never the same.
+   */
   const SNAP_BUDGET = 4096;
   let snapLeft = 0;
-  const SNAP_BIG = { $$snap: "big" };
+  const SNAP_NO = { $$snap: "no" };
+  const SNAP_DATE = { $$snap: "date" };
   const SNAP_MAP = { $$snap: "map" };
   const SNAP_SET = { $$snap: "set" };
-  const SNAP_DATE = { $$snap: "date" };
   function snapIn(value) {
-    if (value === null || typeof value !== "object") return value;
-    if (--snapLeft < 0) return SNAP_BIG;
+    if (value === null || typeof value !== "object") return typeof value === "function" ? { $$fn: value } : value;
+    if (--snapLeft < 0) return SNAP_NO;
     if (Array.isArray(value)) {
-      const out = new Array(value.length);
-      for (let i = 0; i < value.length; i++) out[i] = snapIn(value[i]);
+      const out = [value];
+      for (let i = 0; i < value.length; i++) {
+        const v = snapIn(value[i]);
+        if (v === SNAP_NO) return SNAP_NO;
+        out.push(v);
+      }
       return out;
     }
-    if (value.$$v === 1) return { $$ident: value };
+    if (value.$$v === 1) return SNAP_NO;
     const proto = Object.getPrototypeOf(value);
     if (proto === OBJECT_PROTO || proto === null) {
-      const out = {};
-      for (const k in value) out[k] = snapIn(value[k]);
-      return out;
+      const fields = {};
+      for (const k in value) {
+        const d = Object.getOwnPropertyDescriptor(value, k);
+        if (!d || d.get !== undefined || d.set !== undefined) return SNAP_NO;
+        const v = snapIn(d.value);
+        if (v === SNAP_NO) return SNAP_NO;
+        fields[k] = v;
+      }
+      return { $$of: value, fields };
     }
     if (value instanceof Date) return [SNAP_DATE, value, value.getTime()];
-    if (value instanceof Map) {
-      const out = [SNAP_MAP, value];
-      for (const [k, v] of value) out.push(k, snapIn(v));
+    if (value instanceof Map || value instanceof Set) {
+      const out = [value instanceof Map ? SNAP_MAP : SNAP_SET, value];
+      for (const entry of value) {
+        const k = value instanceof Map ? entry[0] : entry;
+        if (k !== null && typeof k === "object") return SNAP_NO;
+        const v = snapIn(value instanceof Map ? entry[1] : entry);
+        if (v === SNAP_NO) return SNAP_NO;
+        out.push(k, v);
+      }
       return out;
     }
-    if (value instanceof Set) {
-      const out = [SNAP_SET, value];
-      for (const v of value) out.push(v);
-      return out;
-    }
-    return { $$ident: value };
+    return SNAP_NO;
   }
   function snapOf(value) {
     snapLeft = SNAP_BUDGET;
     const out = snapIn(value);
-    return snapLeft < 0 ? SNAP_BIG : out;
+    return snapLeft < 0 ? SNAP_NO : out;
   }
-  /** Whether `value` is what snapshot `s` was taken of, by value. */
+  /** Whether `value` is what snapshot `s` was taken of: the same objects, holding the same values. */
   function sameSnap(s, value) {
     if (s === value) return s === null || typeof s !== "object";
-    if (s === null || value === null || typeof s !== "object" || typeof value !== "object") return typeof s === "number" && typeof value === "number" && s !== s && value !== value;
-    if (s === SNAP_BIG) return false;
+    if (s === null || typeof s !== "object") return typeof s === "number" && typeof value === "number" && s !== s && value !== value;
+    if (s === SNAP_NO || value === null || (typeof value !== "object" && typeof value !== "function")) return false;
+    if (s.$$fn !== undefined) return s.$$fn === value;
     if (Array.isArray(s)) {
       const tag = s[0];
       if (tag === SNAP_DATE) return s[1] === value && value.getTime() === s[2];
-      if (tag === SNAP_MAP) {
+      if (tag === SNAP_MAP || tag === SNAP_SET) {
         if (s[1] !== value || value.size * 2 !== s.length - 2) return false;
         let i = 2;
-        for (const [k, v] of value) {
-          if (!Object.is(k, s[i]) || !sameSnap(s[i + 1], v)) return false;
+        for (const entry of value) {
+          const k = tag === SNAP_MAP ? entry[0] : entry;
+          if (!Object.is(k, s[i]) || !sameSnap(s[i + 1], tag === SNAP_MAP ? entry[1] : entry)) return false;
           i += 2;
         }
         return true;
       }
-      if (tag === SNAP_SET) {
-        if (s[1] !== value || value.size !== s.length - 2) return false;
-        let i = 2;
-        for (const v of value) if (!Object.is(v, s[i++])) return false;
-        return true;
-      }
-      if (!Array.isArray(value) || value.length !== s.length) return false;
-      for (let i = 0; i < s.length; i++) if (!sameSnap(s[i], value[i])) return false;
+      if (tag !== value || value.length !== s.length - 1) return false;
+      for (let i = 0; i < value.length; i++) if (!sameSnap(s[i + 1], value[i])) return false;
       return true;
     }
-    if (s.$$ident !== undefined) return s.$$ident === value;
-    if (Array.isArray(value)) return false;
-    const proto = Object.getPrototypeOf(value);
-    if (proto !== OBJECT_PROTO && proto !== null) return false;
+    if (s.$$of !== value) return false;
+    const fields = s.fields;
     let count = 0;
-    for (const k in s) {
+    for (const k in fields) {
       count++;
-      if (!(k in value) || !sameSnap(s[k], value[k])) return false;
+      if (!sameSnap(fields[k], value[k])) return false;
     }
     for (const _ in value) count--;
     return count === 0;
   }
 
+  /** While a hook computes a value it keeps (`useMemo`, a state initialiser), rows made there aren't the render's. */
+  let keptValueDepth = 0;
+
   /**
-   * The function `items.map` calls for a row site. Outside a component's render it is the callback
-   * itself. Each call of a site in a render is one occurrence (`inst.rowsNext`), matched to the same
-   * occurrence of the last render, whose rows by index are the candidates.
+   * The function `items.map` calls for a row site. Outside a component's render it is the callback itself.
+   * Each call of a site in a render is one occurrence (`inst.rowsNext`), matched to the same occurrence of
+   * the last render, whose rows by index are the candidates.
    */
   function rowsSite(cb, captures, site) {
-    if (current === null || !rendering || !useTreeRefs) return cb;
+    if (current === null || !rendering || !useTreeRefs || keptValueDepth > 0) return cb;
+    let vals = null;
+    if (captures !== null) {
+      try {
+        vals = captures();
+      } catch (e) {
+        // A capture not initialised yet (the statement declaring it is the one mapping): no skipping.
+        return cb;
+      }
+    }
     const inst = current.inst;
     const next = inst.rowsNext || (inst.rowsNext = new Map());
     let list = next.get(site);
     if (!list) next.set(site, (list = []));
     const prevList = inst.rows ? inst.rows.get(site) : undefined;
     const prev = prevList !== undefined ? prevList[list.length] : undefined;
-    const same = prev !== undefined && sameSnap(prev.caps, captures);
-    // The VM keeps values acyclic: an occurrence holds its rows and their elements, an element its row, and a
-    // row neither (it holds the newest callback, for its handlers).
-    // Its rows and elements by index are the last render's arrays, changed in place where a row is made again:
-    // the VM walks what is stored into an array for cycles, so a row it skips stores nothing.
-    // Rows hold the site's `holder`, which holds its newest callback (for their handlers).
-    const holder = prev !== undefined ? prev.holder : { cb };
+    // The VM walks what is stored into an array or object for cycles: what an occurrence keeps of its captures
+    // sits behind a function, which ends the walk.
+    let same = false;
+    if (prev !== undefined) {
+      const was = prev.caps();
+      same = was[0] === null ? vals === null : vals !== null && was[0].length === vals.length && sameCaps(was[0], was[1], vals);
+    }
+    const kept = same ? prev.caps : keepCaps(vals);
+    // Rows hold the site's `holder`, which holds its newest callback (for their handlers) and counts the
+    // rows of this occurrence rendered by their component.
+    const holder = prev !== undefined ? prev.holder : { cb, rendered: 0 };
     holder.cb = cb;
-    const occ = { cb, holder, caps: same ? prev.caps : snapOf(captures), rows: prev !== undefined ? prev.rows : [], els: prev !== undefined ? prev.els : [], replaced: null, same };
+    holder.rendered = 0;
+    // Its rows and elements by index are the last render's arrays, changed in place where a row is made
+    // again: a row it skips stores nothing.
+    const occ = { cb, holder, caps: kept, owner: current.path, rows: prev !== undefined ? prev.rows : [], els: prev !== undefined ? prev.els : [], calls: 0, replaced: null, made: null, same };
     list.push(occ);
     const rows = occ.rows;
     const epoch = renderEpoch;
     const skips = same && !memoCheck;
     return function (item, i) {
+      occ.calls++;
       const pe = rows[i];
       if (pe !== undefined && pe.hit !== epoch && pe.made !== epoch) {
-        const s = pe.snap;
-        if (skips && pe.ok && (s === item ? s === null || typeof s !== "object" : sameSnap(s, item))) {
-          if (pe.item !== item) pe.item = item;
+        if (skips && pe.ok && (typeof item !== "object" || item === null ? pe.snap === item || (item !== item && pe.snap !== pe.snap) : pe.item === item && sameSnap(pe.snap, item))) {
           pe.hit = epoch;
           return occ.els[i];
         }
-        if (memoCheck && same && pe.ok && sameSnap(s, item)) return checkedRow(occ, pe, item, i);
+        if (memoCheck && same && pe.ok && (pe.item === item || typeof item !== "object") && sameSnap(pe.snap, item)) return checkedRow(occ, pe, item, i);
         return madeRow(occ, pe, cb(item, i), item, i);
       }
       return madeRow(occ, undefined, cb(item, i), item, i);
     };
   }
 
+  function keepCaps(vals) {
+    const kept = vals === null ? [null, null] : [vals, snapOf(vals)];
+    return () => kept;
+  }
+  /** Whether captures `vals` are the very values `was` held, unchanged since (`snap`). */
+  function sameCaps(was, snap, vals) {
+    for (let i = 0; i < vals.length; i++) if (was[i] !== vals[i] && !(vals[i] !== vals[i] && was[i] !== was[i])) return false;
+    return sameSnap(snap, vals);
+  }
+
   /** A row the callback just made: its entry, tagged on the element when it can be skipped later. */
   function madeRow(occ, pe, el, item, i) {
-    const e = { snap: snapOf(item), item, i, holder: occ.holder, ok: false, hit: 0, seen: 0, made: renderEpoch, ref: null, prev: pe === undefined ? null : pe, parent: null };
+    const snap = snapOf(item);
+    const taggable =
+      snap !== SNAP_NO &&
+      el !== null && typeof el === "object" && el.$$v === 1 && el !== item && el.$$e === renderEpoch && el.key !== null && el.type && el.type.$$host !== undefined && el.$$rowE === undefined;
+    // Without a snapshot it is never skipped, and holds nothing of the item (an item can hold its row's element).
+    const e = { snap, item: snap === SNAP_NO ? undefined : item, i, holder: occ.holder, owner: occ.owner, ok: false, hit: 0, seen: 0, made: renderEpoch, ref: null, prev: pe === undefined ? null : pe, parent: null };
     if (pe !== undefined) (occ.replaced || (occ.replaced = [])).push(pe);
-    if (el !== null && typeof el === "object" && el.$$v === 1 && el.$$e === renderEpoch && el.key !== null && el.type && el.type.$$host !== undefined && el.$$rowE === undefined) el.$$rowE = e;
+    (occ.made || (occ.made = [])).push(e);
+    if (taggable) el.$$rowE = e;
     occ.rows[i] = e;
     occ.els[i] = el;
     return el;
@@ -769,38 +814,45 @@ const __sv_main = (() => {
     return madeRow(occ, pe, el, item, i);
   }
 
+  /** The element a skipped row's newest callback makes for its item, outside any render bookkeeping. */
+  function remakeRow(e) {
+    const saved = current;
+    current = null;
+    try {
+      return e.holder.cb(e.item, e.i);
+    } finally {
+      current = saved;
+    }
+  }
+
   /**
-   * `renderInto` meets a row element `el` of entry `e` at `path` (the list's): pushes what it renders to
-   * and returns true, or returns false to render it as any other element.
+   * `renderInto` meets a row element `el` of entry `e` in the list at `path`: pushes what it renders to and
+   * returns true, or returns false to render it as any other element.
    */
   function renderRow(el, e, path, out) {
-    if (e.seen === renderEpoch) return false;
-    e.seen = renderEpoch;
-    const plain = contextChangedDepth === 0 && cacheableHostDepth === 0 && inSlotDepth === 0 && formStack.length === 0 && textStack.length === 0;
+    const mine = e.owner === owner;
     if (e.hit === renderEpoch) {
-      if (plain && e.parent === path && e.ref !== null && e.ref.sent && e.ref.wireRef !== null) {
+      // A skipped row's element is last render's: anywhere the host doesn't hold it, it is made again.
+      if (mine && e.seen !== renderEpoch && e.parent === path && e.ref !== null && e.ref.sent && e.ref.wireRef !== null && contextChangedDepth === 0 && cacheableHostDepth === 0 && inSlotDepth === 0 && formStack.length === 0 && textStack.length === 0) {
+        e.seen = renderEpoch;
+        e.holder.rendered++;
         out.push(e.ref.wireRef);
         subtreeHasAutoRef = true;
         return true;
       }
-      // Somewhere else than the host holds it: the newest callback makes it again, rendered in full.
-      dropRow(e);
-      const saved = current;
-      current = null;
-      let made;
-      try {
-        made = e.holder.cb(e.item, e.i);
-      } finally {
-        current = saved;
-      }
+      const made = remakeRow(e);
       renderInto(made, childPath(path, made, e.i), out);
       return true;
     }
-    if (e.made !== renderEpoch || !plain) return false;
+    if (e.made !== renderEpoch || e.seen === renderEpoch || !mine) return false;
+    if (contextChangedDepth !== 0 || cacheableHostDepth !== 0 || inSlotDepth !== 0 || formStack.length !== 0 || textStack.length !== 0) return false;
     const pr = el.props;
     if (pr.className !== undefined || pr.style !== undefined || pr.onClick !== undefined || pr.class !== undefined || pr.onMouseEnter !== undefined || pr.onMouseLeave !== undefined || pr.onDoubleClick !== undefined) return false;
-    const pe = e.prev;
-    // Its handlers keep the ids the host knows them by, though the last render skipped it.
+    e.seen = renderEpoch;
+    e.holder.rendered++;
+    // The row it replaces stands in for it (its wire ref, its handler ids) only in the same list.
+    const pe = e.prev !== null && e.prev.parent === path ? e.prev : null;
+    if (pe === null) e.prev = null;
     const hs = pe !== null && pe.ref !== null ? pe.ref.rowHs : null;
     if (hs) for (let i = 0; i < hs.length; i += 3) if (!handlerIds.has(hs[i] + "#" + hs[i + 1])) handlerIds.set(hs[i] + "#" + hs[i + 1], hs[i + 2]);
     rowSlot = e;
@@ -812,8 +864,6 @@ const __sv_main = (() => {
     }
     out.push(node);
     e.parent = path;
-    if (pe !== null && pe.ref !== null && pe.ref !== e.ref) dropRow(pe);
-    if (pe !== null) pe.ref = null;
     e.prev = null;
     const ref = e.ref;
     e.ok = ref !== null && ref.wireRef !== null && ref.rowEl !== null && ref.rowEl !== undefined;
@@ -823,6 +873,7 @@ const __sv_main = (() => {
 
   /** Lets a row's wire ref and handler ids go. */
   function dropRow(e) {
+    e.prev = null;
     const ref = e.ref;
     if (ref === null) return;
     if (ref.rowHs) for (let i = 0; i < ref.rowHs.length; i += 3) if (rowHandlerIndex.get(ref.rowHs[i + 2]) === e) rowHandlerIndex.delete(ref.rowHs[i + 2]);
@@ -831,7 +882,7 @@ const __sv_main = (() => {
     e.ok = false;
   }
 
-  /** After a component rendered: rows of its last render that this one didn't keep go. */
+  /** After a component rendered: rows of its last render that this one didn't keep, or didn't draw, go. */
   function settleRows(inst) {
     const prev = inst.rows;
     const next = inst.rowsNext;
@@ -839,30 +890,38 @@ const __sv_main = (() => {
     inst.rowsNext = null;
     if (prev) {
       for (const [site, list] of prev) {
-        const nl = next ? next.get(site) : undefined;
         // Occurrences this render didn't have: their rows go.
-        const from = nl !== undefined ? nl.length : 0;
-        for (let k = from; k < list.length; k++) {
+        const nl = next ? next.get(site) : undefined;
+        for (let k = nl !== undefined ? nl.length : 0; k < list.length; k++) {
           const rows = list[k].rows;
           for (let i = 0; i < rows.length; i++) if (rows[i] !== undefined) dropRow(rows[i]);
         }
       }
     }
-    if (next) {
-      for (const list of next.values()) {
-        for (let k = 0; k < list.length; k++) {
-          const no = list[k];
-          if (no.replaced !== null) for (let i = 0; i < no.replaced.length; i++) dropRow(no.replaced[i]);
-          no.replaced = null;
-          // Rows past this render's last item (none this render made or skipped) go.
-          const rows = no.rows;
-          let n = rows.length;
-          while (n > 0 && (rows[n - 1] === undefined || (rows[n - 1].hit !== renderEpoch && rows[n - 1].made !== renderEpoch))) n--;
-          if (n < rows.length) {
-            for (let i = n; i < rows.length; i++) if (rows[i] !== undefined) dropRow(rows[i]);
-            rows.length = n;
-            no.els.length = n;
+    if (!next) return;
+    for (const list of next.values()) {
+      for (let k = 0; k < list.length; k++) {
+        const no = list[k];
+        if (no.replaced !== null) for (let i = 0; i < no.replaced.length; i++) dropRow(no.replaced[i]);
+        no.replaced = null;
+        if (no.made !== null) for (let i = 0; i < no.made.length; i++) no.made[i].prev = null;
+        no.made = null;
+        const rows = no.rows;
+        // Rows this render mapped but didn't draw where their component draws them (sliced off, never
+        // placed, drawn by another component) hold no wire ref the host keeps.
+        if (no.holder.rendered < no.calls) {
+          for (let i = 0; i < rows.length; i++) {
+            const e = rows[i];
+            if (e !== undefined && e.ref !== null && e.seen !== renderEpoch && (e.hit === renderEpoch || e.made === renderEpoch)) dropRow(e);
           }
+        }
+        // Rows past this render's last item (none this render made or skipped) go.
+        let n = rows.length;
+        while (n > 0 && (rows[n - 1] === undefined || (rows[n - 1].hit !== renderEpoch && rows[n - 1].made !== renderEpoch))) n--;
+        if (n < rows.length) {
+          for (let i = n; i < rows.length; i++) if (rows[i] !== undefined) dropRow(rows[i]);
+          rows.length = n;
+          no.els.length = n;
         }
       }
     }
@@ -872,11 +931,20 @@ const __sv_main = (() => {
   function dropAllRows(inst) {
     for (const map of [inst.rows, inst.rowsNext]) {
       if (!map) continue;
-      for (const list of map.values()) for (const occ of list) for (let i = 0; i < occ.rows.length; i++) if (occ.rows[i] !== undefined) dropRow(occ.rows[i]);
+      for (const list of map.values()) {
+        for (const occ of list) {
+          for (let i = 0; i < occ.rows.length; i++) if (occ.rows[i] !== undefined) dropRow(occ.rows[i]);
+          if (occ.replaced !== null) for (let i = 0; i < occ.replaced.length; i++) dropRow(occ.replaced[i]);
+          occ.replaced = null;
+        }
+      }
     }
     inst.rows = null;
     inst.rowsNext = null;
   }
+
+  /** While set, `sameRow` takes elements kept from earlier renders too (a skipped row made again at an event). */
+  let rowLenient = false;
 
   /**
    * The handler with id `id` of a row the last render skipped: the newest callback makes the row again
@@ -890,16 +958,16 @@ const __sv_main = (() => {
     for (let i = 0; i < hs.length; i += 3) if (hs[i + 2] === id) j = i;
     if (j < 0) return undefined;
     return (v) => {
-      const saved = current;
-      current = null;
-      let el;
-      try {
-        el = e.holder.cb(e.item, e.i);
-      } finally {
-        current = saved;
-      }
+      const el = remakeRow(e);
       const fns = [];
-      if (el === null || typeof el !== "object" || el.$$v !== 1 || !sameRow(e.ref.rowEl, el, fns) || fns.length !== (hs.length / 3) * 4) {
+      let same = false;
+      rowLenient = true;
+      try {
+        same = el !== null && typeof el === "object" && el.$$v === 1 && sameRow(e.ref.rowEl, el, fns) && fns.length === (hs.length / 3) * 4;
+      } finally {
+        rowLenient = false;
+      }
+      if (!same) {
         post({ t: "log", level: "warn", text: "A list row changed without rendering again; its " + hs[j + 1] + " didn't run." });
         return undefined;
       }
@@ -1962,6 +2030,7 @@ const __sv_main = (() => {
       // sent whole, not as canvas patches against the tree before it.
       renderAll = true;
       lastTree = null;
+      keptValueDepth = 0;
       for (const inst of instances.values()) dropAllRows(inst);
       for (let i = 0; i < pendingSent.length; i++) {
         pendingSent[i].out = null;
@@ -2068,7 +2137,12 @@ const __sv_main = (() => {
     const key = base + "~" + seenCount;
     let slot = inst.hooks[index];
     if (!slot || slot.k !== kind || slot.key !== key) {
-      slot = make(restored(current.path, key));
+      keptValueDepth++;
+      try {
+        slot = make(restored(current.path, key));
+      } finally {
+        keptValueDepth--;
+      }
       slot.k = kind;
       slot.key = key;
       inst.hooks[index] = slot;
@@ -2129,7 +2203,12 @@ const __sv_main = (() => {
     if (slot.first || depsChanged(slot.deps, deps)) {
       slot.first = false;
       slot.deps = deps;
-      slot.v = make();
+      keptValueDepth++;
+      try {
+        slot.v = make();
+      } finally {
+        keptValueDepth--;
+      }
     }
     return slot.v;
   }

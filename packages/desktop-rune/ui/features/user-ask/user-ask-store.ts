@@ -11,7 +11,7 @@ import { getDesktopApi } from "@/platform/desktop/api";
 import { isWebsiteHost } from "@/platform/capabilities";
 import { backendClient, backendUrl } from "@/platform/backend/backend-client";
 import { getAuthHeaders } from "@/global/auth/services/auth-token";
-import { sealUserAskValueOnWeb } from "./web-user-ask-seal";
+import { sealUserAskValue } from "@stella/contracts/user-ask-seal";
 import {
   fetchWithDeadline,
   REQUEST_BUDGET_MS,
@@ -156,28 +156,26 @@ const refreshWebAsks = async (): Promise<void> => {
   if (body && Array.isArray(body.open)) replaceAsks(relayedRows(body.open));
 };
 
-const sealWebFields = async (
+const sealWebFields = (
   ask: UserAsk,
   fields: readonly UserAskAnswerFieldValue[],
-): Promise<readonly UserAskAnswerFieldValue[]> => {
+): readonly UserAskAnswerFieldValue[] => {
   const detail = ask.detail;
   if (detail.kind !== "secure_input") return fields;
-  return await Promise.all(
-    fields.map(async (entry): Promise<UserAskAnswerFieldValue> => {
-      const field = detail.fields.find((candidate) => candidate.id === entry.fieldId);
-      if (entry.kind !== "plain" || !field?.sensitive) return entry;
-      return {
+  return fields.map((entry): UserAskAnswerFieldValue => {
+    const field = detail.fields.find((candidate) => candidate.id === entry.fieldId);
+    if (entry.kind !== "plain" || !field?.sensitive) return entry;
+    return {
+      fieldId: entry.fieldId,
+      kind: "sealed",
+      sealed: sealUserAskValue({
+        askId: ask.askId,
         fieldId: entry.fieldId,
-        kind: "sealed",
-        sealed: await sealUserAskValueOnWeb({
-          askId: ask.askId,
-          fieldId: entry.fieldId,
-          value: entry.value,
-          recipientKey: ask.recipientKey,
-        }),
-      };
-    }),
-  );
+        value: entry.value,
+        recipientKey: ask.recipientKey,
+      }),
+    };
+  });
 };
 
 const answerWebAsk = async (answer: UserAskAnswer): Promise<boolean> => {
@@ -187,7 +185,7 @@ const answerWebAsk = async (answer: UserAskAnswer): Promise<boolean> => {
   try {
     sealed =
       answer.kind === "fields"
-        ? { ...answer, fields: await sealWebFields(ask, answer.fields) }
+        ? { ...answer, fields: sealWebFields(ask, answer.fields) }
         : answer;
   } catch {
     return false;

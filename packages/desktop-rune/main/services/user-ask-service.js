@@ -55,7 +55,7 @@ import {
   createUserAskRecipientKey,
   openUserAskSealedValue,
   sealUserAskValue,
-} from "./user-ask-seal.js";
+} from "@stella/contracts/user-ask-seal";
 import { userAskClosed, userAskOpened, userAskSecureValuesSyncChanged, userAskUpdated } from "../api/events.js";
 const KEYCHAIN_FALLBACK_FILE = "user-ask-keychain.json";
 const SAVED_SUMMARY_LIMIT = 60;

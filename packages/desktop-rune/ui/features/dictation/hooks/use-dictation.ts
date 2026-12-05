@@ -41,6 +41,7 @@ import { presentComposerNotice } from "@/features/chat/composer-notice-store";
 import { useT } from "@/shared/i18n";
 
 export const DICTATION_TOGGLE_EVENT = "stella:dictation-toggle";
+const DICTATION_RETRY_NOTICE_ID = "dictation-retry";
 
 type DictationSurface = {
   isActive: () => boolean;
@@ -273,6 +274,40 @@ export const useDictation = ({
     showToast({ title: t("features.dictation.keyDialog.title"), description: message });
   }, [t]);
 
+  /**
+   * A dictation whose transcription failed keeps its recording: a notice over the composer offers
+   * Retry until it's closed or replaced, and a transcript that comes back joins the draft.
+   */
+  const offerRetry = useCallback(
+    (retry: () => Promise<string>, handsFree: boolean) => {
+      presentComposerNotice({
+        id: DICTATION_RETRY_NOTICE_ID,
+        conversationId: null,
+        kind: "provider",
+        title: t("features.dictation.failedTitle"),
+        description: t("features.dictation.failedBody"),
+        action: {
+          label: t("features.dictation.voiceBubble.retry"),
+          onClick: () => {
+            void retry().then(
+              (transcript) => {
+                const text = handsFree ? handsFreeMessage(transcript) : transcript.trim();
+                if (!text) return;
+                setMessageRef.current((current) => joinTranscriptOntoBase(current, text));
+                onTranscriptCommittedRef.current?.();
+              },
+              (err: Error) => {
+                console.warn("[dictation] retry failed:", err.message);
+                offerRetry(retry, handsFree);
+              },
+            );
+          },
+        },
+      });
+    },
+    [t],
+  );
+
   const start = useCallback(
     async (source: "button" | "shortcut", captureId: string, options: { handsFree?: boolean } = {}) => {
       if (sessionRef.current || pendingStartRef.current || disabled) {
@@ -372,11 +407,15 @@ export const useDictation = ({
                   action: SIGN_IN_TOAST_ACTION,
                 });
               } else {
-                showToast({
-                  title: t("features.dictation.failedTitle"),
-                  description: t("features.dictation.failedBody"),
-                  variant: "error",
-                });
+                const retry = session.retranscriber();
+                if (retry) offerRetry(retry, handsFree !== null);
+                else {
+                  showToast({
+                    title: t("features.dictation.failedTitle"),
+                    description: t("features.dictation.failedBody"),
+                    variant: "error",
+                  });
+                }
               }
               onErrorRef.current?.(errMessage);
             }
@@ -384,7 +423,8 @@ export const useDictation = ({
               sessionRef.current = null;
               setShowControls(false);
               setShowRecordingBar(false);
-              if (handsFree && !handsFreeHeard) {
+              // A failed transcript sends nothing: the draft around it stays for the person to send.
+              if (next === "error" || (handsFree && !handsFreeHeard)) {
                 sendAfterCommitRef.current = false;
                 setSendPending(false);
               } else {
@@ -414,7 +454,7 @@ export const useDictation = ({
         setShowRecordingBar(false);
       }
     },
-    [cancel, disabled, fireCommitIfPending, showNeedsKey, stop, t],
+    [cancel, disabled, fireCommitIfPending, offerRetry, showNeedsKey, stop, t],
   );
 
   useEffect(() => {

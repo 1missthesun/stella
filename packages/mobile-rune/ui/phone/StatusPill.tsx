@@ -9,7 +9,7 @@ import { StellaCharacter } from "../../../desktop-rune/ui/kit/StellaCharacter";
 import { useTokens } from "../../../desktop-rune/ui/theme";
 import { APP_TEXT, TextScope } from "../../../desktop-rune/ui/kit/compat";
 import { ActivityOverview } from "../../../desktop-rune/ui/shell/sidebar-sections/HomeSection";
-import { useActivityBoard } from "../../../desktop-rune/ui/shell/workspace/ActivityBoard";
+import { useActivity } from "../../../desktop-rune/ui/shell/workspace/ActivityParts";
 import { ACTIVITY_SCALE, ActivityScaleScope, activityMenuSize } from "../../../desktop-rune/ui/shell/workspace/activity-rows";
 import { useViewport } from "../../../desktop-rune/ui/kit/viewport";
 import { Panel } from "../../../desktop-rune/ui/shell/topbar/chrome";
@@ -56,10 +56,9 @@ export const StatusPill = memo(function StatusPill({ maxWidth, paused = false }:
   const tPlural = useTPlural();
   const chat = useChatRuntime();
   const tasks = chat.conversation.tasks;
-  // What spins under Working in the panel it opens (its topics, then running tasks no topic stands
-  // for), as the desktop's pill counts it, so the number and the list always agree.
-  const board = useActivityBoard(useUiState().state.conversationId, tasks);
-  const running = board.workingEntries;
+  // The running tasks the panel it opens lists, as the desktop's pill counts them, so the number and
+  // the list always agree.
+  const running = useActivity(useUiState().state.conversationId, tasks).workingEntries;
   const count = running.length;
   // Like the desktop's bubble, the count even for one task: its title is in the panel.
   const label = count > 0 ? tPlural("app.chat.activityPill.tasksInProgress", count) : null;

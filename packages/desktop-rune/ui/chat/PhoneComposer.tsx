@@ -44,15 +44,12 @@ import { useComputerModelKnown } from "../settings/model-preferences";
 
 import { estimateTextWidth } from "@stella/views/format";
 import { CHAT_GLIDE } from "./glide";
-import { COMPOSER_INBOX_SIZE, ComposerInboxButton, PHONE_COMPOSER_INBOX_SIZE } from "./ComposerInboxButton";
 const MemoComposerMicButton = memo(ComposerMicButton);
 const MemoComposerSubmitButton = memo(ComposerSubmitButton);
 
 const COMPOSER_MAX_W = 800;
 const MIN_COMPOSER_SHELL_HEIGHT = 46;
 const PHONE_PILL_H = 56;
-/** How far above the phone's Inbox circle a tap still opens it. */
-const INBOX_HIT_TOP = 8;
 /** A press that only keeps the tap from reaching the chat under the composer. */
 const NO_PRESS = () => {};
 /** How far the phone's composer text follows a larger system text size. */
@@ -575,16 +572,11 @@ function ComposerImpl({
       : { gap: COMPOSER_GAP, pt: COMPOSER_PAD_TOP, pb: phone ? 10 : 4, px: capped ? COMPOSER_CAPPED_PAD_X : 8 };
   // packages/mobile's pill is 56 pt tall (formPill: minHeight 56, 11 pt above and below its 32 pt controls).
   const pillH = phone ? PHONE_PILL_H : MIN_COMPOSER_SHELL_HEIGHT;
-  const inbox = variant === "full";
   const radius = isExpanded || hasAttachedChips ? EXPANDED_RADIUS : pillH / 2;
   // The desktop's + is a raised glass droplet inside the pill; the phone's keeps the pill's own glass.
   const insetGlassAdd = !sidebar && !viewer && !phone;
   const addMenu = <ComposerAddMenu title={t("app.chat.composer.add")} setChatContext={setChatContext} conversationId={conversationId} insetGlass={insetGlassAdd} />;
   const hiddenFileInput = <ComposerAddMenu setChatContext={setChatContext} conversationId={conversationId} buttonHidden />;
-  const inboxHitPad = useMemo(
-    () => (phone ? { left: column.px, top: INBOX_HIT_TOP, right: 8, bottom: (pillH - PHONE_COMPOSER_INBOX_SIZE) / 2 + column.pb } : undefined),
-    [column.pb, column.px, phone, pillH],
-  );
   const onPillSize = useCallback(
     (r: { h: number }) => {
       notePhoneComposerPill(r.h + column.pb);
@@ -657,16 +649,7 @@ function ComposerImpl({
   return (
     <col w="full" shrink={false} align="center" justify="end" {...column} textScale={PHONE_TEXT_SCALE} onSize={onOuterSize}>
       <ComposerLeadRow replyPeek={replyPeek} maxW={shellMaxW} />
-      {/* The chat's composer has its Inbox outside the pill's left edge (desktop master's layout),
-          bottom-aligned with the pill as it grows; the + stays inside the pill. */}
       <row w="full" maxW={shellMaxW} align="end" gap={phone ? 8 : 10}>
-      {inbox ? (
-        <box key="outer-inbox" shrink={false} pb={(pillH - (phone ? PHONE_COMPOSER_INBOX_SIZE : COMPOSER_INBOX_SIZE)) / 2}>
-          {/* On the phone the Inbox answers over the room around it: out to the screen's edge, across
-              the gap to the pill, a little above it and down to the composer's bottom edge. */}
-          <ComposerInboxButton hitPad={inboxHitPad} />
-        </box>
-      ) : null}
       <col
         id={viewer ? "viewer-composer-glass" : sidebar ? undefined : COMPOSER_GLASS_ID}
         grow={1}
@@ -756,8 +739,7 @@ function ComposerImpl({
 }
 
 /**
- * The phone's composer (Mobile Rune): packages/mobile's 16 pt pill with 44 pt touch targets, the
- * Inbox button, a keyboard that stays up through sends and dictation, the native text field locked
+ * The phone's composer (Mobile Rune): packages/mobile's 16 pt pill with 44 pt touch targets, a keyboard that stays up through sends and dictation, the native text field locked
  * to its capsule every frame, Live Voice, and the `viewer` variant floating in the full-bleed
  * viewer. `Composer` (./Composer) hands the phone here; the desktop keeps master's composer.
  */

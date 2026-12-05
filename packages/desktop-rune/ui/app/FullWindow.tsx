@@ -34,6 +34,7 @@ import { ViewsAccountBridge } from "../views/ViewsAccountBridge";
 import { ViewShots } from "../views/ViewShots";
 import { RemoteExecutionConsentLayer } from "../global/execution/RemoteExecutionConsentLayer";
 import { DeviceWorkOfferLayer } from "../global/execution/DeviceWorkOfferLayer";
+import { PresenceBridge } from "../features/presence/PresenceBridge";
 import { SavedValuesDeviceLayer } from "../features/saved-values/SavedValuesDeviceLayer";
 
 /** The window's toasts, starting below the notification toast. */
@@ -100,6 +101,7 @@ function App() {
     <col id="app" w="full" h="full" fill={windowPaints ? undefined : t.c.background} dir={dir} {...transitionLook}>
       <ChatStoreProvider>
         <AppBootstrap />
+        <PresenceBridge />
         <CloudMemoryPreferenceBridge />
         <EmotesPreferenceBridge />
         {platformCapabilities.nativeBridges ? <CloudModelSelectionBridge /> : null}

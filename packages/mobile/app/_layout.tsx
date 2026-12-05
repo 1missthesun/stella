@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View, type GestureResponderEvent } from "react-native";
 import { Text } from "../src/components/Text";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
@@ -12,6 +12,7 @@ import {
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { recordTouchStart } from "../src/lib/touch-anchor";
+import { notePresenceUse, usePresenceAccount } from "../src/lib/presence";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { loadAsync, useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
@@ -234,6 +235,7 @@ function AuthenticatedLayout({ fontsReady }: { fontsReady: boolean }) {
       });
   }, [legacyGuest]);
   const signedInSession = legacyGuest ? null : (session.data ?? null);
+  usePresenceAccount(signedInSession?.user?.id?.trim() || null);
 
   const cloudIdentity = useMemo(
     () => observeCloudConversationIdentity(signedInSession),
@@ -454,6 +456,12 @@ function HideSplashWhenThemed({ fontsReady }: { fontsReady: boolean }) {
   return null;
 }
 
+/** Every touch anywhere in the app: where it landed, and that the user is using Stella. */
+const noteTouchStart = (event: GestureResponderEvent): false => {
+  notePresenceUse();
+  return recordTouchStart(event);
+};
+
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts(criticalStellaFontAssets);
   const fontsReady = fontsLoaded || Boolean(fontError);
@@ -470,7 +478,7 @@ export default function RootLayout() {
     <ShareIntentProvider>
       <GestureHandlerRootView
         style={{ flex: 1 }}
-        onStartShouldSetResponderCapture={recordTouchStart}
+        onStartShouldSetResponderCapture={noteTouchStart}
       >
         <SafeAreaProvider>
           <KeyboardProvider>

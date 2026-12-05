@@ -154,7 +154,9 @@ import { journalMirror, journalTurnGate, placedTaskGate, type DesktopJournal, ty
 import { StellaAgentDoc } from "../stella/agent-doc.ts";
 import { localLogMirror, type DesktopLocalLog, type LocalLogMirror } from "./desktop-local-log.ts";
 import { desktopGatewayAccess, resolveStellaModels } from "./desktop-gateway.ts";
-import { desktopContextSources, desktopBoardSource } from "./desktop-sources.ts";
+import { desktopContextSources, desktopPresenceSource } from "./desktop-sources.ts";
+import { presenceAwayLine } from "@stella/contracts/backend/presence";
+import { wrapSystemReminder } from "@stella/contracts/system-reminders";
 import { afterStop, stopPromptTurn, stopStella, stopTurn } from "../stella/stop.ts";
 import {
   watchConversationEvents,
@@ -455,7 +457,7 @@ type Chat = {
   watchers: number;
   /** Ref-counted pin held by in-flight admissions/operations so LRU eviction never closes an active handle. */
   admissionPins: number;
-  /** Set once the board has asked for this chat's agents: its commits then tell the board when to ask again. */
+  /** Set once the activity list has asked for this chat's agents: its commits then tell it when to ask again. */
   agentsObserved?: boolean;
   idleCheck: ReturnType<typeof setInterval>;
   followCheck: ReturnType<typeof setInterval>;
@@ -469,7 +471,7 @@ type Chat = {
 
 const context = BACKGROUND_CONTEXT;
 
-/** How long the board's `agents_changed` waits to take in the commits after the first. */
+/** How long the activity list's `agents_changed` waits to take in the commits after the first. */
 const AGENTS_CHANGED_MS = 250;
 
 const CLOUD_THREAD_ENGINE = "cloud-thread";
@@ -1699,7 +1701,7 @@ export function desktopChats(options: DesktopChatsOptions) {
             await followPickedModel(chat);
             const note: TextContent & { stella: { hidden: true } } = { type: "text", text: framed, stella: { hidden: true } };
             await chat.root.submit(
-              { type: "input", content: await withClockStamp(chat.root, [note]), whenBusy: "followUp", onAbort: "keep", requestId: `agent-note:${id}` },
+              { type: "input", content: await withClockStamp(chat.root, [note], undefined, true), whenBusy: "followUp", onAbort: "keep", requestId: `agent-note:${id}` },
               context,
             );
             return { outcome: "queued", threadId: to };
@@ -2048,7 +2050,6 @@ export function desktopChats(options: DesktopChatsOptions) {
               locale: async () =>
                 opened && (await opened.harness.snapshot(LocaleDoc, opened.root.id, context))?.locale,
               cloudStored: !conversationId.startsWith("local_"),
-              ...(conversationId.startsWith("local_") ? {} : { board: desktopBoardSource(options.siteAuth, conversationId) }),
             }),
             agents: (() => {
               const { agentStarted, agentReported, agentStopped, subagentEnded, agentRunEnded, agentWaiting, agentFinished } = options;
@@ -2190,7 +2191,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                   await root.submit(
                     {
                       type: "input",
-                      content: await withClockStamp(root, report.text),
+                      content: await withClockStamp(root, report.text, undefined, true),
                       whenBusy: "followUp",
                       onAbort: "keep",
                       requestId: report.requestId,
@@ -2213,7 +2214,7 @@ export function desktopChats(options: DesktopChatsOptions) {
                   if (opened && root.id === opened.root.id) await followPickedModel(opened);
                   const hidden: TextContent & { stella: { hidden: true } } = { type: "text", text: note.text, stella: { hidden: true } };
                   await root.submit(
-                    { type: "input", content: await withClockStamp(root, [hidden]), whenBusy: "followUp", onAbort: "keep", requestId: note.requestId },
+                    { type: "input", content: await withClockStamp(root, [hidden], undefined, true), whenBusy: "followUp", onAbort: "keep", requestId: note.requestId },
                     context,
                   );
                 },
@@ -3003,15 +3004,24 @@ export function desktopChats(options: DesktopChatsOptions) {
     return latest ? (withSentAfterEntry(input as Parameters<typeof withSentAfterEntry>[0], latest.id) as UserInput) : input;
   };
 
-  /** `content` with the hidden date-and-time line added when the last one Stella saw is five or more minutes old. */
-  const withClockStamp = async (root: Conversation, content: UserInput, timezone?: string): Promise<UserInput> => {
-    const stamp = await clockStamp(root, Date.now(), timezone, context).catch((error: unknown) => {
-      options.report(error);
-      return undefined;
-    });
-    if (!stamp) return content;
-    const hidden: TextContent & { stella: { hidden: true } } = { type: "text", text: stamp, stella: { hidden: true } };
-    return typeof content === "string" ? [{ type: "text", text: content }, hidden] : [...content, hidden];
+  const presence = desktopPresenceSource(options.siteAuth);
+
+  /**
+   * `content` with the hidden date-and-time line added when the last one Stella saw is five or more minutes old,
+   * and, for a turn the user didn't start (`background`), how long they've been away when they are.
+   */
+  const withClockStamp = async (root: Conversation, content: UserInput, timezone?: string, background = false): Promise<UserInput> => {
+    const [stamp, away] = await Promise.all([
+      clockStamp(root, Date.now(), timezone, context).catch((error: unknown) => {
+        options.report(error);
+        return undefined;
+      }),
+      background ? presence().then((current) => presenceAwayLine(current, Date.now()), () => undefined) : undefined,
+    ]);
+    const facts = [stamp, away ? wrapSystemReminder(away) : undefined].filter((text): text is string => text !== undefined);
+    if (facts.length === 0) return content;
+    const hidden = facts.map((text): TextContent & { stella: { hidden: true } } => ({ type: "text", text, stella: { hidden: true } }));
+    return typeof content === "string" ? [{ type: "text", text: content }, ...hidden] : [...content, ...hidden];
   };
 
   const safeguardInfoOf = (blocked: AssistantMessage): SafeguardBlockInfo => {
@@ -3218,6 +3228,8 @@ export function desktopChats(options: DesktopChatsOptions) {
       /** A brain move's model, applied here before the brief runs; a refusal reaches Stella as a hidden note. */
       model?: string;
       observe?: (events: PiChatEvent[]) => void;
+      /** The user didn't start this turn (a schedule, a hidden automation), so it carries how long they've been away. */
+      background?: boolean;
     },
   ): Promise<
     | { status: "ok"; finalText: string }
@@ -3296,6 +3308,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       rejectIfBusy?: boolean;
       steers?: boolean;
       placementRunId?: string;
+      background?: boolean;
     },
   ): Promise<{ status: "ok"; finalText: string } | { status: "busy" | "error"; finalText: ""; error: string }> => {
     await caughtUp(chat);
@@ -3310,7 +3323,7 @@ export function desktopChats(options: DesktopChatsOptions) {
       submission = await chat.root.submit(
         {
           type: "input",
-          content: await withClockStamp(chat.root, content),
+          content: await withClockStamp(chat.root, content, undefined, turn.background === true),
           requestId: turn.requestId,
           whenBusy: turn.rejectIfBusy ? "reject" : turn.steers ? "steer" : "followUp",
         },
@@ -3507,10 +3520,10 @@ export function desktopChats(options: DesktopChatsOptions) {
   };
 
   /**
-   * Tells the board when this chat's agents changed, so it asks again only then (it used to ask
-   * every 2 s while one ran). Each chat has its own store, so any commit that writes an agent's
+   * Tells the activity list when this chat's agents changed, so it asks again only then (it used to
+   * ask every 2 s while one ran). Each chat has its own store, so any commit that writes an agent's
    * transcript, run state or tasks, or the chat's list of agents, is one; the chat's own entries
-   * already reach the board as chat events. Coalesced to one `agents_changed` per
+   * already reach it as chat events. Coalesced to one `agents_changed` per
    * `AGENTS_CHANGED_MS`.
    */
   const observeAgents = (conversationId: string, chat: Chat): void => {
@@ -3814,7 +3827,7 @@ export function desktopChats(options: DesktopChatsOptions) {
           ...(report.agentReport ? { agentReport: report.agentReport } : {}),
         },
       };
-      const content = await withClockStamp(chat.root, [hidden]);
+      const content = await withClockStamp(chat.root, [hidden], undefined, true);
       if (!report.untilPlaced) {
         await chat.root.submit(
           { type: "input", content, whenBusy: "followUp", onAbort: "keep", requestId: report.requestId },

@@ -18,7 +18,7 @@ const squared =
     return { props: next };
   };
 
-const CONTROL_RADIUS: Record<string, number> = { inbox: 12, activity: 12, add: R.control, send: R.control, tool: R.small, scroll: 10 };
+const CONTROL_RADIUS: Record<string, number> = { add: R.control, send: R.control, tool: R.small, scroll: 10 };
 
 type GlassMaterial = { fx?: { glass?: Record<string, unknown> } };
 

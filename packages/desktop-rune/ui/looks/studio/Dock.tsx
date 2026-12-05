@@ -13,7 +13,7 @@ import { ActivityOverview } from "../../shell/sidebar-sections/HomeSection";
 import { Panel } from "../../shell/topbar/chrome";
 import { useWindowKeys } from "../../shell/window-keys";
 import { ACTIVITY_SCALE, ActivityScaleScope, activityMenuSize } from "../../shell/workspace/activity-rows";
-import { Reveal } from "../../shell/workspace/ActivityBoard";
+import { Reveal } from "../../shell/workspace/ActivityParts";
 import { look, useTokens } from "../../theme";
 import { useLookText } from "../seams";
 import { glideRail, useGlidingWidth } from "./glide";
@@ -144,7 +144,7 @@ function Section({
   id: SectionId;
   label: string;
   count?: number;
-  /** "folded": the rows already say how many (the board's own Working line), so the heading counts only while they are folded away. */
+  /** "folded": the rows already say how many (the task list's own rows), so the heading counts only while they are folded away. */
   countWhen?: "always" | "folded";
   busy?: boolean;
   action?: { label: string; onPress: () => void };

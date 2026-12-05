@@ -124,7 +124,6 @@ const warmClaudeKeeper = async (
     lookupView: async () => unsupportedDuringPrewarm(),
     activityWriter: {
       steps: async () => unsupportedDuringPrewarm(),
-      board: async () => unsupportedDuringPrewarm(),
     },
     agentHistoryQuery: async () => unsupportedDuringPrewarm(),
     webSearch: async () => unsupportedDuringPrewarm(),

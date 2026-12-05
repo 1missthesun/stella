@@ -15,7 +15,6 @@ import { createCloudWebTool } from "../cloud-web-tool.js";
 import { createCloudHtmlTool } from "../cloud-html-tool.js";
 import { createCloudViewTool } from "../cloud-view-tool.js";
 import { renderCloudViewShot } from "../cloud-view-shot.js";
-import { createCloudBoardTool } from "../cloud-board-tool.js";
 import { unwrapRpc } from "../owner-store/errors.js";
 import { createCloudDriveTool } from "../cloud-drive-tool.js";
 import { createCloudReadTool } from "../cloud-read-tool.js";
@@ -247,10 +246,6 @@ export abstract class OrchestratorTools extends OrchestratorPi {
         ownerInternal: toolContext.ownerInternal,
         // Its first screen, drawn by the cloud browser, comes back with the call.
         shoot: (view) => renderCloudViewShot(this.env, turn.ownerId, view),
-      }),
-      createCloudBoardTool({
-        conversationId: turn.conversationId,
-        ownerInternal: toolContext.ownerInternal,
       }),
       createCloudMapTool({
         apiKey: mapsServerKey(this.env),

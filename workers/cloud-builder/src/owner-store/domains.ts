@@ -33,6 +33,7 @@ import { savedValuesDomain } from "./domains/saved-values.js";
 import { viewStorageDomain } from "./domains/view-storage.js";
 import { viewIndexDomain } from "./domains/view-index.js";
 import { activityDomain } from "./domains/activity.js";
+import { presenceDomain } from "./domains/presence.js";
 import { RATE_LIMIT_MIGRATION } from "./rate-limit.js";
 import type { ViewName } from "@stella/contracts/backend/api";
 import { createOwnerRegistry, type OwnerDomain, type ViewDef } from "./registry.js";
@@ -85,6 +86,7 @@ export const ownerDomains: OwnerDomain[] = [
   viewsDomain,
   viewIndexDomain,
   activityDomain,
+  presenceDomain,
 ];
 
 type ViewMeta = Pick<ViewDef<ViewName>, "key" | "tables" | "clock">;

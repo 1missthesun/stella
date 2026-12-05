@@ -106,8 +106,6 @@ const ACCOUNT_ICON_SIZE = 18;
 const SETTINGS_ICON_SIZE = 19;
 const TITLE_MAX_FONT_SCALE = 1.3;
 
-const EMPTY_RUNNING_AGENTS: readonly ActivityIndicatorEntry[] = [];
-
 const PAGE_TITLE_KEYS: Partial<Record<MainTabId, string>> = {
   schedule: "mobile.activityHub.tabs.schedule",
   email: "email.title",
@@ -488,7 +486,6 @@ export default function MainLayout() {
       )}
       <StellaActivityMenu
         visible={activityMenuRunning !== null}
-        running={activityMenuRunning ?? EMPTY_RUNNING_AGENTS}
         onClose={() => setActivityMenuRunning(null)}
       />
       <AiConsentModal

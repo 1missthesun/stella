@@ -33,7 +33,7 @@ export type SurfaceSlot =
   | "rail"
   /** The composer's shell. */
   | "composer"
-  /** A round control beside or inside the composer (`variant`: "add" | "inbox" | "activity" | "send" | "tool" | "scroll"). */
+  /** A round control beside or inside the composer (`variant`: "add" | "send" | "tool" | "scroll"). */
   | "composer.control"
   /** A starter suggestion above the composer. */
   | "chip"
@@ -43,7 +43,7 @@ export type SurfaceSlot =
   | "bubble.assistant"
   /** A menu's panel. */
   | "menu"
-  /** A popover's panel (AI picker, notifications, schedule, the activity board). */
+  /** A popover's panel (AI picker, notifications, schedule, Activity). */
   | "popover"
   /** A dialog's sheet. */
   | "dialog"

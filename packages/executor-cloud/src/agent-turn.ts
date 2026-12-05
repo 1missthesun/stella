@@ -493,7 +493,6 @@ export const runAgentTurn = (
               return body.view;
             },
             // A task's step checklist goes into the account (every device shows it) through the turn broker.
-            // Its orchestrator-only `board` never runs here.
             activityWriter: {
               steps: async ({ ops }) => {
                 const request: CloudStepsRequest = { turnId: input.turnId, ops };
@@ -502,9 +501,6 @@ export const runAgentTurn = (
                 if (!body) throw new Error(`the chat didn't answer (${response.status})`);
                 if (!body.ok) throw new Error(body.error);
                 return { steps: body.steps };
-              },
-              board: async () => {
-                throw new Error("The board is Stella's.");
               },
             },
             agentHistoryQuery: async (args) => {

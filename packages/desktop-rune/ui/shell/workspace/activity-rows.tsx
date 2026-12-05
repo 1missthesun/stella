@@ -44,9 +44,9 @@ export type ActivityScale = {
   /** Space above a section label after the first, and under it. */
   sectionMt: number;
   sectionMb: number;
-  /** The board's own padding inside the menu. */
+  /** The list's own padding inside the menu. */
   pad: { top: number; x: number; bottom: number };
-  /** A row's dismiss control shows under the pointer (its slot is always kept); on a touch screen it always shows. */
+  /** Rows and their controls answer the pointer's hover; off on a touch screen, where it would only cost commits while scrolling. */
   hoverControls: boolean;
 };
 

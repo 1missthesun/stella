@@ -14,7 +14,6 @@ import {
   compareActivityRowsByLifecycleStart,
   deriveTopLevelActivityTasks,
   flattenActivityTasks,
-  getActivityRowCompletedAtMs,
   getActivityRowPause,
   isActivityRowWorking,
   getActivityRowSearchText,
@@ -40,18 +39,12 @@ import { useWindowFocus } from "@/shared/hooks/use-window-focus";
 import { ACTIVITY_INDICATOR_MENU_MAX_ROWS } from "@stella/contracts/activity-indicator";
 import { agentPauseKey, agentPauseLabel, type AgentPause } from "@stella/contracts/agent-pause";
 import { DisplayTabIcon } from "../../features/workspace-display/icons";
-import { EmptyState, Icon, Icons } from "../../kit";
+import { Icon, Icons } from "../../kit";
 import { look, mixOklch, useTokens } from "../../theme";
 import { ActivityTaskLabel, AgentAssistantUpdates, CompactChildState, TaskStatusIcon, stripLook, useActivityScale, useActivityText } from "./activity-rows";
-import { currentStepText, plainLine, settleFinishedSteps, type PresentedBoardItem, type TaskStep } from "@stella/contracts/backend/activity";
-import { useChatMessages } from "@/context/use-chat-messages";
-import { BoardFold, BoardItemRow, BoardSectionHead, OpenAction, Reveal, StepChecklist, focusTargetFor, scheduleWallDeadline, useActivityBoard, useRowControls, type BoardChecklistEntry, type BoardFocusTarget } from "./ActivityBoard";
-import { dismissFromBoard, hiddenTaskIds, useBoardDismissals } from "./board-dismissals";
-import { InboxEmailRows, InboxNeedsYouHead, useInboxEmailItems } from "./InboxEmailRows";
+import { currentStepText, plainLine, type TaskStep } from "@stella/contracts/backend/activity";
+import { OpenAction, Reveal, StepChecklist, useActivity, useRowControls } from "./ActivityParts";
 
-const EMPTY_CHECKLISTS: readonly BoardChecklistEntry[] = [];
-const EMPTY_BOARD_ITEMS: readonly PresentedBoardItem[] = [];
-const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const EMPTY_SEARCHABLE_FILES: ReadonlyArray<{ entry: ConversationFileEntry; searchText: string }> = [];
 
 const sameOptionalArray = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean => {
@@ -132,69 +125,6 @@ function useStableTasks(rawTasks: readonly TaskItem[]): readonly TaskItem[] {
   }, [rawTasks]);
 }
 
-const sameChecklists = (a: readonly BoardChecklistEntry[], b: readonly BoardChecklistEntry[]): boolean => {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    if (a[i]!.id !== b[i]!.id || a[i]!.steps !== b[i]!.steps) return false;
-  }
-  return true;
-};
-
-/** Only grouped or taskless board items with a message sequence need chat messages to resolve focusTargetFor. */
-const BoardItemRowWithMessages = memo(function BoardItemRowWithMessages({
-  item,
-  conversationId,
-  primaryTask,
-  resolvedChecklists,
-  expanded,
-  onToggle,
-  onDismiss,
-  dot,
-  taskLine,
-  onNavigate,
-}: {
-  item: PresentedBoardItem;
-  conversationId: string;
-  primaryTask?: TaskItem;
-  resolvedChecklists: readonly BoardChecklistEntry[];
-  expanded: boolean;
-  onToggle: (id: string, next: boolean) => void;
-  onDismiss?: (item: PresentedBoardItem) => void;
-  dot: boolean;
-  taskLine: boolean;
-  onNavigate?: () => void;
-}) {
-  const messages = useChatMessages();
-  const prevTargetRef = useRef<BoardFocusTarget | null>(null);
-  const rawTarget = focusTargetFor(item, messages) ?? null;
-  const target =
-    prevTargetRef.current &&
-    rawTarget &&
-    prevTargetRef.current.kind === rawTarget.kind &&
-    (rawTarget.kind === "message"
-      ? prevTargetRef.current.kind === "message" && prevTargetRef.current.id === rawTarget.id
-      : prevTargetRef.current.kind === "agent" && prevTargetRef.current.threadId === rawTarget.threadId)
-      ? prevTargetRef.current
-      : rawTarget;
-  prevTargetRef.current = target;
-  return (
-    <BoardItemRow
-      item={item}
-      conversationId={conversationId}
-      primaryTask={primaryTask}
-      resolvedChecklists={resolvedChecklists}
-      resolvedTarget={target}
-      expanded={expanded}
-      onToggle={onToggle}
-      onDismiss={onDismiss}
-      dot={dot}
-      taskLine={taskLine}
-      onNavigate={onNavigate}
-    />
-  );
-});
-
 const SECTION_CAPS = {
   strip: { activity: 8, files: 5, schedule: 4 },
   overview: { activity: ACTIVITY_INDICATOR_MENU_MAX_ROWS, files: 6, schedule: 6 },
@@ -204,7 +134,6 @@ const QUICK_SEARCH_CAPS = { activity: 8, files: 8, schedule: 4 };
 const EMPTY_FILES: ReadonlyArray<ConversationFileEntry> = [];
 const EMPTY_UPDATES: ReadonlyArray<string> = [];
 const AGENT_UPDATE_CAP = 1;
-const TERMINAL_ROW_AUTOHIDE_MS = 30 * 60 * 1000;
 const FILE_CHIP_PREVIEW = 2;
 const ROW_ENTER = { opacity: 0, dur: 0.32 } as const;
 const ROW_EXIT = { opacity: 0, dur: 0.14 } as const;
@@ -631,73 +560,13 @@ const scheduleEntryToAffectedRef = (entry: ScheduleEntry, conversationId: string
   nextRunAtMs: entry.nextRunAtMs,
 });
 
-/** desktop-ui's `WorkspaceSections`: what needs you, running and recent activity, matching files, and what's scheduled next. */
-const BOARD_FADE = { top: { size: 16, linear: true }, bottom: { size: 32, linear: true } };
+/** Rows fade at each edge as they run past it, so a long list reads as scrolling rather than cut off. */
+const SECTIONS_FADE = { top: { size: 16, linear: true }, bottom: { size: 32, linear: true } };
 
-/** A Progress-popover section head that folds its rows: label, count and a chevron; Done keeps its Clear. */
-/** The Progress popover's top line while no task runs, above a folded Done (or alone for a new user). */
+/** The Progress popover's line while no task runs. */
 export const NOTHING_IN_PROGRESS = "Nothing currently in progress";
 
-const ProgressFoldHead = memo(function ProgressFoldHead({
-  label,
-  count,
-  open,
-  first,
-  action,
-  onToggle,
-}: {
-  label: string;
-  count: number;
-  /** Without it the section never folds: the head is just its label and count. */
-  open?: boolean;
-  first?: boolean;
-  action?: { label: string; onPress: () => void };
-  onToggle?: () => void;
-}) {
-  const tk = useTokens();
-  const l = stripLook(tk);
-  const s = useActivityScale();
-  const text = useActivityText();
-  const labelColor = mixOklch(tk.c.foreground, 44, "transparent");
-  return (
-    <row minH={Math.round(s.label * 1.45)} mt={first ? 0 : s.sectionMt} mb={s.sectionMb} align="center" gap={8}>
-      {onToggle ? (
-        <row role="button" focusable label={label} expanded={open ?? false} grow={1} minW={0} align="center" gap={4} py={1} px={2} ml={-2} my={-2} radius={s.radius - 3} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup onPress={onToggle}>
-          <text {...text.label} color={labelColor} hoverColor={tk.c.textStrong} nowrap truncate>
-            {label}
-          </text>
-          {count > 0 ? (
-            <text {...text.label} color={tk.c.textWeak} nowrap>
-              {String(count)}
-            </text>
-          ) : null}
-          <box rotate={open ? Math.PI : 0} motion={{ dur: 0.24 }}>
-            <Icon icon={Icons.stella.ChevronDown} size={s.label} strokeWidth={1.5} color={tk.c.textWeak} />
-          </box>
-        </row>
-      ) : (
-        <row role="heading" label={label} grow={1} minW={0} align="center" gap={4} py={1} px={2} ml={-2} my={-2}>
-          <text {...text.label} color={labelColor} nowrap truncate>
-            {label}
-          </text>
-          {count > 0 ? (
-            <text {...text.label} color={tk.c.textWeak} nowrap>
-              {String(count)}
-            </text>
-          ) : null}
-        </row>
-      )}
-      {action ? (
-        <box role="button" focusable label={action.label} px={6} py={1} mr={-6} my={-2} radius={s.radius - 3} hoverFill={l.hover} motion={{ dur: 0.12 }} hoverGroup shrink={false} onPress={action.onPress}>
-          <text {...text.label} color={tk.c.textWeak} hoverColor={tk.c.textStrong} nowrap>
-            {action.label}
-          </text>
-        </box>
-      ) : null}
-    </row>
-  );
-});
-
+/** desktop-ui's `WorkspaceSections`: sign-ins a cloud browser waits on, the tasks running now, matching files, and what's scheduled next. */
 export const WorkspaceSections = memo(function WorkspaceSections({
   query = "",
   variant = "strip",
@@ -712,14 +581,11 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   searchMode?: "complete" | "quick";
   renderEmpty?: () => ReactNode;
   onNavigate?: () => void;
-  /** Dock popovers: `inbox` shows only `Needs you` (with the connected Email page's `Needs you` items); `progress` only `Working` and `Done`. */
-  focus?: "inbox" | "progress";
+  /** `progress` (dock popovers, looks' task panels): only the running tasks, a few with their steps open. */
+  focus?: "progress";
   /** Mount only the rows that fill this height at first, and the rest `restAfterMs` later (the phone's status pill). */
   firstFill?: FirstFill;
 } = {}) {
-  const inboxEmails = focus === "inbox";
-  const needActivity = focus !== "inbox";
-  const emailItems = useInboxEmailItems(inboxEmails);
   const t = useT();
   const tk = useTokens();
   const s = useActivityScale();
@@ -731,19 +597,12 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   const conversationId = state.conversationId;
   const activity = chat.conversation.activity;
   const allTasks = useStableTasks(chat.conversation.tasks);
-  const tasksById = useMemo(() => {
-    const map = new Map<string, TaskItem>();
-    for (let i = 0; i < allTasks.length; i += 1) {
-      const task = allTasks[i]!;
-      map.set(task.id, task);
-    }
-    return map;
-  }, [allTasks]);
   const filesFeed = chat.conversation.files;
   const pendingBrowserInteractions = usePendingCloudBrowserInteractions(focus !== "progress");
   const { hasOlder: activityHasOlder, isLoadingOlder: activityIsLoadingOlder, loadOlder: loadOlderActivity } = activity;
   const { hasOlder: filesHaveOlder, isLoadingOlder: filesAreLoadingOlder, loadOlder: loadOlderFiles } = filesFeed;
   const schedules = useConversationSchedules(focus === undefined ? conversationId : null);
+  const progressOnly = focus === "progress";
 
   const normalizedQuery = query.trim().toLowerCase();
   const searching = normalizedQuery.length > 0;
@@ -772,10 +631,6 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     setStoredExpansion(expansion);
   }
   const { overrides: expandOverrides } = expansion;
-  // Every row opens folded (its one line says what it's on); only the user unfolds one, and it stays
-  // as they left it. Running and waiting tasks used to open unfolded, and stay so once done, which
-  // spread long checklists down the menu.
-  const isTaskExpanded = useCallback((task: TaskItem): boolean => expandOverrides.get(task.id) ?? false, [expandOverrides]);
   const toggleTask = useCallback((taskId: string, nextExpanded: boolean) => {
     setStoredExpansion((prev) => {
       const overrides = new Map(prev.overrides);
@@ -793,46 +648,13 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     });
   }, [expansion, tasksLoaded]);
 
-  const board = useActivityBoard(conversationId, chat.conversation.tasks);
-  const showBoard = !searching && (board.itemCount > 0 || focus !== undefined);
-  // Board items the user unfolded or folded; the rest follow their section's default.
-  const [boardItemOverrides, setBoardItemOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
-  const toggleBoardItem = useCallback((id: string, next: boolean) => {
-    setBoardItemOverrides((prev) => new Map(prev).set(id, next));
-  }, []);
-  const [openFolds, setOpenFolds] = useState<{ older: boolean; earlier: boolean }>({ older: false, earlier: false });
-  // Progress popover: Working is always open and Done starts folded.
-  const [progressFolds, setProgressFolds] = useState<{ done: boolean }>({ done: false });
-  const toggleOlderFold = useCallback(() => setOpenFolds((prev) => ({ ...prev, older: !prev.older })), []);
-  const toggleEarlierFold = useCallback(() => setOpenFolds((prev) => ({ ...prev, earlier: !prev.earlier })), []);
-  const toggleDoneFold = useCallback(() => setProgressFolds((prev) => ({ ...prev, done: !prev.done })), []);
-
-  const dismissals = useBoardDismissals();
-  // Task rows the user cleared off the board on this computer.
-  const hiddenTasks = useMemo(() => (conversationId ? hiddenTaskIds(conversationId) : EMPTY_STRING_SET), [conversationId, dismissals]);
-  const groupedRows = useMemo(() => {
-    if (!needActivity) return [] as ActivityRow[];
-    const rows = groupActivityTasks(deriveTopLevelActivityTasks(allTasks)).filter(
-      (row) => !hiddenTasks.has(row.kind === "task" ? row.task.id : row.hierarchy.owner.id),
-    );
-    // A task a shown topic links to is that topic's row; its own row would repeat it.
-    if (!showBoard || board.linkedTaskIds.size === 0) return rows;
-    return rows.filter((row) => !board.linkedTaskIds.has(row.kind === "task" ? row.task.id : row.hierarchy.owner.id));
-  }, [needActivity, allTasks, board.linkedTaskIds, showBoard, hiddenTasks]);
-
-  const matchingActivityKeys = useMemo(() => {
-    if (!searching) return null;
-    const keys = new Set<string>();
-    for (const row of groupedRows) if (getActivityRowSearchText(row).toLowerCase().includes(normalizedQuery)) keys.add(activityRowKey(row));
-    return keys;
-  }, [groupedRows, normalizedQuery, searching]);
-
-  const activityRows = useMemo(() => (matchingActivityKeys ? groupedRows.filter((row) => matchingActivityKeys.has(activityRowKey(row))) : groupedRows), [groupedRows, matchingActivityKeys]);
+  const { steps } = useActivity(conversationId, chat.conversation.tasks);
+  const groupedRows = useMemo(() => groupActivityTasks(deriveTopLevelActivityTasks(allTasks)), [allTasks]);
 
   const runningRows = useMemo(() => {
-    const ordered = [...groupedRows].filter((row) => getActivityRowStatus(row) === "running").sort(compareActivityRowsByLifecycleStart);
-    return matchingActivityKeys ? ordered.filter((row) => matchingActivityKeys.has(activityRowKey(row))) : ordered;
-  }, [groupedRows, matchingActivityKeys]);
+    const ordered = groupedRows.filter((row) => getActivityRowStatus(row) === "running").sort(compareActivityRowsByLifecycleStart);
+    return searching ? ordered.filter((row) => getActivityRowSearchText(row).toLowerCase().includes(normalizedQuery)) : ordered;
+  }, [groupedRows, normalizedQuery, searching]);
 
   const pausedGroups = useMemo(() => {
     const groups = new Map<string, { pause: AgentPause; rows: ActivityRow[] }>();
@@ -847,28 +669,16 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     return [...groups.entries()].map(([key, group]) => ({ key, ...group }));
   }, [runningRows]);
 
-  const doneRows = useMemo(
-    () =>
-      [...activityRows]
-        .filter((row) => getActivityRowStatus(row) !== "running")
-        .sort((a, b) => getActivityRowCompletedAtMs(b) - getActivityRowCompletedAtMs(a) || activityRowKey(a).localeCompare(activityRowKey(b))),
-    [activityRows],
-  );
-
-  const agentFileEvents = useMemo(
-    () => (needActivity || searching ? mergeAgentFileEvents(activity.activities, filesFeed.files) : []),
-    [needActivity, searching, activity.activities, filesFeed.files],
-  );
+  const agentFileEvents = useMemo(() => mergeAgentFileEvents(activity.activities, filesFeed.files), [activity.activities, filesFeed.files]);
   const agentFilesCacheRef = useRef<{ signature: string; result: Map<string, ConversationFileEntry[]> } | null>(null);
   const agentFiles = useMemo(() => {
-    if (!needActivity) return new Map<string, ConversationFileEntry[]>();
     const signature = agentFilesSignature(agentFileEvents);
     const cached = agentFilesCacheRef.current;
     if (cached && cached.signature === signature) return cached.result;
     const result = deriveAgentFilesMap(agentFileEvents);
     agentFilesCacheRef.current = { signature, result };
     return result;
-  }, [needActivity, agentFileEvents]);
+  }, [agentFileEvents]);
 
   const searchableFiles = useMemo(
     () => (searching ? deriveConversationFiles(agentFileEvents).map((entry) => ({ entry, searchText: entry.path.toLowerCase() })) : EMPTY_SEARCHABLE_FILES),
@@ -886,57 +696,31 @@ export const WorkspaceSections = memo(function WorkspaceSections({
   );
 
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const upNext = useMemo(() => filteredSchedules.slice(0, caps.schedule), [filteredSchedules, caps.schedule]);
-  const showScheduleForTimer = (!showBoard || focus === undefined) && upNext.length > 0;
-  const scheduleClockActive = !searching && showScheduleForTimer;
+  const upNext = useMemo(() => (progressOnly ? [] : filteredSchedules.slice(0, caps.schedule)), [filteredSchedules, caps.schedule, progressOnly]);
+  const scheduleClockActive = !searching && upNext.length > 0;
   const wasScheduleClockActiveRef = useRef(scheduleClockActive);
-  const nextDoneExpiryMs = useMemo(() => {
-    if (searching || doneRows.length === 0) return null;
-    let earliest = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < doneRows.length; i += 1) {
-      // `visibleDoneRows` uses `nowMs - completedAt <= TERMINAL_ROW_AUTOHIDE_MS`, so expiry is at +1 ms.
-      const exp = getActivityRowCompletedAtMs(doneRows[i]!) + TERMINAL_ROW_AUTOHIDE_MS + 1;
-      if (exp > nowMs && exp < earliest) earliest = exp;
-    }
-    return Number.isFinite(earliest) ? earliest : null;
-  }, [doneRows, nowMs, searching]);
 
-  // Demand-driven clock: tick every 60s while schedules are visible (syncing immediately when
-  // schedules appear after a timerless interval or on resume), and sleep until the earliest
-  // done-row autohide wall deadline (0 idle timers when neither applies).
+  // Ticks every 60s only while schedules are shown (syncing at once when they appear or the window
+  // comes back); no timer otherwise.
   useEffect(() => {
     const wasActive = wasScheduleClockActiveRef.current;
     wasScheduleClockActiveRef.current = scheduleClockActive;
-    if (searching) return;
-    const cleanups: Array<() => void> = [];
-    if (scheduleClockActive) {
-      if (!wasActive) setNowMs(Date.now());
-      const syncNow = () => {
-        if (document.visibilityState === "hidden") return;
-        setNowMs(Date.now());
-      };
-      const intervalId = window.setInterval(() => setNowMs(Date.now()), 60_000);
-      window.addEventListener("focus", syncNow);
-      document.addEventListener("visibilitychange", syncNow);
-      cleanups.push(() => {
-        window.clearInterval(intervalId);
-        window.removeEventListener("focus", syncNow);
-        document.removeEventListener("visibilitychange", syncNow);
-      });
-    }
-    if (nextDoneExpiryMs !== null) {
-      cleanups.push(scheduleWallDeadline(nextDoneExpiryMs, () => setNowMs(Date.now())));
-    }
-    if (cleanups.length === 0) return;
-    return () => {
-      for (const cleanup of cleanups) cleanup();
+    if (!scheduleClockActive) return;
+    if (!wasActive) setNowMs(Date.now());
+    const syncNow = () => {
+      if (document.visibilityState === "hidden") return;
+      setNowMs(Date.now());
     };
-  }, [nextDoneExpiryMs, scheduleClockActive, searching]);
+    const intervalId = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    window.addEventListener("focus", syncNow);
+    document.addEventListener("visibilitychange", syncNow);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", syncNow);
+      document.removeEventListener("visibilitychange", syncNow);
+    };
+  }, [scheduleClockActive]);
 
-  const visibleDoneRows = useMemo(
-    () => (searching ? doneRows.slice(0, Math.max(0, caps.activity - runningRows.length)) : doneRows.filter((row) => nowMs - getActivityRowCompletedAtMs(row) <= TERMINAL_ROW_AUTOHIDE_MS)),
-    [doneRows, caps.activity, runningRows.length, searching, nowMs],
-  );
   const visibleActivity = useMemo(() => {
     let room = quickSearch ? caps.activity : Number.POSITIVE_INFINITY;
     const take = (rows: readonly ActivityRow[]): ActivityRow[] => {
@@ -946,19 +730,12 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     };
     const active = take(runningRows.filter((row) => !getActivityRowPause(row)));
     const paused = pausedGroups.map((group) => ({ ...group, rows: take(group.rows) })).filter((group) => group.rows.length > 0);
-    const done = take(visibleDoneRows);
-    return { active, paused, done };
-  }, [caps.activity, pausedGroups, quickSearch, runningRows, visibleDoneRows]);
+    return { active, paused };
+  }, [caps.activity, pausedGroups, quickSearch, runningRows]);
   const visibleFiles = useMemo(() => filteredFiles.slice(0, caps.files), [caps.files, filteredFiles]);
 
-  const hasActivity = visibleActivity.active.length > 0 || visibleActivity.paused.length > 0 || visibleActivity.done.length > 0;
-  const boardNeedsYou = showBoard ? board.board.needsYou : EMPTY_BOARD_ITEMS;
-  const boardWorking = showBoard ? board.board.working : EMPTY_BOARD_ITEMS;
-  const boardParked = showBoard ? board.board.parked : EMPTY_BOARD_ITEMS;
-  const boardParkedOlder = showBoard ? board.board.parkedOlder : EMPTY_BOARD_ITEMS;
-  const boardDone = showBoard ? board.board.done : EMPTY_BOARD_ITEMS;
-  const boardEarlierDone = showBoard ? board.board.earlierDone : EMPTY_BOARD_ITEMS;
-  const hasNeedsYou = visibleBrowserInteractions.length > 0 || boardNeedsYou.length > 0;
+  const hasActivity = visibleActivity.active.length > 0 || visibleActivity.paused.length > 0;
+  const hasNeedsYou = !progressOnly && visibleBrowserInteractions.length > 0;
   const hasFiles = searching && visibleFiles.length > 0;
   const hasSchedule = upNext.length > 0;
   const handleScheduleDialogOpenChange = useCallback((next: boolean) => {
@@ -981,83 +758,21 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     [conversationId, onNavigate],
   );
 
-  // Board items act on the conversation the shown board belongs to, never one still loading in its place.
-  const boardConversationId = board.conversationId;
-  const dismissBoardItem = useCallback(
-    (item: (typeof boardWorking)[number]) => {
-      if (boardConversationId) dismissFromBoard(boardConversationId, { items: [item] });
-    },
-    [boardConversationId],
-  );
-  // Only a question or a parked topic is the user's to clear: working topics are still underway, and
-  // done ones go together with Clear done. Task rows are only ever working or done, so they have none.
-  const boardItemClearable = (item: (typeof boardWorking)[number]) => item.shownState === "needs_you" || item.shownState === "parked";
-  const rowTaskId = (row: ActivityRow) => (row.kind === "task" ? row.task.id : row.hierarchy.owner.id);
-  // Clears everything finished: done topics (shown and earlier) leave the board, done task rows hide.
-  const clearDone = useCallback(() => {
-    if (!conversationId) return;
-    if (boardConversationId === conversationId) {
-      dismissFromBoard(conversationId, {
-        items: [...boardDone, ...boardEarlierDone],
-        taskIds: visibleActivity.done.map(rowTaskId),
-        ifDone: true,
-      });
-    } else {
-      dismissFromBoard(conversationId, { taskIds: visibleActivity.done.map(rowTaskId) });
-    }
-  }, [boardConversationId, boardDone, boardEarlierDone, conversationId, visibleActivity.done]);
-  const clearDoneAction = useMemo(() => ({ label: "Clear done", onPress: clearDone }), [clearDone]);
-
-  // Pre-compute and structurally share per-board-item checklists and static targets so updating
-  // an unrelated task never breaks memo on other BoardItemRows.
-  const checklistsCacheRef = useRef<Map<string, readonly BoardChecklistEntry[]>>(new Map());
-  const targetsCacheRef = useRef<Map<string, BoardFocusTarget>>(new Map());
-  const checklistsFor = (item: PresentedBoardItem): readonly BoardChecklistEntry[] => {
-    const linked = item.tasks;
-    if (!linked || linked.length === 0) return EMPTY_CHECKLISTS;
-    const finished = item.shownState === "done";
-    const built: BoardChecklistEntry[] = [];
-    for (let i = 0; i < linked.length; i += 1) {
-      const id = linked[i]!;
-      if (finished && tasksById.get(id)?.status === "running") continue;
-      const stepList = board.steps[id];
-      if (!stepList || stepList.length === 0) continue;
-      built.push({ id, steps: finished ? settleFinishedSteps(stepList) : stepList });
-    }
-    if (built.length === 0) return EMPTY_CHECKLISTS;
-    const prev = checklistsCacheRef.current.get(item.id);
-    if (prev && sameChecklists(prev, built)) return prev;
-    checklistsCacheRef.current.set(item.id, built);
-    return built;
-  };
-  const agentTargetFor = (threadId: string): BoardFocusTarget => {
-    let cached = targetsCacheRef.current.get(threadId);
-    if (!cached) {
-      cached = { kind: "agent", threadId };
-      targetsCacheRef.current.set(threadId, cached);
-    }
-    return cached;
-  };
-
-  const workingCount = showBoard && focus !== "inbox" ? boardWorking.length + runningRows.filter(isActivityRowWorking).length : 0;
-  const foldProgress = showBoard && focus === "progress";
-  const stepsOpenByDefault = foldProgress && workingCount <= 3;
-  const isWorkingTaskExpanded = useCallback(
+  // A row the user unfolded or folded stays as they left it. Otherwise every row opens folded (its one
+  // line says what it's on), except in the Progress popover, which opens a few running tasks' steps.
+  const workingCount = progressOnly ? runningRows.filter(isActivityRowWorking).length : 0;
+  const stepsOpenByDefault = progressOnly && workingCount <= 3;
+  const isRunningTaskExpanded = useCallback(
     (task: TaskItem): boolean => expandOverrides.get(task.id) ?? stepsOpenByDefault,
     [expandOverrides, stepsOpenByDefault],
   );
 
-  const hasParked = boardParked.length > 0 || boardParkedOlder.length > 0;
-  // Two-line board/email rows are ~56 pt tall; mounting just enough to cover the visible window keeps
-  // the panel's opening commit small and mounts any offscreen tail once the morph settles.
+  // Two-line task rows are ~56 pt tall; mounting just enough to cover the visible window keeps the
+  // panel's opening commit small and mounts any offscreen tail once the morph settles.
   const estRowH = 2 * s.rowPy + text.row.lineHeight + text.meta.lineHeight + 4;
   const screenful = firstFill ? Math.max(4, Math.ceil(firstFill.height / estRowH) + 1) : Number.POSITIVE_INFINITY;
   const [mountedRows, setMountedRows] = useState(screenful);
-  const activeEmailItems = inboxEmails ? emailItems : [];
-  const rowCount =
-    (focus !== "progress" ? boardNeedsYou.length + activeEmailItems.length : 0) +
-    (focus !== "inbox" ? boardWorking.length + runningRows.length + boardDone.length + visibleDoneRows.length + boardEarlierDone.length : 0) +
-    (focus === undefined ? boardParked.length + boardParkedOlder.length : 0);
+  const rowCount = visibleActivity.active.length + visibleActivity.paused.reduce((n, group) => n + group.rows.length, 0);
   // Rows already present on initial mount (including deferred `firstFill` batches) skip per-row
   // enter opacity fades so they don't spawn extra offscreen isolated layers when the panel opens.
   const initialMountComplete = mountedRows >= rowCount;
@@ -1078,228 +793,31 @@ export const WorkspaceSections = memo(function WorkspaceSections({
     room -= taken.length;
     return taken;
   };
-  const shown = {
-    needsYou: focus !== "progress" ? fit(boardNeedsYou) : [],
-    emails: inboxEmails ? fit(activeEmailItems) : [],
-    working: focus !== "inbox" ? fit(boardWorking) : [],
-    active: focus !== "inbox" ? fit(visibleActivity.active) : [],
-    paused: focus !== "inbox" ? visibleActivity.paused.map((group) => ({ ...group, rows: fit(group.rows) })).filter((group) => group.rows.length > 0) : [],
-    parked: focus === undefined ? fit(boardParked) : [],
-    parkedOlder: focus === undefined ? fit(boardParkedOlder) : [],
-    done: focus !== "inbox" ? fit(boardDone) : [],
-    activeDone: focus !== "inbox" ? fit(visibleActivity.done) : [],
-    earlierDone: focus !== "inbox" ? fit(boardEarlierDone) : [],
-  };
-  if (!hasNeedsYou && !hasActivity && !hasFiles && !hasSchedule && !showBoard) return renderEmpty ? <>{renderEmpty()}</> : null;
+  const shownActive = fit(visibleActivity.active);
+  const shownPaused = visibleActivity.paused.map((group) => ({ ...group, rows: fit(group.rows) })).filter((group) => group.rows.length > 0);
 
-  const list = (rows: readonly ActivityRow[], isExpanded: (task: TaskItem) => boolean = isTaskExpanded) => (
+  if (!hasNeedsYou && !hasActivity && !hasFiles && !hasSchedule) return renderEmpty ? <>{renderEmpty()}</> : null;
+
+  const list = (rows: readonly ActivityRow[]) => (
     <TasksList
       rows={rows}
-      isTaskExpanded={isExpanded}
-      isCompactTaskExpanded={isExpanded}
+      isTaskExpanded={isRunningTaskExpanded}
+      isCompactTaskExpanded={isRunningTaskExpanded}
       onToggleTask={toggleTask}
       onSelectTask={handleSelectTask}
       agentFiles={agentFiles}
       onOpenFile={handleOpenFile}
-      steps={board.steps}
+      steps={steps}
       animateEnter={animateRowEnter}
     />
   );
-  const boardRow = (item: PresentedBoardItem, dot = false, openByDefault = false) => {
-    if (!conversationId) return null;
-    const linked = item.tasks ?? [];
-    const primaryTask = linked.length > 0 ? tasksById.get(linked[0]!) : undefined;
-    const resolvedChecklists = checklistsFor(item);
-    const expanded = boardItemOverrides.get(item.id) ?? openByDefault;
-    const onDismiss = boardConversationId === conversationId && boardItemClearable(item) ? dismissBoardItem : undefined;
-    const taskLine = item.shownState !== "working" || board.taskLineItems.has(item.id);
-    // Single-task topics always target that task directly; items without `seq` also never need chat messages.
-    if (linked.length !== 1 && item.seq !== undefined) {
-      return (
-        <BoardItemRowWithMessages
-          key={item.id}
-          item={item}
-          conversationId={conversationId}
-          primaryTask={primaryTask}
-          resolvedChecklists={resolvedChecklists}
-          expanded={expanded}
-          onToggle={toggleBoardItem}
-          onDismiss={onDismiss}
-          dot={dot}
-          taskLine={taskLine}
-          onNavigate={onNavigate}
-        />
-      );
-    }
-    const resolvedTarget = linked[0] ? agentTargetFor(linked[0]) : null;
-    return (
-      <BoardItemRow
-        key={item.id}
-        item={item}
-        conversationId={conversationId}
-        primaryTask={primaryTask}
-        resolvedChecklists={resolvedChecklists}
-        resolvedTarget={resolvedTarget}
-        expanded={expanded}
-        onToggle={toggleBoardItem}
-        onDismiss={onDismiss}
-        dot={dot}
-        taskLine={taskLine}
-        animateEnter={animateRowEnter}
-        onNavigate={onNavigate}
-      />
-    );
-  };
-
-  if (showBoard) {
-    const showNeeds = focus !== "progress";
-    const showProgress = focus !== "inbox";
-    const showParked = focus === undefined && hasParked;
-    // The section still shows while only paused or waiting tasks remain, under their own labels.
-    const hasWorking = showProgress && (boardWorking.length > 0 || runningRows.length > 0);
-    const emailCount = inboxEmails ? emailItems.length : 0;
-    const needsCount = showNeeds ? visibleBrowserInteractions.length + boardNeedsYou.length + emailCount : 0;
-    const doneCount = showProgress ? boardDone.length + visibleActivity.done.length : 0;
-    const hasDone = doneCount > 0 || (showProgress && boardEarlierDone.length > 0);
-    const showSchedule = focus === undefined && hasSchedule;
-    // Progress always shows its calm "nothing running" line, even with nothing done yet; the other focuses fall back to their empty state.
-    if (focus !== undefined && !foldProgress && needsCount === 0 && !hasWorking && !hasDone) return renderEmpty ? <>{renderEmpty()}</> : null;
-    // A section's label earns its line only beside another section; alone, the row icons say it.
-    const sections = [needsCount > 0, hasWorking, showParked, hasDone].filter(Boolean).length;
-    const heads: string[] = [];
-    const head = (label: string, action?: { label: string; onPress: () => void }) => {
-      // Done keeps its line for its Clear even alone.
-      if (sections <= 1 && !action) return null;
-      const first = heads.length === 0;
-      heads.push(label);
-      return <BoardSectionHead label={label} first={first} {...(action ? { action } : {})} />;
-    };
-    const overviewPadX = variant === "overview" ? 8 : 0;
-    const overviewPadBottom = variant === "overview" ? 10 : 0;
-    return (
-      <>
-        {/* Each edge fades in as rows run past it, so a long board reads as scrolling rather than cut off.
-            Avoid `cache={panelOpening}` here: while the panel morphs open its size changes every frame
-            and its scrolled content exceeds MAX_CACHE_DIM (2048 px), forcing a 1344x2880 Rgba16Float
-            offscreen `isolated group` pass on every frame on top of `ride_clip`. */}
-        <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY scrollFade={BOARD_FADE}>
-          <col shrink={false} pt={s.pad.top} px={s.pad.x + overviewPadX} pb={s.pad.bottom + overviewPadBottom} layout={0.18} gap={2}>
-            {needsCount > 0 ? (
-              <col role="list" label="Needs you" gap={2}>
-                {inboxEmails ? (heads.push("Needs you"), <InboxNeedsYouHead first onNavigate={onNavigate} />) : head("Needs you")}
-                {visibleBrowserInteractions.length > 0 ? <CloudBrowserNeedsYouList interactions={visibleBrowserInteractions} onNavigate={onNavigate} /> : null}
-                {shown.needsYou.map((item) => boardRow(item, true))}
-                {inboxEmails && shown.emails.length > 0 ? <InboxEmailRows items={shown.emails} onNavigate={onNavigate} /> : null}
-              </col>
-            ) : null}
-            {foldProgress && !hasWorking ? (
-              hasDone ? (
-                <row id="progress-nothing-running" w="full" px={8} pt={8} pb={4} align="center">
-                  <text {...look(13, 400, { lh: 1.4 })} color={tk.c.textWeak} nowrap truncate>
-                    {NOTHING_IN_PROGRESS}
-                  </text>
-                </row>
-              ) : (
-                <EmptyState id="progress-nothing-running" motif="working" size="compact" title={NOTHING_IN_PROGRESS} />
-              )
-            ) : null}
-            {hasWorking ? (
-              <col role="list" label="Working" gap={2}>
-                {foldProgress ? (
-                  (heads.push("Working"),
-                  (
-                    <ProgressFoldHead label="Working" count={workingCount} first={heads.length === 1} />
-                  ))
-                ) : (
-                  head("Working")
-                )}
-                <col gap={2} minW={0}>
-                  {shown.working.map((item) => boardRow(item, false, stepsOpenByDefault))}
-                  {shown.active.length > 0 ? list(shown.active, isWorkingTaskExpanded) : null}
-                  {shown.paused.map((group) => (
-                    <col key={group.key} mt={6}>
-                      <text {...text.label} color={tk.c.textWeak} mb={2} nowrap truncate>
-                        {agentPauseLabel(group.pause)}
-                      </text>
-                      {list(group.rows, isWorkingTaskExpanded)}
-                    </col>
-                  ))}
-                </col>
-              </col>
-            ) : null}
-            {showParked ? (
-              <col role="list" label="Parked" gap={2}>
-                {head("Parked")}
-                {shown.parked.map((item) => boardRow(item))}
-                {boardParkedOlder.length > 0 ? (
-                  <BoardFold label={`Older · ${boardParkedOlder.length}`} open={openFolds.older} onToggle={toggleOlderFold}>
-                    {shown.parkedOlder.map((item) => boardRow(item))}
-                  </BoardFold>
-                ) : null}
-              </col>
-            ) : null}
-            {hasDone ? (
-              <col role="list" label="Done" gap={2}>
-                {foldProgress ? (
-                  (heads.push("Done"),
-                  (
-                    <ProgressFoldHead
-                      label="Done"
-                      count={doneCount + boardEarlierDone.length}
-                      open={progressFolds.done}
-                      first={heads.length === 1}
-                      action={clearDoneAction}
-                      onToggle={toggleDoneFold}
-                    />
-                  ))
-                ) : (
-                  head("Done", clearDoneAction)
-                )}
-                <Reveal open={!foldProgress || progressFolds.done}>
-                  <col gap={2} minW={0}>
-                    {shown.done.map((item) => boardRow(item))}
-                    {shown.activeDone.length > 0 ? list(shown.activeDone) : null}
-                    {boardEarlierDone.length > 0 ? (
-                      <BoardFold label={`Earlier · ${boardEarlierDone.length}`} open={openFolds.earlier} onToggle={toggleEarlierFold}>
-                        {shown.earlierDone.map((item) => boardRow(item))}
-                      </BoardFold>
-                    ) : null}
-                  </col>
-                </Reveal>
-              </col>
-            ) : null}
-          </col>
-          {showSchedule ? (
-            <WorkspaceSection title="Schedule" sectionId="schedule">
-              <col gap={2}>
-                {upNext.map((entry) => (
-                  <row key={`${entry.kind}:${entry.id}`} role="button" focusable label={entry.name.trim()} align="center" gap={s.rowGap - 2} minW={0} py={s.rowPy - 2} px={s.rowPx} mx={-s.rowPx} my={-1} radius={s.radius - 2} hoverFill={stripLook(tk).hover} motion={{ dur: 0.12 }} onPress={() => setOpenScheduleEntry(entry)} hoverGroup>
-                    <text {...scheduleRowText} color={tk.c.textBase} hoverColor={tk.c.textStrong} grow={1} minW={0} nowrap truncate>
-                      {entry.name.trim()}
-                    </text>
-                    <text {...look(s.meta, 500, { em: 0 })} color={tk.c.textWeak} shrink={false} nowrap>
-                      {formatNextRun(entry.nextRunAtMs, nowMs)}
-                    </text>
-                  </row>
-                ))}
-              </col>
-            </WorkspaceSection>
-          ) : null}
-        </col>
-        {openScheduleEntry !== null ? (
-          <ScheduleDetailsDialog
-            open
-            onOpenChange={handleScheduleDialogOpenChange}
-            affected={dialogAffected}
-          />
-        ) : null}
-      </>
-    );
-  }
 
   return (
     <>
-      <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY px={variant === "overview" ? 8 : 0} pb={variant === "overview" ? 10 : 0}>
+      {/* Avoid `cache={panelOpening}` here: while the panel morphs open its size changes every frame
+          and its scrolled content can exceed MAX_CACHE_DIM (2048 px), forcing a full-size Rgba16Float
+          offscreen `isolated group` pass on every frame on top of `ride_clip`. */}
+      <col id="workspace-sections" maxH="100%" shrink minH={0} scrollY scrollFade={SECTIONS_FADE} px={variant === "overview" ? 8 : 0} pb={variant === "overview" ? 10 : 0}>
         {hasNeedsYou ? (
           <WorkspaceSection title={t("cloudBrowser.needsYou.title")} sectionId="needs-you">
             <CloudBrowserNeedsYouList interactions={visibleBrowserInteractions} onNavigate={onNavigate} />
@@ -1307,21 +825,15 @@ export const WorkspaceSections = memo(function WorkspaceSections({
         ) : null}
         {hasActivity ? (
           <WorkspaceSection title="Activity" sectionId="activity" hideHeader>
-            {shown.active.length > 0 ? list(shown.active) : null}
-            {shown.paused.map((group, index) => (
-              <col key={group.key} mt={index > 0 || visibleActivity.active.length > 0 ? 12 : 0}>
+            {shownActive.length > 0 ? list(shownActive) : null}
+            {shownPaused.map((group, index) => (
+              <col key={group.key} mt={index > 0 || shownActive.length > 0 ? 12 : 0}>
                 <text {...text.label} color={tk.c.textWeak} mb={2} nowrap truncate>
                   {agentPauseLabel(group.pause)}
                 </text>
                 {list(group.rows)}
               </col>
             ))}
-            {shown.activeDone.length > 0 ? (
-              <col mt={visibleActivity.paused.length > 0 ? 12 : visibleActivity.active.length > 0 ? 2 : 0}>
-                {!searching ? <BoardSectionHead label="Done" first={visibleActivity.active.length === 0 && visibleActivity.paused.length === 0} action={clearDoneAction} /> : null}
-                {list(shown.activeDone)}
-              </col>
-            ) : null}
           </WorkspaceSection>
         ) : null}
         {hasFiles ? (
@@ -1350,13 +862,7 @@ export const WorkspaceSections = memo(function WorkspaceSections({
           </WorkspaceSection>
         ) : null}
       </col>
-      {openScheduleEntry !== null ? (
-        <ScheduleDetailsDialog
-          open
-          onOpenChange={handleScheduleDialogOpenChange}
-          affected={dialogAffected}
-        />
-      ) : null}
+      {openScheduleEntry !== null ? <ScheduleDetailsDialog open onOpenChange={handleScheduleDialogOpenChange} affected={dialogAffected} /> : null}
     </>
   );
 });

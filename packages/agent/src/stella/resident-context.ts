@@ -7,7 +7,7 @@
  *
  * So every part of the prompt that changes after the baseline reaches the
  * model as a change note at the end of the conversation: the resident parts
- * (memory, board, devices…) and the instructions themselves (the agent prompt,
+ * (memory, devices…) and the instructions themselves (the agent prompt,
  * its identity). The system prompt keeps its baseline wording until the next
  * compaction or handoff writes a fresh baseline.
  */
@@ -34,6 +34,8 @@ export const RESIDENT_SECTION_KEYS: ReadonlySet<string> = new Set([
   "email",
   "emotes",
   "response-language",
+  // The conversation board's section, gone since the board was removed: kept so stored turns from
+  // before still read as resident context, and its removal shows once as "No longer applies".
   "conversation-board",
 ]);
 

@@ -103,6 +103,7 @@ export const runsHandlers: WorkerRpcHandlers = {
           automation.userMessageEventId || `automation:${crypto.randomUUID()}`,
         prompt: automation.userPrompt,
         visible: automation.userAuthoredPrompt === true,
+        background: automation.userAuthoredPrompt !== true,
         ...(automation.rejectIfBusy ? { rejectIfBusy: true } : {}),
       },
     );

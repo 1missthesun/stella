@@ -197,7 +197,7 @@ export const Telemetry = memo(function Telemetry({ w, t }: { w: number; t: Words
   const { hot } = useAccent();
   useEffect(() => () => showDisplay(false), []);
   const at = useNextRun();
-  const { active, hold } = useUnits();
+  const { active } = useUnits();
   const face = useEl();
   const shown = useRef("");
   useFrame(() => {
@@ -210,7 +210,7 @@ export const Telemetry = memo(function Telemetry({ w, t }: { w: number; t: Words
     shown.current = digits;
     face.current?.set({ paths: digits ? [{ d: clockPath(digits, true), fill: C.amber }] : [] });
   });
-  const tone = hold ? C.amber : active ? C.orange : C.green;
+  const tone = active ? C.orange : C.green;
   return (
     <box id="ops-telemetry" w={w} h={TELEMETRY} shrink={false} clip={0} border={C.orange} borderSides={[0, 0, 2, 0]}>
       <Field w={w} h={TELEMETRY - 2} scale={2.2} view={[0, TELEMETRY - 2]} code={code} t={t} />
@@ -231,7 +231,7 @@ export const Telemetry = memo(function Telemetry({ w, t }: { w: number; t: Words
             {t.units}
           </Tag>
           <Code size={22} weight={700} color={tone} lineHeight={34}>
-            {pad(active + hold, 2)}
+            {pad(active, 2)}
           </Code>
         </Plate>
         <box grow={1} minW={0} inert />

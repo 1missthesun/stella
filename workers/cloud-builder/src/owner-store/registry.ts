@@ -117,6 +117,13 @@ export type OwnerHost = {
     noteId: string;
     text: string;
   }): Promise<void>;
+  /** The conversation's turns between `since` and `until` that the user didn't start, and how many of them posted something the user sees. */
+  conversationBackgroundTurns(input: {
+    conversationId: string;
+    ownerGeneration: string;
+    since: number;
+    until: number;
+  }): Promise<{ background: number; posted: number }>;
   startAgentMessageTurn(input: {
     ownerGeneration: string;
     conversationId: string;

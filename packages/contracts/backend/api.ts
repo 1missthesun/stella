@@ -29,6 +29,7 @@ import type { ViewStorageCalls, ViewStorageViews } from "./view-storage.js";
 import type { ViewCalls } from "./views.js";
 import type { ViewIndexCalls, ViewIndexViews } from "./view-index.js";
 import type { ActivityCalls, ActivityViews } from "./activity.js";
+import type { PresenceCalls, PresenceViews } from "./presence.js";
 
 type SystemCalls = {
   "system.ping": { args: Record<string, never>; result: { now: number } };
@@ -63,7 +64,8 @@ export type BackendCalls = SystemCalls &
   ViewStorageCalls &
   ViewCalls &
   ViewIndexCalls &
-  ActivityCalls;
+  ActivityCalls &
+  PresenceCalls;
 export type BackendViews = ConversationViews &
   AccountViews &
   AppSourceViews &
@@ -88,7 +90,8 @@ export type BackendViews = ConversationViews &
   SavedValueViews &
   ViewStorageViews &
   ViewIndexViews &
-  ActivityViews;
+  ActivityViews &
+  PresenceViews;
 
 export type CallName = keyof BackendCalls & string;
 export type ViewName = keyof BackendViews & string;

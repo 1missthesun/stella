@@ -40,8 +40,8 @@ const spinCache = new Map<number, Loop | null>();
 /**
  * A turn about every `period` seconds as a stepped engine sequence: one held angle per
  * `STATUS_STEP_MS` step, the beat Stella's mark and shimmering labels step on too. A smooth spin asked for a frame at the display's own rate (240 a second on a 240 Hz
- * screen) to turn a 12 pt icon by a tenth of a point, and every running row of the activity board
- * and menu has one. Every spinner steps on the same beat, so their steps land on the same frames.
+ * screen) to turn a 12 pt icon by a tenth of a point, and every running row in the Activity
+ * menu has one. Every spinner steps on the same beat, so their steps land on the same frames.
  * Kept per period: the engine keeps every distinct sequence it is sent.
  */
 export function spinLoop(period: number): Loop | null {

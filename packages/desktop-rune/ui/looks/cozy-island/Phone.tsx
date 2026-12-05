@@ -9,9 +9,9 @@ import type { HostElement } from "../../../host/reconciler";
 import { Icon, Icons, type IconData } from "../../kit";
 import type { VectorPath } from "../../rune";
 import { useLocale, useT } from "../../shared/i18n";
-import { useActivityBoard } from "../../shell/workspace/ActivityBoard";
+import { useActivity } from "../../shell/workspace/ActivityParts";
 import { useTokens } from "../../theme";
-import { useMinute, useUpcomingSchedules } from "../live";
+import { useMinute, useRecentlyDoneTasks, useUpcomingSchedules } from "../live";
 import type { LookPlace, TopBarParts } from "../types";
 import type { Paper } from "./palette";
 import { SQUASH, kit } from "./paper";
@@ -208,11 +208,10 @@ type Day = { stamps: Stamp[]; lines: { key: string; text: string; meta?: string 
 function useDay(): Day {
   const chat = useChatRuntime();
   const conversationId = useUiState().state.conversationId;
-  const board = useActivityBoard(conversationId, chat.conversation.tasks);
+  const running = useActivity(conversationId, chat.conversation.tasks).workingEntries;
+  const done = useRecentlyDoneTasks();
   const next = useUpcomingSchedules()[0];
   const now = useMinute();
-  const running = board.workingEntries;
-  const done = board.board.done;
   const stamps: Stamp[] = [];
   for (let i = 0; i < done.length && stamps.length < STAMPS; i++) stamps.push("done");
   for (let i = 0; i < running.length && stamps.length < STAMPS; i++) stamps.push("inking");

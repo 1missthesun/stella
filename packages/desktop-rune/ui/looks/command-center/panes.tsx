@@ -9,8 +9,8 @@ import { useT } from "@/shared/i18n";
 import type { BoxProps, VectorPath } from "../../rune";
 import { minimizedTray } from "../../shell/dock/minimized-tray-store";
 import { stellaBubbleMenu } from "../../shell/topbar/stella-bubble-menu";
-import { useActivityBoard } from "../../shell/workspace/ActivityBoard";
-import { useMinute, useUpcomingSchedules } from "../live";
+import { useActivity } from "../../shell/workspace/ActivityParts";
+import { useMinute, useRecentlyDoneTasks, useUpcomingSchedules } from "../live";
 import { Code, Figures, Gloss, PLATE_TRIM, Plate, Solid, Tag, figure, slab, useAccent, useEl, useFrame, type El } from "./kit";
 import { FRAME_MS, ops } from "./ops";
 import { C, TEXT, pad, stripes } from "./palette";
@@ -26,7 +26,7 @@ const clockOf = (ms: number) => {
   return `${pad(d.getHours(), 2)}:${pad(d.getMinutes(), 2)}`;
 };
 
-type Unit = { id: string; code: string; title: string; note?: string; state: "working" | "hold" | "done"; time: string; since?: number };
+type Unit = { id: string; code: string; title: string; note?: string; state: "working" | "done"; time: string; since?: number };
 
 /** How long since `at`, to the second: T+MM:SS, with hours once there are any. */
 const running = (at: number) => {
@@ -34,34 +34,25 @@ const running = (at: number) => {
   return s >= 3600 ? `T+${pad(Math.floor(s / 3600), 2)}:${pad(Math.floor(s / 60) % 60, 2)}:${pad(s % 60, 2)}` : `T+${pad(Math.floor(s / 60), 2)}:${pad(s % 60, 2)}`;
 };
 
-/** What Stella has in hand: the activity board's topics and the running tasks no topic stands for. */
-export function useUnits(): { units: Unit[]; active: number; hold: number; done: number } {
+/** What Stella has out: the running tasks, then the ones that finished in the last half hour. */
+export function useUnits(): { units: Unit[]; active: number; done: number } {
   const chat = useChatRuntime();
   const conversationId = useUiState().state.conversationId;
   const tasks = chat.conversation.tasks;
-  const model = useActivityBoard(conversationId, tasks);
+  const model = useActivity(conversationId, tasks);
+  const finished = useRecentlyDoneTasks();
   return useMemo(() => {
     const byId = new Map(deriveTopLevelActivityTasks(tasks).map((task) => [task.id, task]));
     const units: Unit[] = [];
-    const codeOf = (id: string) => {
-      const number = /^b(\d+)$/u.exec(id)?.[1];
-      return `U-${pad(number ? Number(number) : units.length + 1, 2)}`;
-    };
-    for (const item of model.board.needsYou) units.push({ id: item.id, code: codeOf(item.id), title: item.title, note: item.shownNote, state: "hold", time: "", since: item.waitingSinceMs ?? item.updatedAt });
-    for (const item of model.board.working) {
-      const task = byId.get(item.tasks?.[0] ?? "");
-      units.push({ id: item.id, code: codeOf(item.id), title: item.title, note: task?.statusText?.trim() || item.shownNote, state: "working", time: "", since: item.workingSince ?? item.createdAt });
-    }
+    const code = () => `U-${pad(units.length + 1, 2)}`;
     for (const entry of model.workingEntries) {
-      if (entry.id.startsWith("board:")) continue;
       const task = byId.get(entry.id);
-      units.push({ id: entry.id, code: codeOf(entry.id), title: entry.title, note: task?.statusText?.trim(), state: "working", time: "", since: task?.startedAtMs });
+      units.push({ id: entry.id, code: code(), title: entry.title, note: task?.statusText?.trim(), state: "working", time: "", since: task?.startedAtMs });
     }
-    for (const item of model.board.done) units.push({ id: item.id, code: codeOf(item.id), title: item.title, note: item.shownNote, state: "done", time: clockOf(item.updatedAt) });
-    return { units, active: model.workingEntries.length, hold: model.board.needsYou.length, done: model.board.done.length };
-  }, [model, tasks]);
+    for (const task of finished) units.push({ id: task.id, code: code(), title: task.title, state: "done", time: clockOf(task.at) });
+    return { units, active: model.workingEntries.length, done: finished.length };
+  }, [finished, model, tasks]);
 }
-
 /** A sub-plate's head: its name on a solid tag, its second voice, and a figure at the far end, over a rule. */
 function SubHead({ name, jp, children }: { name: string; jp: string; children?: React.ReactNode }) {
   const accent = useAccent();
@@ -77,7 +68,7 @@ function SubHead({ name, jp, children }: { name: string; jp: string; children?: 
   );
 }
 
-const BADGE = { working: [C.orange, C.black, C.orange], hold: [C.amber, C.black, C.amber], done: [C.greenDeep, C.green, C.green] } as const;
+const BADGE = { working: [C.orange, C.black, C.orange], done: [C.greenDeep, C.green, C.green] } as const;
 
 function UnitRow({ unit, word }: { unit: Unit; word: string }) {
   const [fill, ink, edge] = BADGE[unit.state];
@@ -128,16 +119,16 @@ function UnitRow({ unit, word }: { unit: Unit; word: string }) {
   );
 }
 
-/** The units Stella has out, with their condition. A unit opens the activity board. Nothing out is one line saying so. */
+/** The units Stella has out, with their condition. A unit opens the Progress popover. Nothing out is one line saying so. */
 export const Units = memo(function Units({ t, limit, ...rest }: { t: Words; limit: number } & BoxProps) {
-  const { units, active, hold, done } = useUnits();
+  const { units, active, done } = useUnits();
   const accent = useAccent();
-  const words = { working: t.working, hold: t.hold, done: t.done };
+  const words = { working: t.working, done: t.done };
   const shown = units.slice(0, limit);
   return (
     <Plate id="ops-units" inner={{ px: PAD, pt: 9, pb: 10, gap: 6 }} {...rest}>
       <SubHead name={t.units} jp="稼働任務">
-        <Code size={10.5} weight={700} color={accent.gold}>{`${pad(active, 2)} ${t.active}${hold ? ` · ${pad(hold, 2)} ${t.hold}` : ""}${done ? ` · ${pad(done, 2)} ${t.done}` : ""}`}</Code>
+        <Code size={10.5} weight={700} color={accent.gold}>{`${pad(active, 2)} ${t.active}${done ? ` · ${pad(done, 2)} ${t.done}` : ""}`}</Code>
       </SubHead>
       {shown.length === 0 ? (
         <col w="full" grow={1} minH={28} center gap={4} fill="#0D0906" border="#331A05" borderWidth={1} inert>

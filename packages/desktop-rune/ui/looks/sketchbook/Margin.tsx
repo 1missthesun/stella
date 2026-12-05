@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 import { useChatRuntime } from "@/context/use-chat-runtime";
-import { useChatMessages } from "@/context/use-chat-messages";
 import { useUiState } from "@/context/ui-state";
 import { openConversationFocus } from "@/features/chat/services/conversation-focus-store";
-import { focusTargetFor, useActivityBoard } from "../../shell/workspace/ActivityBoard";
+import { useActivity } from "../../shell/workspace/ActivityParts";
+import { useRecentlyDoneTasks } from "../live";
 import { stellaBubbleMenu } from "../../shell/topbar/stella-bubble-menu";
 import { useTokens } from "../../theme/ThemeProvider";
 import { useLookText } from "../seams";
@@ -17,15 +17,15 @@ const TICK = "M8 52Q24 62 36 88Q54 40 96 6";
 const BOX = 13;
 const MOST = 7;
 
-type Entry = { key: string; title: string; state: "needs" | "working" | "done"; open?: () => void };
+type Entry = { key: string; title: string; state: "working" | "done"; open?: () => void };
 
-/** A task as a line of a hand-kept list: a box, ticked when it is done, shaded in pencil while it is worked on, and highlighted when it waits for the user. */
+/** A task as a line of a hand-kept list: a box, ticked when it is done and shaded in pencil while it is worked on. */
 function Line({ entry, p }: { entry: Entry; p: Page }) {
   const t = useTokens();
   const done = entry.state === "done";
   return (
     <row role="button" label={entry.title} focusable cursor="pointer" w="full" py={4} pl={2} pr={4} gap={9} align="start" hoverGroup onPress={entry.open}>
-      <Marker color={p.marker} opacity={p.markerOpacity} inset={0} always={entry.state === "needs"} />
+      <Marker color={p.marker} opacity={p.markerOpacity} inset={0} />
       <box w={BOX} h={BOX} mt={2} shrink={false}>
         <Ink shape="pill" r={2.5} ink={p.ink} weight={1.15} wander={0.45} boil={0.5} scribble={entry.state === "working" ? p.pencil : undefined} />
         {done ? (
@@ -47,24 +47,17 @@ function Checklist({ p }: { p: Page }) {
   const words = useLookText(WORDS);
   const chat = useChatRuntime();
   const conversationId = useUiState().state.conversationId;
-  const messages = useChatMessages();
-  const model = useActivityBoard(conversationId, chat.conversation.tasks);
+  const working = useActivity(conversationId, chat.conversation.tasks).workingEntries;
+  const done = useRecentlyDoneTasks();
   const entries = useMemo(() => {
     const out: Entry[] = [];
     if (!conversationId) return out;
-    const topic = (item: (typeof model.board.working)[number], state: Entry["state"]) => {
-      const root = focusTargetFor(item, messages);
-      out.push({ key: `board:${item.id}`, title: item.title, state, open: root ? () => openConversationFocus({ conversationId, root, title: item.title }) : undefined });
-    };
-    for (const item of model.board.needsYou) topic(item, "needs");
-    for (const item of model.board.working) topic(item, "working");
-    for (const entry of model.workingEntries) {
-      if (entry.id.startsWith("board:")) continue;
-      out.push({ key: entry.id, title: entry.title, state: "working", open: () => openConversationFocus({ conversationId, root: { kind: "agent", threadId: entry.id }, title: entry.title }) });
-    }
-    for (const item of model.board.done) topic(item, "done");
+    const line = (id: string, title: string, state: Entry["state"]) =>
+      out.push({ key: id, title, state, open: () => openConversationFocus({ conversationId, root: { kind: "agent", threadId: id }, title }) });
+    for (const entry of working) line(entry.id, entry.title, "working");
+    for (const task of done) line(task.id, task.title, "done");
     return out;
-  }, [conversationId, messages, model]);
+  }, [conversationId, done, working]);
   if (entries.length === 0) return null;
   const rest = entries.length - MOST;
   return (

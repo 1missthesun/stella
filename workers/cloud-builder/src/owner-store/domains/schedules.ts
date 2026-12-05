@@ -2169,7 +2169,13 @@ export const offerMailEvent = async (
     const current = readWakeRow(ctx.db, watch.schedule_id);
     if (!current || current.status !== "active" || current.trigger_json !== watch.trigger_json) continue;
     if (pendingEventCount(ctx.db, watch.schedule_id) >= EVENT_PENDING_MAX) {
-      settled = false;
+      // A watch that already holds this message (from an earlier offer) is settled, however full it is now.
+      const held = ctx.db.one<{ received_at: number }>(
+        "SELECT received_at FROM schedule_events WHERE schedule_id = ? AND event_id = ?",
+        watch.schedule_id,
+        mail.messageId,
+      );
+      if (!held || held.received_at < ctx.now - EVENT_KEEP_MS) settled = false;
       continue;
     }
     mailEvent ??= gmailEvent(mail, ctx.now);

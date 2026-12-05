@@ -601,6 +601,7 @@ export const registerBootstrapIpcHandlers = (context, resetFlows) => {
                 log: (event, data) => getMainLogger()?.process(event, data),
             }),
             onUpdateFailed: (version, cause) => state.updateOutcomes?.failed(version, cause),
+            stellaDataDir: state.stellaDataDirPath ?? config.stellaDataDirPath,
         });
         state.appSourceService = appSourceService;
         state.processRuntime.registerCleanup("will-quit", "app-source", () => {

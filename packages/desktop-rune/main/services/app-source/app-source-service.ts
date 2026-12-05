@@ -65,6 +65,8 @@ import { DRAFT_AGENTS_DIR, installCheckoutGuard } from "./checkout-guard.js";
 import { ReleaseChannel } from "./release-channel.js";
 import { AutoTaker, type AutoCandidate } from "./auto-taker.js";
 import { watchGitState } from "./git-watch.js";
+import { noteRunningHead, recordStellaUpdate, type StellaUpdateRecord } from "./applied-updates.js";
+import type { StellaUpdateTook } from "@stella/contracts/stella-updates";
 import {
   MERGE_START_GRACE_MS,
   MERGE_WAIT_MS,
@@ -191,6 +193,21 @@ type AppSourceServiceOptions = {
    * for the anonymous update counts. `version` is the published commit.
    */
   onUpdateFailed?: (version: string, cause: UpdateFailureCause) => void;
+  /**
+   * Stella's data folder: each change kept in the checkout is recorded there (`applied-updates.ts`) for the
+   * orchestrator to learn with its next message. Left out, nothing is recorded.
+   */
+  stellaDataDir?: string;
+};
+
+/** What an apply brings, as the orchestrator is told it once it is kept. */
+type AppliedFacts = {
+  source: TakeSource["kind"] | "undo";
+  draft?: string;
+  version?: string;
+  change?: MergedChange;
+  automatic?: boolean;
+  undone?: string;
 };
 
 type TakeSource = {
@@ -895,6 +912,7 @@ export class AppSourceService {
           this.options.log("app-source.apply-settle-failed", { message: errorMessage(error) }),
         ),
       );
+      this.queue = this.queue.then(() => this.noteRunning(this.options.stellaAppDir));
     }
     this.syncNotBefore = steadyNow() + LAUNCH_SYNC_DELAY_MS;
     this.wantSync("launch");
@@ -1514,6 +1532,7 @@ export class AppSourceService {
           undo: { sha, revert, seenArrived: receipt },
           label: `undo:${sha.slice(0, 12)}`,
           paths: revertPaths,
+          applied: { source: "undo", undone: sha },
         },
       );
     });
@@ -1698,6 +1717,16 @@ export class AppSourceService {
           wanted: source.kind === "upstream" ? source.wanted : undefined,
           label: `${source.kind}:${source.pendingDraft || to.slice(0, 12)}`,
           automatic: source.automatic ?? source.wanted,
+          applied: {
+            source: source.kind,
+            ...(source.kind === "draft" ? { draft: source.pendingDraft } : {}),
+            ...(source.version ? { version: source.version } : {}),
+            ...((source.change ?? source.receipt?.change) ? { change: source.change ?? source.receipt?.change } : {}),
+            // Nobody pressed Update: an interface draft adding itself, or an automatic update.
+            automatic:
+              source.recheck === "quiet" ||
+              [source.wanted, source.automatic].some((entry) => entry?.kind === "version" && entry.auto === true),
+          },
         },
       );
       if (!this.disposed) await this.forgetRejection(cwd, tip);
@@ -2248,6 +2277,7 @@ export class AppSourceService {
       label?: string;
       paths?: string[];
       automatic?: Wanted;
+      applied?: AppliedFacts;
     },
   ) {
     const paths =
@@ -2448,6 +2478,7 @@ export class AppSourceService {
         this.mark("host-swap");
         if (swapOutcome.ok) {
           phase = "kept";
+          await this.recordApplied(cwd, from, to, meta?.applied, cls.hasRuntime || install ? "runtime" : "in-place");
           return;
         }
         if (swapOutcome.fallback === "rolled-back") {
@@ -2511,6 +2542,8 @@ export class AppSourceService {
           mode: "restart",
           ...(restartReason ? { reason: restartReason } : {}),
         });
+        // Written before the relaunch: the runtime that comes back tells the orchestrator.
+        await this.recordApplied(cwd, from, to, meta?.applied, "relaunch");
         const settling = settled();
         // The checkout takes over the boot bundles its check built, beside the launcher's prepare, so the
         // relaunch opens from them; with new packages they were built against the old ones and are left.
@@ -2572,6 +2605,7 @@ export class AppSourceService {
         renderer: outcome.mode,
         ...(outcome.mode === "reload" && outcome.reason ? { reason: outcome.reason } : {}),
       });
+      await this.recordApplied(cwd, from, to, meta?.applied, restartsRuntime(paths) ? "runtime" : "in-place");
       if (restartsRuntime(paths)) {
         const runtimePaths = paths.filter((file) => runtimeChange(file));
         const applying = this.options.applyRuntimeChanges?.(runtimePaths);
@@ -2605,6 +2639,73 @@ export class AppSourceService {
       throw error;
     } finally {
       if (pausesWatcher && phase !== "relaunching") hostSwapHooks.uiBridge?.setWatcherPaused?.(false);
+    }
+  }
+
+  /**
+   * Records a kept change for the orchestrator (`applied-updates.ts`): what went in, from where, and how. Never fails
+   * the apply: a record that can't be read or written is logged and left out.
+   */
+  private async recordApplied(cwd: string, from: string, to: string, facts: AppliedFacts | undefined, took: StellaUpdateTook) {
+    const dataDir = this.options.stellaDataDir;
+    if (!dataDir || !facts) return;
+    try {
+      const subjects = async (range: string[]) =>
+        (await gitRaw(cwd, ["log", "--no-merges", "-n5", "--format=%s", ...range, "--"])).stdout
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean);
+      const releaseOf = async (version: string) => {
+        const trailer = (
+          await gitRaw(cwd, ["log", "-1", "--format=%(trailers:key=Stella-Release,valueonly,separator=%x2C)", version, "--"])
+        ).stdout.trim();
+        const release = Number.parseInt(trailer, 10);
+        return Number.isSafeInteger(release) && release > 0 ? release : undefined;
+      };
+      const base = { from, to, took, ...(facts.automatic ? { automatic: true as const } : {}) };
+      let record: StellaUpdateRecord;
+      const draft = facts.source === "draft" ? facts.draft : undefined;
+      const updateVersion =
+        facts.version ??
+        (draft && isUpdateDraft(draft)
+          ? (await gitRaw(cwd, ["rev-parse", "--verify", "--quiet", `${draft.slice("update-".length)}^{commit}`])).stdout.trim() ||
+            undefined
+          : undefined);
+      if (facts.source === "undo") {
+        const undone = facts.undone ? (await gitRaw(cwd, ["log", "-1", "--format=%s", facts.undone, "--"])).stdout.trim() : "";
+        record = { ...base, kind: "undo", ...(undone ? { subjects: [undone] } : {}) };
+      } else if (facts.change || (draft && isRemoteMergeDraft(draft))) {
+        record = {
+          ...base,
+          kind: "change",
+          ...(facts.change?.device ? { device: friendlyDeviceName(facts.change.device) } : {}),
+          ...(facts.change?.summary ? { subjects: [facts.change.summary] } : {}),
+        };
+      } else if (facts.source === "upstream" || (draft && isUpdateDraft(draft))) {
+        const release = updateVersion ? await releaseOf(updateVersion) : undefined;
+        record = { ...base, kind: "version", ...(updateVersion ? { version: updateVersion } : {}), ...(release ? { release } : {}) };
+      } else {
+        record = { ...base, kind: "draft", ...(draft ? { draft } : {}), subjects: await subjects([`${from}..${to}`]) };
+      }
+      await recordStellaUpdate(dataDir, record);
+      this.options.log("app-source.update-recorded", { kind: record.kind, to: to.slice(0, 12), took });
+    } catch (error) {
+      this.options.log("app-source.update-record-failed", { to: to.slice(0, 12), message: errorMessage(error) });
+    }
+  }
+
+  /** At start: a checkout moved outside an update here (the launcher going back from a version, say) is recorded too. */
+  private async noteRunning(cwd: string) {
+    const dataDir = this.options.stellaDataDir;
+    if (!dataDir) return;
+    try {
+      const [head, wentBackFrom] = await Promise.all([
+        git(cwd, ["rev-parse", "HEAD"]),
+        gitRaw(cwd, ["rev-parse", "--verify", "--quiet", "refs/stella/returned-from^{commit}"]).then((result) => result.stdout.trim() || null),
+      ]);
+      await noteRunningHead(dataDir, head, wentBackFrom);
+    } catch (error) {
+      this.options.log("app-source.update-record-failed", { at: "start", message: errorMessage(error) });
     }
   }
 

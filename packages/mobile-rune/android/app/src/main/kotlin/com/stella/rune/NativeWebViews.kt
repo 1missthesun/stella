@@ -7,9 +7,11 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -112,7 +114,10 @@ object NativeWebViews {
     }
   }
 
-  private class Page(val view: PageView, val frame: PageFrame) {
+  private class Page(var view: PageView?, val frame: PageFrame) {
+    /** What `web` last set on the view, for the one made again after its renderer ended. */
+    var background = Color.TRANSPARENT
+    var label: String? = null
     var url: String? = null
     var html: String? = null
     var preload: String? = null
@@ -123,6 +128,13 @@ object NativeWebViews {
   }
 
   private val pages = HashMap<Int, Page>()
+  /**
+   * When a page's renderer ended lately, for `revive`'s crash-loop guard. The app's, not a page's:
+   * its pages share one renderer, and a page loaded again can come back as another element.
+   */
+  private val ends = ArrayDeque<Long>()
+  private const val MAX_ENDS = 3
+  private const val ENDS_WINDOW_MS = 60_000L
 
   /** The activity's root the pages sit in, just above Rune's view and under the text fields. */
   fun attach(root: FrameLayout) {
@@ -153,7 +165,10 @@ object NativeWebViews {
         val r = m.optJSONArray("rect") ?: return
         if (r.length() != 4) return
         place(page, FloatArray(4) { r.optDouble(it, 0.0).toFloat() })
+        val back = !page.frame.shown
         page.frame.shown = true
+        // Shown again (opened again), it's asked for; a move of one showing isn't.
+        if (page.view == null) revive(n, page, reload = true, asked = back)
       }
       "webCuts" -> {
         val page = pages[n] ?: return
@@ -170,6 +185,7 @@ object NativeWebViews {
         val page = pages[n] ?: return
         page.html = null
         page.url = null
+        if (page.view == null) revive(n, page, reload = false, asked = true)
         load(page, m)
       }
       "webHide" -> pages[n]?.frame?.shown = false
@@ -179,12 +195,72 @@ object NativeWebViews {
 
   private fun gone(n: Int) {
     val page = pages.remove(n) ?: return
-    page.view.stopLoading()
-    page.view.webViewClient = WebViewClient()
-    page.view.removeJavascriptInterface("StellaWebHost")
-    page.frame.removeView(page.view)
+    page.view?.let { view ->
+      view.stopLoading()
+      view.webViewClient = WebViewClient()
+      view.removeJavascriptInterface("StellaWebHost")
+      page.frame.removeView(view)
+      view.destroy()
+    }
     container?.removeView(page.frame)
-    page.view.destroy()
+  }
+
+  /**
+   * The renderer behind `view` ended: it crashed, or the system took its memory back (a long Drive
+   * report in the background). Android ends the app with it unless every WebView it served lets go
+   * of it, so the view goes, and the page comes back in a new one: now if it shows, else when the
+   * engine next places it. The engine sent its page once and doesn't again.
+   */
+  private fun rendererGone(n: Int, view: WebView, crashed: Boolean) {
+    view.webViewClient = WebViewClient()
+    (view.parent as? FrameLayout)?.removeView(view)
+    view.destroy()
+    val page = pages[n] ?: return
+    if (page.view !== view) return
+    AppLog.write("warn", "webview ${n}: its renderer ended (crash: ${crashed})")
+    page.view = null
+    // Its document-start scripts went with it; the new view adds them again.
+    page.scripts = emptyList()
+    // Every page it served hears of it: one renderer ending counts once.
+    val now = SystemClock.uptimeMillis()
+    if (ends.isEmpty() || now - ends.last() > 1_000L) ends.addLast(now)
+    if (page.frame.shown) main.post { if (pages[n] === page && page.view == null) revive(n, page, reload = true) }
+  }
+
+  /**
+   * A new view for a page whose renderer ended, as `web` described it, loading what it showed when
+   * [reload]. Once renderers ended [MAX_ENDS] times in [ENDS_WINDOW_MS], a page stays empty until
+   * it's [asked] for: given a page, or shown again after it was hidden.
+   */
+  private fun revive(n: Int, page: Page, reload: Boolean, asked: Boolean = false) {
+    val root = container ?: return
+    val now = SystemClock.uptimeMillis()
+    while (ends.isNotEmpty() && now - ends.first() > ENDS_WINDOW_MS) ends.removeFirst()
+    if (!asked && ends.size >= MAX_ENDS) return
+    val view = newView(root, n)
+    view.setBackgroundColor(page.background)
+    view.contentDescription = page.label
+    page.view = view
+    page.frame.addView(view, 0, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+    addScripts(page, view)
+    val html = page.html
+    val url = page.url
+    page.html = null
+    page.url = null
+    if (!reload) return
+    AppLog.write("info", "webview ${n}: loading its page again in a new view")
+    when {
+      html != null -> load(page, JSONObject().put("html", html))
+      url != null -> load(page, JSONObject().put("url", url))
+    }
+  }
+
+  private fun addScripts(page: Page, view: WebView) {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+    page.scripts = listOfNotNull(
+      WebViewCompat.addDocumentStartJavaScript(view, BRIDGE, setOf("*")),
+      page.preload?.let { WebViewCompat.addDocumentStartJavaScript(view, it, setOf("*")) },
+    )
   }
 
   /** Placed by layout (margins), as NativeFields: in window points from the engine. */
@@ -202,23 +278,24 @@ object NativeWebViews {
 
   private fun configure(n: Int, m: JSONObject) {
     val page = pages[n] ?: make(n) ?: return
-    val view = page.view
     val transparent = m.optBoolean("transparent", false)
     // Before its first paint a page shows these, never the WebView's white: clear over Rune's own
     // box, or the box's fill, or the app's theme.
-    view.setBackgroundColor(if (transparent) Color.TRANSPARENT else (color(m.opt("fill")) ?: if (App.uiDark) Color.BLACK else Color.WHITE))
-    view.contentDescription = m.optString("label").ifEmpty { null }
+    page.background = if (transparent) Color.TRANSPARENT else (color(m.opt("fill")) ?: if (App.uiDark) Color.BLACK else Color.WHITE)
+    page.label = m.optString("label").ifEmpty { null }
     val preload = if (m.has("preload") && !m.isNull("preload")) m.optString("preload") else null
+    if (page.view == null) {
+      page.preload = preload
+      revive(n, page, reload = false, asked = true)
+    }
+    val view = page.view ?: return
+    view.setBackgroundColor(page.background)
+    view.contentDescription = page.label
     if (preload != page.preload) {
       page.preload = preload
       for (s in page.scripts) s.remove()
       page.scripts = emptyList()
-      if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-        page.scripts = listOfNotNull(
-          WebViewCompat.addDocumentStartJavaScript(view, BRIDGE, setOf("*")),
-          preload?.let { WebViewCompat.addDocumentStartJavaScript(view, it, setOf("*")) },
-        )
-      }
+      addScripts(page, view)
       // Scripts apply from the next load on.
       page.html = null
       page.url = null
@@ -227,7 +304,7 @@ object NativeWebViews {
   }
 
   private fun load(page: Page, m: JSONObject) {
-    val view = page.view
+    val view = page.view ?: return
     val html = if (m.has("html") && !m.isNull("html")) m.optString("html") else null
     if (html != null) {
       if (html != page.html) {
@@ -248,6 +325,19 @@ object NativeWebViews {
 
   private fun make(n: Int): Page? {
     val root = container ?: return null
+    val view = newView(root, n)
+    val frame = PageFrame(root.context)
+    frame.shown = false
+    frame.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+    val page = Page(view, frame)
+    pages[n] = page
+    // Just above Rune's view and under every text field, so a floating composer over the page
+    // keeps its caret, text and touches on top.
+    root.addView(frame, minOf(1, root.childCount), FrameLayout.LayoutParams(0, 0))
+    return page
+  }
+
+  private fun newView(root: FrameLayout, n: Int): PageView {
     val view = PageView(root.context, n)
     view.settings.javaScriptEnabled = true
     view.settings.domStorageEnabled = true
@@ -264,15 +354,7 @@ object NativeWebViews {
         if (!title.isNullOrEmpty() && title != "about:blank") event(n, JSONObject().put("e", "title").put("title", title))
       }
     }
-    val frame = PageFrame(root.context)
-    frame.shown = false
-    frame.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-    val page = Page(view, frame)
-    pages[n] = page
-    // Just above Rune's view and under every text field, so a floating composer over the page
-    // keeps its caret, text and touches on top.
-    root.addView(frame, minOf(1, root.childCount), FrameLayout.LayoutParams(0, 0))
-    return page
+    return view
   }
 
   /** What the page posted through `window.__stellaBridge` (on a WebView thread). */
@@ -306,7 +388,7 @@ object NativeWebViews {
     page.insetTop = top
     page.insetBottom = bottom
     if (top <= 0f && bottom <= 0f) return
-    page.view.evaluateJavascript(
+    page.view?.evaluateJavascript(
       "(()=>{const r=document.documentElement;if(!r)return;r.style.setProperty('padding-top','${top}px','important');r.style.setProperty('padding-bottom','${bottom}px','important');})()",
       null,
     )
@@ -320,6 +402,11 @@ object NativeWebViews {
     override fun onPageFinished(view: WebView, url: String?) {
       pages[n]?.let { if (it.insetTop > 0f || it.insetBottom > 0f) insets(it, it.insetTop, it.insetBottom) }
       event(n, JSONObject().put("e", "load").put("phase", "finished").put("url", url ?: "about:blank"))
+    }
+
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+      rendererGone(n, view, detail.didCrash())
+      return true
     }
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

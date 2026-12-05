@@ -9035,7 +9035,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     } else {
         if (O.after) waitForPreviousLauncher(O.after);
         finishSelfUpdate();
-        removeOldLauncher();
     }
     for (int attempt = 0; lock == INVALID_HANDLE_VALUE; attempt++) {
         lock = CreateFileW(P.lockFile().c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
@@ -9059,6 +9058,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                            nullptr);
     }
     gLockHandle = lock;
+    // Only the launcher that owns the root tidies the install folder. A copy opened again from
+    // Downloads while Stella runs only shows the running window: comparing the update the installed
+    // launcher staged with its own version (often the same) used to delete that update.
+    if (!O.trial) removeOldLauncher();
     if (O.recovery && !O.trial) {
         // Opening the launcher's window is the way to try a refused launcher version again.
         std::lock_guard<std::mutex> guard(gTrialLock);

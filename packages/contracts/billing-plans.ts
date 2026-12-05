@@ -212,7 +212,7 @@ export const PLAN_CATALOG: Readonly<Record<BillingPlan, PlanDefinition>> = {
       modelRequestsAtOnce: MODEL_REQUESTS_AT_ONCE.free,
       modelRequestsPerMinute: 360,
       modelBudgetChunkUsd: 0.25,
-      // Muse Spark 1.3 Contributor: ~200K tokens of uncached input ($0.10/M).
+      // Muse Ember, a signed-in account's Stella model: ~200K tokens of uncached input ($0.10/M).
       modelHoldFloorUsd: 0.02,
       driveBytes: DRIVE_BYTES.free,
       driveFileBytes: 25 * MB,

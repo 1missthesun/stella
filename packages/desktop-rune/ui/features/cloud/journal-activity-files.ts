@@ -4,6 +4,11 @@ import {
   messageText,
   type JournalRecord,
 } from "@stella/contracts/conversation-protocol";
+import {
+  journalWindowStamp,
+  sameJournalWindow,
+  type JournalWindowStamp,
+} from "@stella/contracts/journal-index";
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value)
@@ -143,7 +148,7 @@ const readActivityEvent = (
 
 const projections = new WeakMap<
   readonly JournalRecord[],
-  { activities: EventRecord[]; files: EventRecord[] }
+  { stamp: JournalWindowStamp; activities: EventRecord[]; files: EventRecord[] }
 >();
 
 /**
@@ -154,7 +159,7 @@ const projectActivityAndFiles = (
   records: readonly JournalRecord[],
 ): { activities: EventRecord[]; files: EventRecord[] } => {
   const cached = projections.get(records);
-  if (cached) return cached;
+  if (cached && sameJournalWindow(cached.stamp, records)) return cached;
   // A turn's files belong to the agent the turn runs for: its first start card, or the agent whose wake prompt it is.
   const threadIds = new Map<string, string>();
   for (const record of records) {
@@ -180,7 +185,7 @@ const projectActivityAndFiles = (
     activities.push(event);
     if (event.type === "cloud_files" && eventContributesFiles(event)) files.push(event);
   }
-  const projection = { activities, files };
+  const projection = { stamp: journalWindowStamp(records), activities, files };
   projections.set(records, projection);
   return projection;
 };

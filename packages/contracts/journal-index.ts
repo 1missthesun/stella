@@ -23,6 +23,22 @@ export type JournalIndex = {
 
 const EMPTY: readonly JournalRecord[] = [];
 
+/** A window's length and end records: enough to tell an array that grew or shrank in place from the one it was. */
+export type JournalWindowStamp = {
+  readonly length: number;
+  readonly first: JournalRecord | undefined;
+  readonly last: JournalRecord | undefined;
+};
+
+export const journalWindowStamp = (records: readonly JournalRecord[]): JournalWindowStamp => ({
+  length: records.length,
+  first: records[0],
+  last: records[records.length - 1],
+});
+
+export const sameJournalWindow = (stamp: JournalWindowStamp, records: readonly JournalRecord[]): boolean =>
+  stamp.length === records.length && stamp.first === records[0] && stamp.last === records[records.length - 1];
+
 const lowerBound = (records: readonly JournalRecord[], seq: number): number => {
   let low = 0;
   let high = records.length;
@@ -55,6 +71,8 @@ const sameRecords = (
 class Index implements JournalIndex {
   readonly records: readonly JournalRecord[];
   readonly turns: readonly JournalTurn[];
+  /** The window's records as indexed: a caller that edits `records` in place leaves these behind. */
+  readonly stamp: JournalWindowStamp;
   private byId: Map<string, JournalTurn> | null;
   private readonly views = new Map<JournalView, readonly JournalRecord[]>();
   private base: { index: Index; dropped: number; prepended: number } | null;
@@ -66,6 +84,7 @@ class Index implements JournalIndex {
     base: { index: Index; dropped: number; prepended: number } | null,
   ) {
     this.records = records;
+    this.stamp = journalWindowStamp(records);
     this.turns = turns;
     this.byId = byId;
     this.base = base;
@@ -194,8 +213,9 @@ const derive = (
   if (dropped === 0 && prepended === 0 && appendedFrom === records.length) {
     return null;
   }
-  const middle = prepended + (kept >> 1);
-  if (records[middle] !== old[dropped + (kept >> 1)]) return null;
+  for (let index = 0; index < kept; index += 1) {
+    if (records[prepended + index] !== old[dropped + index]) return null;
+  }
 
   const byId = previous.releaseTurnMap();
   const changed = new Map<string, JournalRecord[] | readonly JournalRecord[]>();
@@ -315,9 +335,12 @@ export const nextJournalIndex = (
   previous: JournalIndex | null,
   records: readonly JournalRecord[],
 ): JournalIndex => {
-  if (previous?.records === records) return previous;
   const prior = previous instanceof Index ? previous : null;
-  return (prior && derive(prior, records)) ?? build(records, prior);
+  if (!prior) return previous?.records === records ? previous : build(records, null);
+  // An array edited in place no longer holds what the index was built from: rebuild, keeping unchanged turns.
+  if (!sameJournalWindow(prior.stamp, prior.records)) return build(records, prior);
+  if (prior.records === records) return prior;
+  return derive(prior, records) ?? build(records, prior);
 };
 
 const latest = new Map<string, JournalIndex>();

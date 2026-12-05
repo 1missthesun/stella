@@ -420,20 +420,22 @@ const turnHasMessage = (turn: JournalTurn): boolean => {
  * Agents whose start card shows: a turn shows its cards only once it holds a message, so until then a spawn's own
  * start is mirrored where the spawn's result is.
  */
-const windowStartCarded = (index: JournalIndex): ReadonlySet<string> => {
+const windowStartCarded = (index: JournalIndex, cut: JournalTurn | undefined): ReadonlySet<string> => {
   const carded = new Set<string>();
   for (const record of index.view(AGENT_STARTS)) {
     if (record.kind !== "card" || record.card.type !== "agent-lifecycle") continue;
     const turn = index.turn(record.turnId);
-    if (turn && turnHasMessage(turn)) carded.add(record.card.event.payload.agentId);
+    if (turn && turn !== cut && turnHasMessage(turn)) carded.add(record.card.event.payload.agentId);
   }
   return carded;
 };
 
-const contexts = new WeakMap<JournalIndex, TurnContext>();
+/** A window's context, per leading cut: a cut turn's start cards don't show, so they don't stand in for a spawn's. */
+const contexts = new WeakMap<JournalIndex, { cut: JournalTurn | undefined; context: TurnContext }>();
 
-const contextOf = (index: JournalIndex): TurnContext => {
-  let context = contexts.get(index);
+const contextOf = (index: JournalIndex, cut: JournalTurn | undefined): TurnContext => {
+  const held = contexts.get(index);
+  let context = held && held.cut === cut ? held.context : undefined;
   if (!context) {
     let reactions: ReadonlyMap<number, MessageReaction> | undefined;
     let startCarded: ReadonlySet<string> | undefined;
@@ -441,10 +443,10 @@ const contextOf = (index: JournalIndex): TurnContext => {
     context = {
       recordAt: index.recordAt,
       reaction: (seq) => (reactions ??= windowReactions(index)).get(seq),
-      startCarded: (agentId) => (startCarded ??= windowStartCarded(index)).has(agentId),
+      startCarded: (agentId) => (startCarded ??= windowStartCarded(index, cut)).has(agentId),
       agentTitle: (threadId) => (titles ??= windowAgentTitles(index)).get(threadId),
     };
-    contexts.set(index, context);
+    contexts.set(index, { cut, context });
   }
   return context;
 };
@@ -485,8 +487,8 @@ export const journalLeadingTurnCut = (index: JournalIndex, hasOlder: boolean): J
  * a safeguard removed (`withoutSafeguardRemoved`); `hasOlder` says older records exist that the window lacks.
  */
 export const projectJournal = (index: JournalIndex, options: { hasOlder?: boolean } = {}): JournalTurnRows[] => {
-  const context = contextOf(index);
   const cut = journalLeadingTurnCut(index, options.hasOlder === true);
+  const context = contextOf(index, cut);
   const turns: JournalTurnRows[] = [];
   for (const turn of index.turns) {
     if (turn !== cut) turns.push(rowsOf(turn, context));

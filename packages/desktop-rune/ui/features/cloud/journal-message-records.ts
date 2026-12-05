@@ -24,7 +24,13 @@ import {
   type JournalRecord,
 } from "@stella/contracts/conversation-protocol";
 import { journalMessageTimestamp } from "@stella/contracts/conversation-journal-projection";
-import { nextJournalIndex, type JournalIndex } from "@stella/contracts/journal-index";
+import {
+  journalWindowStamp,
+  nextJournalIndex,
+  sameJournalWindow,
+  type JournalIndex,
+  type JournalWindowStamp,
+} from "@stella/contracts/journal-index";
 import {
   projectJournal,
   type JournalRowRef,
@@ -332,17 +338,30 @@ export const createJournalMessageProjection = (): ((
   hasOlder?: boolean,
 ) => MessageRecord[]) => {
   let index: JournalIndex | null = null;
-  let last: { journaled: readonly JournalRecord[]; hasOlder: boolean; key: string; messages: MessageRecord[] } | null = null;
+  let last: {
+    journaled: readonly JournalRecord[];
+    stamp: JournalWindowStamp;
+    hasOlder: boolean;
+    key: string;
+    messages: MessageRecord[];
+  } | null = null;
   return (journaled, hasOlder = false) => {
     if (!Array.isArray(journaled)) return [];
     const key = mappingKey();
-    if (last?.journaled === journaled && last.hasOlder === hasOlder && last.key === key) return last.messages;
+    if (
+      last?.journaled === journaled &&
+      sameJournalWindow(last.stamp, journaled) &&
+      last.hasOlder === hasOlder &&
+      last.key === key
+    ) {
+      return last.messages;
+    }
     index = nextJournalIndex(index, withoutSafeguardRemoved(journaled));
     const messages: MessageRecord[] = [];
     for (const turn of projectJournal(index, { hasOlder })) {
       for (const message of messagesOf(turn, key)) messages.push(message);
     }
-    last = { journaled, hasOlder, key, messages };
+    last = { journaled, stamp: journalWindowStamp(journaled), hasOlder, key, messages };
     return messages;
   };
 };
@@ -351,7 +370,10 @@ export const journalRecordsToMessageRecords = (
   journaled: readonly JournalRecord[],
 ): MessageRecord[] => createJournalMessageProjection()(journaled);
 
-const activeUsers = new WeakMap<readonly JournalRecord[], { version: number; ids: Set<string> }>();
+const activeUsers = new WeakMap<
+  readonly JournalRecord[],
+  { version: number; stamp: JournalWindowStamp; ids: Set<string> }
+>();
 
 /** The user messages whose turn is still running. */
 export const activeCloudUserMessageIds = (
@@ -360,7 +382,7 @@ export const activeCloudUserMessageIds = (
   if (!Array.isArray(records)) return new Set();
   const version = sentMessageIdsVersion();
   const cached = activeUsers.get(records);
-  if (cached?.version === version) return cached.ids;
+  if (cached?.version === version && sameJournalWindow(cached.stamp, records)) return cached.ids;
   const turns = new Map<string, { phase: string | null; user: JournalMessageRecord | null }>();
   for (const record of records) {
     if (record.kind !== "turn" && !(record.kind === "message" && record.role === "user")) continue;
@@ -373,7 +395,7 @@ export const activeCloudUserMessageIds = (
   for (const turn of turns.values()) {
     if (turn.phase === "started" && turn.user) ids.add(userMessageEventId(turn.user));
   }
-  activeUsers.set(records, { version, ids });
+  activeUsers.set(records, { version, stamp: journalWindowStamp(records), ids });
   return ids;
 };
 

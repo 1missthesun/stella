@@ -15,13 +15,18 @@ const KEPT_KEYS = 64;
  *   try runs at a time; when it ends the candidates are considered again.
  * - A try says how it ended: `retry` (a temporary failure, backed off), `wait` (not the moment, looked at again in
  *   `ms`, nothing counted), `finish` (went in or refused for good: never tried again this session), `forget` (its
- *   backoff goes). Saying nothing leaves it for the next consideration.
+ *   backoff goes). A try that ends saying neither `retry`, `wait` nor `finish` (nothing to do yet, or it went
+ *   in and the state will say so) is parked: never picked again until the next `wake()` (a state or preparation
+ *   notification), so a try that makes no progress can't be picked again at once and starve the others.
  * - The owner's `signal` (aborted at dispose, and at handOver to the next host generation): nothing more starts, a try
  *   in flight sees it aborted, and `stop()` drops the timer. A swapped-out generation never acts on what it remembers.
  */
 export class AutoTaker {
   private readonly backoff = new Map<string, { failures: number; at: number }>();
   private readonly done = new Set<string>();
+  private readonly parked = new Set<string>();
+  /** The running try said how it ended (`retry`, `wait` or `finish`). */
+  private settled = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private taking: string | null = null;
 
@@ -42,6 +47,7 @@ export class AutoTaker {
 
   /** A temporary failure: the next try waits longer each time. */
   retry(key: string) {
+    this.settles(key);
     const failures = this.failures(key) + 1;
     const inMs = this.retryInMs(failures);
     if (this.backoff.size > KEPT_KEYS) this.backoff.clear();
@@ -51,6 +57,7 @@ export class AutoTaker {
 
   /** Not the moment: looked at again in `ms`, failures as they were. */
   wait(key: string, ms: number) {
+    this.settles(key);
     this.backoff.set(key, { failures: this.failures(key), at: steadyNow() + ms });
   }
 
@@ -60,9 +67,16 @@ export class AutoTaker {
 
   /** Went in, or refused for good: not tried again by itself this session. */
   finish(key: string) {
+    this.settles(key);
     this.backoff.delete(key);
     if (this.done.size > KEPT_KEYS) this.done.clear();
     this.done.add(key);
+  }
+
+  /** Something changed (state published, a preparation ended): parked tries may be due again. */
+  wake() {
+    this.parked.clear();
+    this.consider();
   }
 
   consider() {
@@ -70,7 +84,7 @@ export class AutoTaker {
     const now = steadyNow();
     let next = Infinity;
     for (const candidate of this.candidates()) {
-      if (this.done.has(candidate.key)) continue;
+      if (this.done.has(candidate.key) || this.parked.has(candidate.key)) continue;
       const at = this.backoff.get(candidate.key)?.at ?? 0;
       if (at > now) {
         next = Math.min(next, at);
@@ -98,9 +112,14 @@ export class AutoTaker {
     this.timer.unref?.();
   }
 
+  private settles(key: string) {
+    if (key === this.taking) this.settled = true;
+  }
+
   private start(candidate: AutoCandidate) {
     // Claimed with nothing awaited yet.
     this.taking = candidate.key;
+    this.settled = false;
     this.schedule(null);
     void candidate
       .run(this.signal)
@@ -109,6 +128,10 @@ export class AutoTaker {
         if (!this.signal.aborted) this.retry(candidate.key);
       })
       .finally(() => {
+        if (!this.settled) {
+          if (this.parked.size > KEPT_KEYS) this.parked.clear();
+          this.parked.add(candidate.key);
+        }
         this.taking = null;
         this.consider();
       });

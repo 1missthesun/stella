@@ -3557,7 +3557,7 @@ export class AppSourceService {
             ...(this.heldForRecording ? { heldForRecording: true } : {}),
             ...(this.heldForReply ? { heldForReply: true } : {}),
           });
-          this.auto.consider();
+          this.auto.wake();
         } catch (error) {
           this.options.log("app-source.refresh-failed", {
             message: errorMessage(error),
@@ -4668,6 +4668,8 @@ export class AppSourceService {
         );
         if (!offer) continue;
         auto = entry.auto === true;
+        // Switched off: an automatic entry isn't a candidate at all (the switch drops it), not one that ends at once.
+        if (auto && !this.autoUpdateOn()) continue;
         unasked = entry.from !== null;
         if (offer.draft) {
           const name = offer.draft;

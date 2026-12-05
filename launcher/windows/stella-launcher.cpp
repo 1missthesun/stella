@@ -101,8 +101,6 @@ static const char *kUpstreamRemoteName = "stella-upstream";
 static const char *kKnownGoodRef = "refs/stella/known-good";
 // What going back to the last working version left (the version that broke).
 static const char *kReturnedFromRef = "refs/stella/returned-from";
-// The newest "Return to the last working version" commit already brought back.
-static const char *kHealedReturnRef = "refs/stella/healed-return";
 static const char *kNotesRef = "stella-signed";
 static const DWORD kRelaunchExitCode = 75;
 static const size_t kOutputLines = 40;
@@ -5348,6 +5346,33 @@ static int hostCopy(const SkHost *, const char *from, const char *to) {
 
 static double hostNowMs(const SkHost *) { return (double)time(nullptr) * 1000; }
 
+static string fetchPublished();
+static void noteReturnedFrom(const string &head);
+static void forgetDeps();
+
+static char *hostFetchPublished(const SkHost *) {
+    try {
+        return mallocCopy(fetchPublished());
+    } catch (const LauncherError &e) {
+        tSkError = e.message;
+        return nullptr;
+    }
+}
+
+// A ref read from the git dir itself; a standard one that lacks it has none.
+static int hostRefFast(const SkHost *, const char *ref, char **commit) {
+    string fast = readGitRefFast(P.app(), ref);
+    if (!fast.empty()) {
+        *commit = mallocCopy(fast);
+        return 1;
+    }
+    return isStandardGitDir(P.app()) ? 1 : 0;
+}
+
+static void hostNoteReturnedFrom(const SkHost *, const char *head) { noteReturnedFrom(head); }
+static void hostForgetDeps(const SkHost *) { forgetDeps(); }
+static char *hostIsoNow(const SkHost *) { return mallocCopy(isoNow()); }
+
 static char *hostCommonDir(const SkHost *) {
     wstring dir = resolveGitCommonDirFast(P.app());
     return dir.empty() ? nullptr : mallocCopy(utf8(dir));
@@ -5357,7 +5382,10 @@ static const SkHost *host() {
     static thread_local string app;
     static thread_local SkHost h = {nullptr, SK_HOST_WINDOWS, nullptr, '\\', 0, hostGit, hostSign, hostVerify, hostLog,
                                     hostProgress, hostFail, hostError, hostRead, hostWrite, hostRemove, hostRemoveDir,
-                                    hostFileKind, hostCopy, hostNowMs, hostCommonDir};
+                                    hostFileKind, hostCopy, hostNowMs, hostCommonDir, nullptr,
+                                    hostFetchPublished, hostRefFast, hostNoteReturnedFrom, hostForgetDeps, hostIsoNow};
+    static const string published = string("refs/remotes/") + kUpstreamRemoteName + "/" + kUpstreamBranch;
+    h.published_ref = published.c_str();
     app = utf8(P.app());
     h.app = app.c_str();
     h.pid = (long)GetCurrentProcessId();
@@ -6541,8 +6569,6 @@ static bool isAncestor(const string &ancestor, const string &of) {
     return gGit->raw({"merge-base", "--is-ancestor", ancestor, of}, P.app()).code == 0;
 }
 
-static string replayOwnChanges(const string &known, bool &ok);
-
 // How the start Stella goes back from ended (gSetupStartup of the last supervised run), beside kReturnedFromRef:
 // the app adds it to its would_not_start update count. Best effort; a note for another commit is never read.
 static void noteReturnedFrom(const string &head) {
@@ -6557,64 +6583,16 @@ static void noteReturnedFrom(const string &head) {
     }
 }
 
-// Back to the last working version. Automatic (a start that failed) only when this install's
-// own changes since then come along: false, changing nothing, when they wouldn't. Chosen in the
-// recovery window, it goes back regardless; they stay under kReturnedFromRef.
+// Back to the last working version (source_keeper.h); with none, a reinstall. False when a start
+// that failed would leave this install's own changes behind.
 static bool returnToKnownGood(bool automatic) {
     if (!hasKnownGood()) {
         reinstall();
         return true;
     }
-    wstring app = P.app();
-    string replayed;
-    {
-        string known = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{commit}"}, app);
-        string at = gGit->run({"rev-parse", "HEAD"}, app);
-        if (known != at && isAncestor(known, at)) {
-            bool ok = false;
-            replayed = replayOwnChanges(known, ok);
-            if (!ok && automatic) {
-                LOG("recovery: this install's own changes since %s don't go again onto it; not going back by itself",
-                    short12(known).c_str());
-                return false;
-            }
-        }
-    }
-    if (!changedFiles().empty()) {
-        gGit->run({"stash", "push", "--include-untracked", "-m", "Stella recovery " + isoNow()}, app, kIdentityEnv);
-        LOG("recovery: stashed uncommitted changes");
-    }
-    string head = gGit->run({"rev-parse", "HEAD"}, app);
-    string knownTree = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{tree}"}, app);
-    string headTree = gGit->run({"rev-parse", "HEAD^{tree}"}, app);
-    if (knownTree != headTree) {
-        string known = gGit->run({"rev-parse", string(kKnownGoodRef) + "^{commit}"}, app);
-        if (isAncestor(known, head)) {
-            // Back to that commit itself, not a new one with its tree: later updates then
-            // arrive as they would have, with nothing of the version that broke reverted inside
-            // them. kReturnedFromRef keeps what was left, so a failed start doesn't take it again.
-            gGit->run({"update-ref", kReturnedFromRef, head}, app);
-            noteReturnedFrom(head);
-            gGit->run({"reset", "--hard", "--quiet", known}, app);
-            LOG("recovery: went back from %s to the last working version %s", short12(head).c_str(),
-                short12(known).c_str());
-            if (!replayed.empty() && replayed != known) {
-                try {
-                    gGit->run({"merge", "--ff-only", "--quiet", replayed}, app);
-                    LOG("recovery: this install's own changes are back on top: %s", short12(replayed).c_str());
-                } catch (const LauncherError &e) {
-                    LOG("recovery: putting this install's own changes back failed: %s", e.message.c_str());
-                }
-            }
-        } else {
-            string commit = gGit->run({"commit-tree", knownTree, "-p", head, "-m", SK_RETURN_SUBJECT}, app, kIdentityEnv);
-            gGit->run({"merge", "--ff-only", commit}, app);
-            LOG("recovery: returned to known-good tree %s as %s", short12(knownTree).c_str(), short12(commit).c_str());
-        }
-    }
-    forgetDeps();
-    signHead("");
-    return true;
+    int rc = sk_return_to_known_good(host(), automatic);
+    if (rc < 0) failShared();
+    return rc == 0;
 }
 
 // The version of Stella published now, fetched into the upstream branch's remote ref.
@@ -6679,183 +6657,27 @@ static string ontoPublished(const string &head, const string &onto) {
                      P.app(), kIdentityEnv);
 }
 
-// Stella didn't start. When a newer version of Stella has been published, move to it and
-// start that before asking anything: a version that can't start can't update itself. Not
-// the version Stella last went back from, and only once per published version (after the
-// move it is part of HEAD).
+// Stella didn't start: onto a newer published version when there is one (source_keeper.h).
 static bool pullForwardAfterFailure() {
     if (!gGit || !exists(P.app() + L"\\.git")) return false;
-    try {
-        if (!changedFiles().empty()) {
-            LOG("start-failure: the checkout has uncommitted changes; not moving it");
-            return false;
-        }
-        wstring app = P.app();
-        string head = gGit->run({"rev-parse", "HEAD"}, app);
-        string tip = fetchPublished();
-        if (isAncestor(tip, head)) {
-            LOG("start-failure: nothing newer is published (published %s, here %s)", short12(tip).c_str(),
-                short12(head).c_str());
-            return false;
-        }
-        string fled = refCommit(kReturnedFromRef);
-        if (!fled.empty() && isAncestor(tip, fled)) {
-            LOG("start-failure: the published %s is the version Stella went back from; not taking it again",
-                short12(tip).c_str());
-            return false;
-        }
-        string to = ontoPublished(head, tip);
-        if (to.empty()) {
-            LOG("start-failure: %s and the published %s don't merge cleanly; leaving it", short12(head).c_str(),
-                short12(tip).c_str());
-            return false;
-        }
-        progress("Updating Stella…", 0.30, 0.40);
-        advanceHead(to);
-        LOG("start-failure: moved %s to %s (published %s); starting that", short12(head).c_str(), short12(to).c_str(),
-            short12(tip).c_str());
-        return true;
-    } catch (const LauncherError &e) {
-        LOG("start-failure: couldn't move to a newer version: %s", e.message.c_str());
-        return false;
-    }
+    return sk_pull_forward_after_failure(host()) == 1;
 }
 
-// parent with each first-parent commit after ret (up to HEAD) applied again in order, then the
-// published tip merged: a commit, or "" when any step doesn't apply cleanly. The commits it makes
-// along the way are only for their trees and merge bases.
-static string replayAfterReturn(const string &ret, const string &parent, const string &tip) {
-    wstring app = P.app();
-    string cur = parent;
-    for (const string &line : splitLines(gGit->run({"rev-list", "--first-parent", "--reverse", "--parents", ret + "..HEAD"}, app))) {
-        std::istringstream fields(line);
-        vector<string> ids;
-        for (string id; fields >> id;) ids.push_back(id);
-        if (ids.size() < 2) continue;
-        if (ids.size() == 2) {
-            // A change of its own: what it changed goes onto cur.
-            string tree = cleanMergeTree(ids[1], cur, ids[0]);
-            if (tree.empty()) return string();
-            cur = gGit->run({"commit-tree", tree, "-p", cur, "-m", "replay"}, app, kIdentityEnv);
-            continue;
-        }
-        // A merge: what it merged is merged again.
-        for (size_t i = 2; i < ids.size(); i++) {
-            string tree = cleanMergeTree("", cur, ids[i]);
-            if (tree.empty()) return string();
-            cur = gGit->run({"commit-tree", tree, "-p", cur, "-p", ids[i], "-m", "replay"}, app, kIdentityEnv);
-        }
-    }
-    if (!isAncestor(tip, cur)) {
-        string tree = cleanMergeTree("", cur, tip);
-        if (tree.empty()) return string();
-        cur = gGit->run({"commit-tree", tree, "-p", cur, "-p", tip, "-m", "replay"}, app, kIdentityEnv);
-    }
-    return cur;
-}
-
-// known with HEAD's own changes since it applied again in order, each with its message: the
-// commits on HEAD's first-parent line after known that the published history doesn't have
-// (changes applied here, changes merged from the person's other computers). known itself when
-// there are none. ok is false when the published history isn't here to tell them apart, or one
-// of them doesn't apply cleanly onto known (or brings published commits newer than known).
-static string replayOwnChanges(const string &known, bool &ok) {
-    ok = false;
-    wstring app = P.app();
-    string published = refCommit(string("refs/remotes/") + kUpstreamRemoteName + "/" + kUpstreamBranch);
-    if (published.empty()) return string();
-    string cur = known;
-    int count = 0;
-    for (const string &line : splitLines(gGit->run(
-             {"rev-list", "--first-parent", "--reverse", "--parents", known + "..HEAD", "^" + published}, app))) {
-        std::istringstream fields(line);
-        vector<string> ids;
-        for (string id; fields >> id;) ids.push_back(id);
-        if (ids.size() < 2) continue;
-        string tree;
-        if (ids.size() > 2) {
-            if (isAncestor(ids[2], published)) continue;  // an update
-            // A merge from elsewhere: merged again, unless it would bring published commits
-            // known doesn't have (the version being left).
-            CmdResult base = gGit->raw({"merge-base", ids[2], published}, app);
-            if (base.code != 0 || !isAncestor(trim(base.out), known)) return string();
-            tree = cleanMergeTree("", cur, ids[2]);
-        } else {
-            tree = cleanMergeTree(ids[1], cur, ids[0]);
-        }
-        if (tree.empty()) return string();
-        string message = gGit->run({"log", "-1", "--format=%B", ids[0]}, app);
-        cur = ids.size() > 2 ? gGit->run({"commit-tree", tree, "-p", cur, "-p", ids[2], "-m", message}, app, kIdentityEnv)
-                             : gGit->run({"commit-tree", tree, "-p", cur, "-m", message}, app, kIdentityEnv);
-        count++;
-    }
-    if (count) LOG("recovery: %d change(s) of this install's own go again onto %s", count, short12(known).c_str());
-    ok = true;
-    return cur;
-}
-
-// Undo in launchers before this one added a commit with the last working version's tree
-// ("Return to the last working version"), and every update merged since kept that version's
-// files. Once a newer version is published, bring back what that commit took out and take
-// the published version, so the install runs the published version again. Once per such
-// commit (kHealedReturnRef), whatever the outcome.
+// What an old launcher's return commit took out comes back once a newer version is published
+// (source_keeper.h). Once HEAD has nothing to heal it isn't looked at again until HEAD moves.
 static void healReturnedVersion() {
-    wstring app = P.app();
-    string currentHead = readGitHead(app);
+    string currentHead = readGitHead(P.app());
     {
         std::lock_guard<std::recursive_mutex> lock(gStateLock);
         if (!currentHead.empty() && S.healedCheckedHead == currentHead) return;
     }
-    string ret, parent;
-    {
-        char *r = nullptr, *p = nullptr;
-        if (sk_find_return(gGit->run({"log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD"}, app).c_str(),
-                           &r, &p)) {
-            ret = r;
-            parent = p;
-        }
-        free(r);
-        free(p);
+    int rc = sk_heal_returned_version(host());
+    if (rc < 0) failShared();
+    if (rc == 1 && !currentHead.empty()) {
+        std::lock_guard<std::recursive_mutex> lock(gStateLock);
+        S.healedCheckedHead = currentHead;
+        S.save();
     }
-    if (ret.empty() || refCommit(kHealedReturnRef) == ret) {
-        if (!currentHead.empty()) {
-            std::lock_guard<std::recursive_mutex> lock(gStateLock);
-            S.healedCheckedHead = currentHead;
-            S.save();
-        }
-        return;
-    }
-    if (!changedFiles().empty()) return;
-    string head = gGit->run({"rev-parse", "HEAD"}, app);
-    string tip = fetchPublished();
-    if (isAncestor(tip, parent)) {
-        LOG("heal: %s went back from %s; nothing newer is published yet", short12(ret).c_str(), short12(parent).c_str());
-        return;
-    }
-    gGit->run({"update-ref", kHealedReturnRef, ret}, app);
-    // What came after the return (updates merged, changes made) goes again onto the version it
-    // went back from, then the published version: the result is what the install would run had it
-    // never gone back. Merges since then kept the old files, so re-applying what the return took
-    // out onto HEAD would also undo fixes those merges brought.
-    string replayed = replayAfterReturn(ret, parent, tip);
-    if (replayed.empty()) {
-        LOG("heal: what came after %s doesn't apply cleanly onto %s and the published %s; leaving it",
-            short12(ret).c_str(), short12(parent).c_str(), short12(tip).c_str());
-        return;
-    }
-    string tree = gGit->run({"rev-parse", replayed + "^{tree}"}, app);
-    vector<string> commit = {"commit-tree", tree, "-p", head};
-    if (!isAncestor(tip, head)) {
-        commit.push_back("-p");
-        commit.push_back(tip);
-    }
-    commit.push_back("-m");
-    commit.push_back("Bring back the version the return to the last working version took out");
-    string to = gGit->run(commit, app, kIdentityEnv);
-    progress("Updating Stella…", 0.30, 0.40);
-    advanceHead(to);
-    LOG("heal: brought back what %s took out and took the published %s: %s -> %s", short12(ret).c_str(),
-        short12(tip).c_str(), short12(head).c_str(), short12(to).c_str());
 }
 
 // The stella-engine version a commit's launcher.json pins, or "".

@@ -49,8 +49,6 @@ final class Launcher {
     static let knownGoodRef = "refs/stella/known-good"
     /// What going back to the last working version left (the version that broke).
     static let returnedFromRef = "refs/stella/returned-from"
-    /// The newest "Return to the last working version" commit already brought back.
-    static let healedReturnRef = "refs/stella/healed-return"
 
     private let options: Options
     private var paths: LauncherPaths
@@ -1936,9 +1934,6 @@ final class Launcher {
         return true
     }
 
-    /// Back to the last working version. Automatic (a start that failed) only when this
-    /// install's own changes since then come along: false, changing nothing, when they wouldn't.
-    /// Chosen in the recovery window, it goes back regardless; they stay under returnedFromRef.
     /// How the start Stella goes back from ended (setupStartup of the last supervised run), beside returnedFromRef:
     /// the app adds it to its would_not_start update count. Best effort; a note for another commit is never read.
     private func noteReturnedFrom(_ git: GitTool, head: String) {
@@ -1952,6 +1947,18 @@ final class Launcher {
         }
     }
 
+    /// The shared sequences (source_keeper.h) with this launcher's fetch, note, packages and status.
+    private func sharedHost(_ git: GitTool, _ signer: TreeSigner) -> SharedHost {
+        let host = SharedHost(git: git, signer: signer, app: paths.app)
+        host.progress = { text, _, _ in self.status(text) }
+        host.fetchPublished = { try self.fetchPublished(git) }
+        host.noteReturnedFrom = { head in self.noteReturnedFrom(git, head: head) }
+        host.forgetDeps = { self.state.forgetDeps(self.paths) }
+        return host
+    }
+
+    /// Back to the last working version (source_keeper.h); with none, a reinstall. False when a
+    /// start that failed would leave this install's own changes behind.
     @discardableResult
     private func returnToKnownGood(automatic: Bool) throws -> Bool {
         let (git, signer) = try tools()
@@ -1959,95 +1966,10 @@ final class Launcher {
             try reinstall()
             return true
         }
-        let app = paths.app
-        var replayed: String?
-        let knownCommit = try git.run(["rev-parse", "\(Launcher.knownGoodRef)^{commit}"], cwd: app)
-        let at = try git.run(["rev-parse", "HEAD"], cwd: app)
-        if knownCommit != at, isAncestor(git, knownCommit, of: at) {
-            replayed = try? replayOwnChanges(git, known: knownCommit)
-            if replayed == nil, automatic {
-                log("recovery: this install's own changes since \(knownCommit.prefix(12)) don't go again onto it; not going back by itself")
-                return false
-            }
-        }
-        if !(try signer.changedFiles(git: git, app: app)).isEmpty {
-            let stamp = ISO8601DateFormatter().string(from: Date())
-            try git.run(["stash", "push", "--include-untracked", "-m", "Stella recovery \(stamp)"],
-                        cwd: app, extraEnv: GitTool.identityEnv)
-            log("recovery: stashed uncommitted changes")
-        }
-        let head = try git.run(["rev-parse", "HEAD"], cwd: app)
-        let knownTree = try git.run(["rev-parse", "\(Launcher.knownGoodRef)^{tree}"], cwd: app)
-        let headTree = try git.run(["rev-parse", "HEAD^{tree}"], cwd: app)
-        if knownTree != headTree {
-            let known = try git.run(["rev-parse", "\(Launcher.knownGoodRef)^{commit}"], cwd: app)
-            if isAncestor(git, known, of: head) {
-                // Back to that commit itself, not a new one with its tree: later updates then
-                // arrive as they would have, with nothing of the version that broke reverted
-                // inside them. returnedFromRef keeps what was left, so a failed start doesn't
-                // take it again.
-                try git.run(["update-ref", Launcher.returnedFromRef, head], cwd: app)
-                noteReturnedFrom(git, head: head)
-                try git.run(["reset", "--hard", "--quiet", known], cwd: app)
-                log("recovery: went back from \(head.prefix(12)) to the last working version \(known.prefix(12))")
-                if let replayed, replayed != known {
-                    do {
-                        try git.run(["merge", "--ff-only", "--quiet", replayed], cwd: app)
-                        log("recovery: this install's own changes are back on top: \(replayed.prefix(12))")
-                    } catch {
-                        log("recovery: putting this install's own changes back failed: \(error)")
-                    }
-                }
-            } else {
-                let commit = try git.run(
-                    ["commit-tree", knownTree, "-p", head, "-m", SK_RETURN_SUBJECT],
-                    cwd: app, extraEnv: GitTool.identityEnv)
-                try git.run(["merge", "--ff-only", commit], cwd: app)
-                log("recovery: returned to known-good tree \(knownTree.prefix(12)) as \(commit.prefix(12))")
-            }
-        }
-        state.forgetDeps(paths)
-        try signer.signHead(git: git, app: app, expected: nil)
-        return true
-    }
-
-    /// known with HEAD's own changes since it applied again in order, each with its message:
-    /// the commits on HEAD's first-parent line after known that the published history doesn't
-    /// have (changes applied here, changes merged from the person's other computers). known
-    /// itself when there are none; nil when the published history isn't here to tell them
-    /// apart, or one of them doesn't apply cleanly onto known (or brings published commits
-    /// newer than known).
-    private func replayOwnChanges(_ git: GitTool, known: String) throws -> String? {
-        let app = paths.app
-        guard let published = refCommit(git, "refs/remotes/\(Pins.upstreamRemoteName)/\(Pins.upstreamBranch)") else {
-            return nil
-        }
-        var cur = known, count = 0
-        let list = try git.run(["rev-list", "--first-parent", "--reverse", "--parents", "\(known)..HEAD", "^\(published)"],
-                               cwd: app)
-        for line in list.split(separator: "\n") {
-            let ids = line.split(separator: " ").map(String.init)
-            guard ids.count >= 2 else { continue }
-            let tree: String?
-            if ids.count > 2 {
-                if isAncestor(git, ids[2], of: published) { continue }  // an update
-                // A merge from elsewhere: merged again, unless it would bring published commits
-                // known doesn't have (the version being left).
-                guard let base = try? git.run(["merge-base", ids[2], published], cwd: app),
-                      isAncestor(git, base, of: known) else { return nil }
-                tree = cleanMergeTree(git, base: nil, ours: cur, theirs: ids[2])
-            } else {
-                tree = cleanMergeTree(git, base: ids[1], ours: cur, theirs: ids[0])
-            }
-            guard let tree else { return nil }
-            let message = try git.run(["log", "-1", "--format=%B", ids[0]], cwd: app)
-            cur = try git.run(ids.count > 2 ? ["commit-tree", tree, "-p", cur, "-p", ids[2], "-m", message]
-                                            : ["commit-tree", tree, "-p", cur, "-m", message],
-                              cwd: app, extraEnv: GitTool.identityEnv)
-            count += 1
-        }
-        if count > 0 { log("recovery: \(count) change(s) of this install's own go again onto \(known.prefix(12))") }
-        return cur
+        let host = sharedHost(git, signer)
+        let rc = host.call { sk_return_to_known_good($0, automatic ? 1 : 0) }
+        if rc < 0 { throw LauncherError(host.error) }
+        return rc == 0
     }
 
     private func isAncestor(_ git: GitTool, _ ancestor: String, of commit: String) -> Bool {
@@ -2129,115 +2051,18 @@ final class Launcher {
             cwd: paths.app, extraEnv: GitTool.identityEnv)
     }
 
-    /// Stella didn't start. When a newer version of Stella has been published, move to it and
-    /// start that before asking anything: a version that can't start can't update itself. Not
-    /// the version Stella last went back from, and only once per published version (after the
-    /// move it is part of HEAD).
+    /// Stella didn't start: onto a newer published version when there is one (source_keeper.h).
     private func pullForwardAfterFailure() -> Bool {
         guard let git, let signer,
               FileManager.default.fileExists(atPath: paths.app.appendingPathComponent(".git").path) else { return false }
-        let app = paths.app
-        do {
-            guard try signer.changedFiles(git: git, app: app).isEmpty else {
-                log("start-failure: the checkout has uncommitted changes; not moving it")
-                return false
-            }
-            let head = try git.run(["rev-parse", "HEAD"], cwd: app)
-            let tip = try fetchPublished(git)
-            if isAncestor(git, tip, of: head) {
-                log("start-failure: nothing newer is published (published \(tip.prefix(12)), here \(head.prefix(12)))")
-                return false
-            }
-            if let fled = refCommit(git, Launcher.returnedFromRef), isAncestor(git, tip, of: fled) {
-                log("start-failure: the published \(tip.prefix(12)) is the version Stella went back from; not taking it again")
-                return false
-            }
-            guard let to = try ontoPublished(git, head: head, onto: tip) else {
-                log("start-failure: \(head.prefix(12)) and the published \(tip.prefix(12)) don't merge cleanly; leaving it")
-                return false
-            }
-            status("Updating Stella…")
-            try InterruptedMove.advance(git: git, signer: signer, app: app, to: to)
-            log("start-failure: moved \(head.prefix(12)) to \(to.prefix(12)) (published \(tip.prefix(12))); starting that")
-            return true
-        } catch {
-            log("start-failure: couldn't move to a newer version: \(error)")
-            return false
-        }
+        return sharedHost(git, signer).call { sk_pull_forward_after_failure($0) } == 1
     }
 
-    /// parent with each first-parent commit after ret (up to HEAD) applied again in order, then
-    /// the published tip merged: a commit, or nil when any step doesn't apply cleanly. The commits
-    /// it makes along the way are only for their trees and merge bases.
-    private func replayAfterReturn(_ git: GitTool, ret: String, parent: String, tip: String) throws -> String? {
-        let app = paths.app
-        var cur = parent
-        let list = try git.run(["rev-list", "--first-parent", "--reverse", "--parents", "\(ret)..HEAD"], cwd: app)
-        for line in list.split(separator: "\n") {
-            let ids = line.split(separator: " ").map(String.init)
-            guard ids.count >= 2 else { continue }
-            if ids.count == 2 {
-                // A change of its own: what it changed goes onto cur.
-                guard let tree = cleanMergeTree(git, base: ids[1], ours: cur, theirs: ids[0]) else { return nil }
-                cur = try git.run(["commit-tree", tree, "-p", cur, "-m", "replay"], cwd: app, extraEnv: GitTool.identityEnv)
-                continue
-            }
-            // A merge: what it merged is merged again.
-            for other in ids.dropFirst(2) {
-                guard let tree = cleanMergeTree(git, base: nil, ours: cur, theirs: other) else { return nil }
-                cur = try git.run(["commit-tree", tree, "-p", cur, "-p", other, "-m", "replay"], cwd: app,
-                                  extraEnv: GitTool.identityEnv)
-            }
-        }
-        if !isAncestor(git, tip, of: cur) {
-            guard let tree = cleanMergeTree(git, base: nil, ours: cur, theirs: tip) else { return nil }
-            cur = try git.run(["commit-tree", tree, "-p", cur, "-p", tip, "-m", "replay"], cwd: app,
-                              extraEnv: GitTool.identityEnv)
-        }
-        return cur
-    }
-
-    /// Undo in launchers before this one added a commit with the last working version's tree
-    /// ("Return to the last working version"), and every update merged since kept that
-    /// version's files. Once a newer version is published, bring back what that commit took
-    /// out and take the published version, so the install runs the published version again.
-    /// Once per such commit (healedReturnRef), whatever the outcome.
+    /// What an old launcher's return commit took out comes back once a newer version is published
+    /// (source_keeper.h).
     private func healReturnedVersion(git: GitTool, signer: TreeSigner) throws {
-        let app = paths.app
-        let history = try git.run(["log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD"], cwd: app)
-        var found: (ret: String, parent: String)?
-        var returned: UnsafeMutablePointer<CChar>?, returnedFrom: UnsafeMutablePointer<CChar>?
-        if sk_find_return(history, &returned, &returnedFrom) != 0, let returned, let returnedFrom {
-            found = (String(cString: returned), String(cString: returnedFrom))
-        }
-        free(returned)
-        free(returnedFrom)
-        guard let found, refCommit(git, Launcher.healedReturnRef) != found.ret,
-              try signer.changedFiles(git: git, app: app).isEmpty else { return }
-        let (ret, parent) = found
-        let head = try git.run(["rev-parse", "HEAD"], cwd: app)
-        let tip = try fetchPublished(git)
-        if isAncestor(git, tip, of: parent) {
-            log("heal: \(ret.prefix(12)) went back from \(parent.prefix(12)); nothing newer is published yet")
-            return
-        }
-        try git.run(["update-ref", Launcher.healedReturnRef, ret], cwd: app)
-        // What came after the return (updates merged, changes made) goes again onto the version
-        // it went back from, then the published version: the result is what the install would
-        // run had it never gone back. Merges since then kept the old files, so re-applying what
-        // the return took out onto HEAD would also undo fixes those merges brought.
-        guard let replayed = try replayAfterReturn(git, ret: ret, parent: parent, tip: tip) else {
-            log("heal: what came after \(ret.prefix(12)) doesn't apply cleanly onto \(parent.prefix(12)) and the published \(tip.prefix(12)); leaving it")
-            return
-        }
-        let tree = try git.run(["rev-parse", "\(replayed)^{tree}"], cwd: app)
-        var commit = ["commit-tree", tree, "-p", head]
-        if !isAncestor(git, tip, of: head) { commit += ["-p", tip] }
-        commit += ["-m", "Bring back the version the return to the last working version took out"]
-        let to = try git.run(commit, cwd: app, extraEnv: GitTool.identityEnv)
-        status("Updating Stella…")
-        try InterruptedMove.advance(git: git, signer: signer, app: app, to: to)
-        log("heal: brought back what \(ret.prefix(12)) took out and took the published \(tip.prefix(12)): \(head.prefix(12)) -> \(to.prefix(12))")
+        let host = sharedHost(git, signer)
+        if host.call({ sk_heal_returned_version($0) }) < 0 { throw LauncherError(host.error) }
     }
 
     /// Reinstall: the old app folder goes aside and the next start is a first install, from the

@@ -80,8 +80,6 @@ extern char **environ;
 #define KNOWN_GOOD_REF "refs/stella/known-good"
 /* What going back to the last working version left (the version that broke). */
 #define RETURNED_FROM_REF "refs/stella/returned-from"
-/* The newest "Return to the last working version" commit already brought back. */
-#define HEALED_RETURN_REF "refs/stella/healed-return"
 #define PUBLISHED_REF "refs/remotes/" UPSTREAM_REMOTE_NAME "/" LOCAL_BRANCH
 #define NOTES_REF "stella-signed"
 #define RELAUNCH_EXIT_CODE 75
@@ -1610,10 +1608,19 @@ static int host_file_kind(const SkHost *h, const char *path) {
 static int host_copy(const SkHost *h, const char *from, const char *to) { return copy_file(from, to, 0644); }
 static double host_now_ms(const SkHost *h) { return now_seconds() * 1000; }
 
+static char *fetch_published(void);
+static void note_returned_from(const char *head);
+static void forget_deps(void);
+static char *host_fetch_published(const SkHost *h) { return fetch_published(); }
+static void host_note_returned_from(const SkHost *h, const char *head) { note_returned_from(head); }
+static void host_forget_deps(const SkHost *h) { forget_deps(); }
+static char *host_iso_now(const SkHost *h) { return iso_now(); }
+
 static const SkHost *host(void) {
     static SkHost h = {NULL, SK_HOST_LINUX, NULL, '/', 0, host_git, host_sign, host_verify, host_log, host_progress,
                        host_fail, host_error, host_read, host_write, host_remove, host_remove_dir, host_file_kind,
-                       host_copy, host_now_ms, NULL};
+                       host_copy, host_now_ms, NULL, PUBLISHED_REF, host_fetch_published, NULL,
+                       host_note_returned_from, host_forget_deps, host_iso_now};
     h.app = P.app;
     h.pid = (long)getpid();
     return &h;
@@ -5525,228 +5532,25 @@ static int checkout_clean(void) {
 
 static int advance_head(const char *to) { return sk_advance_head(host(), to); }
 
-/* Stella didn't start. When a newer version of Stella has been published, move
- * to it and start that before asking anything: a version that can't start
- * can't update itself. Not the version Stella last went back from, and only
- * once per published version (after the move it is part of HEAD). */
+/* Stella didn't start: onto a newer published version when there is one (source_keeper.h). */
 static int pull_forward_after_failure(void) {
-    char *head = NULL, *tip = NULL, *fled = NULL, *to = NULL, *git_dir;
-    int moved = 0, has_git;
+    char *git_dir;
+    int has_git;
     if (!g_git || !g_signer) return 0;
     git_dir = xasprintf("%s/.git", P.app);
     has_git = file_exists(git_dir);
     free(git_dir);
     if (!has_git) return 0;
-    if (!checkout_clean()) {
-        LOG("start-failure: the checkout has uncommitted changes; not moving it");
-        return 0;
-    }
-    if (!(head = GIT("rev-parse", "HEAD"))) goto out;
-    if (!(tip = fetch_published())) {
-        LOG("start-failure: couldn't check for a newer version: %s", last_error());
-        goto out;
-    }
-    if (is_ancestor(tip, head)) {
-        LOG("start-failure: nothing newer is published (published %.12s, here %.12s)", tip, head);
-        goto out;
-    }
-    if ((fled = ref_commit(RETURNED_FROM_REF)) && is_ancestor(tip, fled)) {
-        LOG("start-failure: the published %.12s is the version Stella went back from; not taking it again", tip);
-        goto out;
-    }
-    if (!(to = onto_published(head, tip))) {
-        LOG("start-failure: %.12s and the published %.12s don't merge cleanly; leaving it", head, tip);
-        goto out;
-    }
-    progress_show("Updating Stella…", 0.30, 0.40);
-    if (advance_head(to) != 0) {
-        LOG("start-failure: moving to %.12s failed: %s", to, last_error());
-        goto out;
-    }
-    LOG("start-failure: moved %.12s to %.12s (published %.12s); starting that", head, to, tip);
-    moved = 1;
-out:
-    free(head);
-    free(tip);
-    free(fled);
-    free(to);
-    return moved;
+    return sk_pull_forward_after_failure(host());
 }
 
-/* parent with each first-parent commit after ret (up to HEAD) applied again in
- * order, then the published tip merged: a commit, or NULL when any step doesn't
- * apply cleanly. The commits it makes along the way are only for their trees
- * and merge bases. */
-static char *replay_after_return(const char *ret, const char *parent, const char *tip) {
-    char *range = xasprintf("%s..HEAD", ret), *list, *line, *save = NULL, *cur = xstrdup(parent);
-    list = GIT("rev-list", "--first-parent", "--reverse", "--parents", range);
-    free(range);
-    if (!list) { free(cur); return NULL; }
-    for (line = strtok_r(list, "\n", &save); line && cur; line = strtok_r(NULL, "\n", &save)) {
-        char *fields = NULL, *commit = strtok_r(line, " ", &fields), *first = strtok_r(NULL, " ", &fields), *other;
-        if (!commit || !first) continue;
-        other = strtok_r(NULL, " ", &fields);
-        if (!other) {
-            /* A change of its own: what it changed goes onto cur. */
-            char *tree = clean_merge_tree(first, cur, commit), *next = NULL;
-            if (tree)
-                next = git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-m", "replay", NULL}, P.app,
-                               IDENTITY_ENV);
-            free(tree);
-            free(cur);
-            cur = next;
-            continue;
-        }
-        /* A merge: what it merged is merged again. */
-        for (; other && cur; other = strtok_r(NULL, " ", &fields)) {
-            char *tree = clean_merge_tree(NULL, cur, other), *next = NULL;
-            if (tree)
-                next = git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-p", other, "-m", "replay", NULL},
-                               P.app, IDENTITY_ENV);
-            free(tree);
-            free(cur);
-            cur = next;
-        }
-    }
-    free(list);
-    if (cur && !is_ancestor(tip, cur)) {
-        char *tree = clean_merge_tree(NULL, cur, tip), *next = NULL;
-        if (tree)
-            next = git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-p", tip, "-m", "replay", NULL}, P.app,
-                           IDENTITY_ENV);
-        free(tree);
-        free(cur);
-        cur = next;
-    }
-    return cur;
-}
-
-/* Undo in launchers before this one added a commit with the last working
- * version's tree ("Return to the last working version"), and every update
- * merged since kept that version's files. Once a newer version is published,
- * bring back what that commit took out and take the published version, so
- * the install runs the published version again. Once per such commit
- * (HEALED_RETURN_REF), whatever the outcome. */
 static char *pinned_engine(const char *rev);
 static void take_published_engine_version(void);
 
-static void heal_returned_version(void) {
-    char *log_out;
-    char *ret = NULL, *parent = NULL, *healed = NULL, *head = NULL, *tip = NULL;
-    char *tree = NULL, *back = NULL, *to = NULL;
-    log_out = GIT("log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD");
-    if (!log_out) return;
-    sk_find_return(log_out, &ret, &parent);
-    free(log_out);
-    if (!ret) return;
-    healed = ref_commit(HEALED_RETURN_REF);
-    if (healed && !strcmp(healed, ret)) goto out;
-    if (!checkout_clean()) goto out;
-    if (!(head = GIT("rev-parse", "HEAD"))) goto out;
-    if (!(tip = fetch_published())) {
-        LOG("heal: couldn't check for a newer version: %s", last_error());
-        goto out;
-    }
-    if (is_ancestor(tip, parent)) {
-        LOG("heal: %.12s went back from %.12s; nothing newer is published yet", ret, parent);
-        goto out;
-    }
-    {
-        char *mark = GIT("update-ref", HEALED_RETURN_REF, ret);
-        if (!mark) goto out;
-        free(mark);
-    }
-    /* What came after the return (updates merged, changes made) goes again onto
-     * the version it went back from, then the published version: the result is
-     * what the install would run had it never gone back. Merges since then kept
-     * the old files, so re-applying what the return took out onto HEAD would
-     * also undo fixes those merges brought. */
-    if (!(back = replay_after_return(ret, parent, tip))) {
-        LOG("heal: what came after %.12s doesn't apply cleanly onto %.12s and the published %.12s; leaving it", ret,
-            parent, tip);
-        goto out;
-    }
-    {
-        char *spec = xasprintf("%s^{tree}", back);
-        tree = GIT("rev-parse", spec);
-        free(spec);
-    }
-    if (!tree) goto out;
-    to = is_ancestor(tip, head)
-             ? git_run((const char *const[]){"commit-tree", tree, "-p", head, "-m",
-                                             "Bring back the version the return to the last working version took out", NULL},
-                       P.app, IDENTITY_ENV)
-             : git_run((const char *const[]){"commit-tree", tree, "-p", head, "-p", tip, "-m",
-                                             "Bring back the version the return to the last working version took out", NULL},
-                       P.app, IDENTITY_ENV);
-    if (!to) goto out;
-    progress_show("Updating Stella…", 0.30, 0.40);
-    if (advance_head(to) != 0) {
-        LOG("heal: moving to %.12s failed: %s", to, last_error());
-        goto out;
-    }
-    LOG("heal: brought back what %.12s took out and took the published %.12s: %.12s -> %.12s", ret, tip, head, to);
-out:
-    free(ret); free(parent); free(healed); free(head); free(tip);
-    free(tree); free(back); free(to);
-}
+/* What an old launcher's return commit took out comes back once a newer version is published
+ * (source_keeper.h). */
+static void heal_returned_version(void) { sk_heal_returned_version(host()); }
 
-/* known with HEAD's own changes since it applied again in order, each with its
- * message: the commits on HEAD's first-parent line after known that the
- * published history doesn't have (changes applied here, changes merged from
- * the user's other computers). known itself when there are none; NULL when
- * the published history isn't here to tell them apart, or one of them doesn't
- * apply cleanly onto known (or brings published commits newer than known). */
-static char *replay_own_changes(const char *known) {
-    char *published = ref_commit(PUBLISHED_REF), *range, *not_published, *list, *line, *save = NULL, *cur;
-    int count = 0;
-    if (!published) return NULL;
-    range = xasprintf("%s..HEAD", known);
-    not_published = xasprintf("^%s", published);
-    list = GIT("rev-list", "--first-parent", "--reverse", "--parents", range, not_published);
-    free(range);
-    free(not_published);
-    if (!list) { free(published); return NULL; }
-    cur = xstrdup(known);
-    for (line = strtok_r(list, "\n", &save); line && cur; line = strtok_r(NULL, "\n", &save)) {
-        char *fields = NULL, *commit = strtok_r(line, " ", &fields), *first = strtok_r(NULL, " ", &fields), *other;
-        char *message, *tree = NULL, *next = NULL;
-        if (!commit || !first) continue;
-        other = strtok_r(NULL, " ", &fields);
-        if (other && is_ancestor(other, published)) continue; /* an update */
-        if (other) {
-            /* A merge from elsewhere: merged again, unless it would bring published
-             * commits known doesn't have (the version being left). */
-            char *base = GIT("merge-base", other, published);
-            int newer = base && !is_ancestor(base, known);
-            free(base);
-            if (newer) { free(cur); cur = NULL; break; }
-            tree = clean_merge_tree(NULL, cur, other);
-        } else {
-            tree = clean_merge_tree(first, cur, commit);
-        }
-        message = tree ? GIT("log", "-1", "--format=%B", commit) : NULL;
-        if (message)
-            next = other ? git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-p", other, "-m", message, NULL},
-                                   P.app, IDENTITY_ENV)
-                         : git_run((const char *const[]){"commit-tree", tree, "-p", cur, "-m", message, NULL}, P.app,
-                                   IDENTITY_ENV);
-        free(message);
-        free(tree);
-        free(cur);
-        cur = next;
-        count++;
-    }
-    free(list);
-    free(published);
-    if (cur && count) LOG("recovery: %d change(s) of this install's own go again onto %.12s", count, known);
-    return cur;
-}
-
-/* Back to the last working version. Automatic (a start that failed) only when
- * this install's own changes since then come along: 1, changing nothing, when
- * they wouldn't. Chosen in the recovery window, it goes back regardless; they
- * stay under RETURNED_FROM_REF. */
 /* How the start Stella goes back from ended (g_setup_startup of the last supervised run), beside
  * RETURNED_FROM_REF: the app adds it to its would_not_start update count. Best effort; a note for
  * another commit is never read. */
@@ -5765,88 +5569,13 @@ static void note_returned_from(const char *head) {
     free(dir);
 }
 
+/* Back to the last working version (source_keeper.h); with none, a reinstall. */
 static int return_to_known_good(int automatic) {
-    StrList dirty = {0};
-    char *head, *known_tree, *head_tree, *signed_head, *replayed = NULL;
     if (!has_known_good()) return reinstall();
     /* A Return from the recovery window can come before prepare_for_launch made the signer: make
      * it before any ref or file moves, so a key that can't be read changes nothing. */
     if (!signer()) return -1;
-    {
-        char *known = GIT("rev-parse", KNOWN_GOOD_REF "^{commit}"), *at = GIT("rev-parse", "HEAD");
-        if (known && at && strcmp(known, at) != 0 && is_ancestor(known, at)) {
-            replayed = replay_own_changes(known);
-            if (!replayed && automatic) {
-                LOG("recovery: this install's own changes since %.12s don't go again onto it; not going back by itself",
-                    known);
-                free(known);
-                free(at);
-                return 1;
-            }
-        }
-        free(known);
-        free(at);
-    }
-    if (changed_files(&dirty) != 0) { free(replayed); return -1; }
-    if (dirty.count) {
-        char *stamp = iso_now(), *msg = xasprintf("Stella recovery %s", stamp);
-        char *out = git_run((const char *const[]){"stash", "push", "--include-untracked", "-m", msg, NULL}, P.app,
-                            IDENTITY_ENV);
-        free(stamp);
-        free(msg);
-        sl_free(&dirty);
-        if (!out) { free(replayed); return -1; }
-        free(out);
-        LOG("recovery: stashed uncommitted changes");
-    }
-    head = GIT("rev-parse", "HEAD");
-    known_tree = GIT("rev-parse", KNOWN_GOOD_REF "^{tree}");
-    head_tree = GIT("rev-parse", "HEAD^{tree}");
-    if (!head || !known_tree || !head_tree) {
-        free(head); free(known_tree); free(head_tree); free(replayed);
-        return -1;
-    }
-    if (strcmp(known_tree, head_tree) != 0) {
-        char *known = GIT("rev-parse", KNOWN_GOOD_REF "^{commit}");
-        if (known && is_ancestor(known, head)) {
-            /* Back to that commit itself, not a new one with its tree: later
-             * updates then arrive as they would have, with nothing of the
-             * version that broke reverted inside them. RETURNED_FROM_REF keeps
-             * what was left, so a failed start doesn't take it again. */
-            char *saved = GIT("update-ref", RETURNED_FROM_REF, head);
-            if (saved) note_returned_from(head);
-            char *moved = saved ? GIT("reset", "--hard", "--quiet", known) : NULL;
-            free(saved);
-            if (!moved) { free(known); free(head); free(known_tree); free(head_tree); free(replayed); return -1; }
-            LOG("recovery: went back from %.12s to the last working version %.12s", head, known);
-            free(moved);
-            if (replayed && strcmp(replayed, known) != 0) {
-                char *on = GIT("merge", "--ff-only", "--quiet", replayed);
-                if (on) LOG("recovery: this install's own changes are back on top: %.12s", replayed);
-                else LOG("recovery: putting this install's own changes back failed: %s", last_error());
-                free(on);
-            }
-        } else {
-            char *commit = git_run((const char *const[]){"commit-tree", known_tree, "-p", head, "-m",
-                                                         SK_RETURN_SUBJECT, NULL},
-                                   P.app, IDENTITY_ENV);
-            char *merged = commit ? GIT("merge", "--ff-only", commit) : NULL;
-            if (!merged) {
-                free(commit); free(known); free(head); free(known_tree); free(head_tree); free(replayed);
-                return -1;
-            }
-            LOG("recovery: returned to known-good tree %.12s as %.12s", known_tree, commit);
-            free(merged);
-            free(commit);
-        }
-        free(known);
-    }
-    free(head); free(known_tree); free(head_tree); free(replayed);
-    forget_deps();
-    signed_head = sign_head(NULL);
-    if (!signed_head) return -1;
-    free(signed_head);
-    return 0;
+    return sk_return_to_known_good(host(), automatic);
 }
 
 #define UPDATE_BASE_URL RELEASES_URL "/launcher/stable"

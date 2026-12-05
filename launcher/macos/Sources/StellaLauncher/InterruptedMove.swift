@@ -9,8 +9,14 @@ final class SharedHost {
     let signer: TreeSigner
     let app: URL
     var progress: ((String, Double, Double) -> Void)?
+    /// For pull-forward, heal and return: the launcher's fetch of the published version, its note
+    /// beside returnedFromRef, and its packages forgotten.
+    var fetchPublished: (() throws -> String)?
+    var noteReturnedFrom: ((String) -> Void)?
+    var forgetDeps: (() -> Void)?
     var error = ""
     private let appPath: UnsafeMutablePointer<CChar>
+    private let publishedRef: UnsafeMutablePointer<CChar>
     let raw: UnsafeMutablePointer<SkHost>
 
     init(git: GitTool, signer: TreeSigner, app: URL) {
@@ -18,6 +24,7 @@ final class SharedHost {
         self.signer = signer
         self.app = app
         appPath = strdup(app.path)!
+        publishedRef = strdup("refs/remotes/\(Pins.upstreamRemoteName)/\(Pins.upstreamBranch)")!
         raw = UnsafeMutablePointer<SkHost>.allocate(capacity: 1)
         raw.initialize(to: SkHost())
         raw.pointee.ctx = Unmanaged.passUnretained(self).toOpaque()
@@ -103,11 +110,26 @@ final class SharedHost {
             }
         }
         raw.pointee.now_ms = { _ in Date().timeIntervalSince1970 * 1000 }
+        raw.pointee.published_ref = UnsafePointer(publishedRef)
+        raw.pointee.fetch_published = { h in
+            let host = SharedHost.of(h)
+            do {
+                guard let fetch = host.fetchPublished else { throw LauncherError("nothing to fetch the published version with") }
+                return strdup(try fetch())
+            } catch {
+                host.error = "\(error)"
+                return nil
+            }
+        }
+        raw.pointee.note_returned_from = { h, head in SharedHost.of(h).noteReturnedFrom?(String(cString: head!)) }
+        raw.pointee.forget_deps = { h in SharedHost.of(h).forgetDeps?() }
+        raw.pointee.iso_now = { _ in strdup(ISO8601DateFormatter().string(from: Date())) }
     }
 
     deinit {
         free(errorBuffer)
         free(appPath)
+        free(publishedRef)
         raw.deinitialize(count: 1)
         raw.deallocate()
     }

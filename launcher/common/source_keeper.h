@@ -166,6 +166,16 @@ struct SkHost {
     double (*now_ms)(const SkHost *h); /* the journal's "at" */
     /* Optional: git's common dir as this host finds it without git (malloc'd), or NULL to ask git. */
     char *(*common_dir)(const SkHost *h);
+    /* For pull-forward, heal and return. The published version's remote ref; the published tip
+     * fetched into it (malloc'd, NULL after fail); optional: a ref read without git (1 answered,
+     * *commit malloc'd or NULL for none; 0 ask git); the start Stella goes back from noted beside
+     * SK_RETURNED_FROM_REF; the installed packages forgotten; now, as the stash's ISO stamp. */
+    const char *published_ref;
+    char *(*fetch_published)(const SkHost *h);
+    int (*ref_fast)(const SkHost *h, const char *ref, char **commit);
+    void (*note_returned_from)(const SkHost *h, const char *head);
+    void (*forget_deps)(const SkHost *h);
+    char *(*iso_now)(const SkHost *h);
 };
 
 /* HEAD signed with the install key once the checkout is clean (and HEAD is `expected`, unless NULL
@@ -182,6 +192,20 @@ void sk_lines_free(char **lines, int count);
 void sk_settle_interrupted_move(const SkHost *h);
 /* HEAD fast-forwarded to `to` (signed and journaled first, settled when git refuses): 0, or -1. */
 int sk_advance_head(const SkHost *h, const char *to);
+
+#define SK_KNOWN_GOOD_REF "refs/stella/known-good"
+#define SK_RETURNED_FROM_REF "refs/stella/returned-from"
+#define SK_HEALED_RETURN_REF "refs/stella/healed-return"
+/* Stella didn't start: onto a newer published version when there is one (not the one Stella went
+ * back from), logging why not. 1 when HEAD moved. */
+int sk_pull_forward_after_failure(const SkHost *h);
+/* What an old launcher's return commit took out comes back once a newer version is published, once
+ * per such commit: 1 when there is nothing to heal (no return, or healed already), 0 when it moved
+ * or left it, -1 when a step failed (Windows, macOS; Linux carries on). */
+int sk_heal_returned_version(const SkHost *h);
+/* Back to SK_KNOWN_GOOD_REF (it exists), this install's own changes on top. Automatic: not when
+ * they wouldn't come along (1). 0 when it went back, -1 when a step failed. */
+int sk_return_to_known_good(const SkHost *h, int automatic);
 #ifdef __cplusplus
 }
 #endif

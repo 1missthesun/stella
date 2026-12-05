@@ -999,3 +999,473 @@ int sk_advance_head(const SkHost *h, const char *to) {
     sk_remove_journal(h);
     return 0;
 }
+/* ---- Pull-forward, heal and return (step b) ---- */
+
+static const char *sk_err(const SkHost *h) {
+    const char *e = h->error(h);
+    return e ? e : "";
+}
+
+/* Where git couldn't run at all: Windows' raw git threw, Linux and macOS read it as a no. */
+static int sk_raw_failed(const SkHost *h) { return h->kind == SK_HOST_WINDOWS ? -1 : 0; }
+
+/* 1 when ancestor is one of of's, 0 when not, -1 when git couldn't run (Windows only). */
+static int sk_is_ancestor(const SkHost *h, const char *ancestor, const char *of) {
+    SkRun r;
+    int yes;
+    if (sk_git_raw(h, SK_ARGS("merge-base", "--is-ancestor", ancestor, of), NULL, &r) != 0) return sk_raw_failed(h);
+    yes = r.code == 0;
+    sk_run_free(&r);
+    return yes;
+}
+
+/* The commit a ref names into *commit (NULL when there is none): 0, or -1 (Windows only). */
+static int sk_ref_commit(const SkHost *h, const char *ref, char **commit) {
+    SkRun r;
+    char *spec;
+    *commit = NULL;
+    if (h->ref_fast && h->ref_fast(h, ref, commit)) return 0;
+    spec = sk_fmt("%s^{commit}", ref);
+    if (sk_git_raw(h, SK_ARGS("rev-parse", "--verify", "--quiet", spec), NULL, &r) != 0) {
+        free(spec);
+        return sk_raw_failed(h);
+    }
+    free(spec);
+    if (r.code == 0) *commit = sk_trimmed(r.out);
+    sk_run_free(&r);
+    if (*commit && !**commit) {
+        free(*commit);
+        *commit = NULL;
+    }
+    return 0;
+}
+
+/* A merge of two commits as a tree into *tree when it is clean (else NULL): 0, or -1 (Windows only).
+ * With base, the changes from base to theirs go onto ours. */
+static int sk_clean_merge_tree(const SkHost *h, const char *base, const char *ours, const char *theirs, char **tree) {
+    SkRun r;
+    char *nl;
+    /* Git's own merge only: a merge driver from the user's global gitattributes (mergiraf, say) or
+     * merge.default stays out, as in Stella's merges (BUILTIN_MERGE_CONFIG in
+     * node-shared/app-source/git.ts). Git for Windows reads /dev/null as NUL. */
+    int rc = base ? sk_git_raw(h, SK_ARGS("-c", "core.attributesFile=/dev/null", "-c", "merge.default=text", "merge-tree",
+                                          "--write-tree", "--merge-base", base, ours, theirs),
+                               NULL, &r)
+                  : sk_git_raw(h, SK_ARGS("-c", "core.attributesFile=/dev/null", "-c", "merge.default=text", "merge-tree",
+                                          "--write-tree", ours, theirs),
+                               NULL, &r);
+    *tree = NULL;
+    if (rc != 0) return sk_raw_failed(h);
+    if (r.code == 0) {
+        *tree = sk_trimmed(r.out);
+        if ((nl = strchr(*tree, '\n'))) {
+            *nl = 0;
+            /* The first line itself trimmed, as Windows and macOS read it. */
+            nl = sk_trimmed(*tree);
+            free(*tree);
+            *tree = nl;
+        }
+        if (!**tree) {
+            free(*tree);
+            *tree = NULL;
+        }
+    }
+    sk_run_free(&r);
+    return 0;
+}
+
+/* HEAD moved onto onto into *to: a fast-forward when HEAD has nothing of its own, else a clean merge
+ * commit; NULL when they don't merge cleanly (and, on Linux, when the commit couldn't be made).
+ * 0, or -1. */
+static int sk_onto_published(const SkHost *h, const char *head, const char *onto, char **to) {
+    char *tree, *subject;
+    int a;
+    *to = NULL;
+    if ((a = sk_is_ancestor(h, head, onto)) < 0) return -1;
+    if (a) {
+        *to = sk_strdup(onto);
+        return 0;
+    }
+    if (sk_clean_merge_tree(h, NULL, head, onto, &tree) < 0) return -1;
+    if (!tree) return 0;
+    subject = sk_fmt("Merge the published Stella update %.12s", onto);
+    *to = sk_git(h, SK_ARGS("commit-tree", tree, "-p", head, "-p", onto, "-m", subject), SK_IDENTITY_ENV);
+    free(subject);
+    free(tree);
+    return *to || h->kind == SK_HOST_LINUX ? 0 : -1;
+}
+
+int sk_pull_forward_after_failure(const SkHost *h) {
+    char *head = NULL, *tip = NULL, *fled = NULL, *to = NULL, **dirty;
+    int on_linux = h->kind == SK_HOST_LINUX, moved = 0, n, a;
+    /* Linux reads a status that can't be had as changes. */
+    if ((n = sk_changed_files(h, &dirty)) < 0 && !on_linux) goto failed;
+    sk_lines_free(dirty, n < 0 ? 0 : n);
+    if (n != 0) {
+        sk_logf(h, "start-failure: the checkout has uncommitted changes; not moving it");
+        return 0;
+    }
+    if (!(head = SK_GIT(h, "rev-parse", "HEAD"))) {
+        if (on_linux) goto out;
+        goto failed;
+    }
+    if (!(tip = h->fetch_published(h))) {
+        if (!on_linux) goto failed;
+        sk_logf(h, "start-failure: couldn't check for a newer version: %s", sk_err(h));
+        goto out;
+    }
+    if ((a = sk_is_ancestor(h, tip, head)) < 0) goto failed;
+    if (a) {
+        sk_logf(h, "start-failure: nothing newer is published (published %.12s, here %.12s)", tip, head);
+        goto out;
+    }
+    if (sk_ref_commit(h, SK_RETURNED_FROM_REF, &fled) < 0) goto failed;
+    if (fled) {
+        if ((a = sk_is_ancestor(h, tip, fled)) < 0) goto failed;
+        if (a) {
+            sk_logf(h, "start-failure: the published %.12s is the version Stella went back from; not taking it again", tip);
+            goto out;
+        }
+    }
+    if (sk_onto_published(h, head, tip, &to) < 0) goto failed;
+    if (!to) {
+        sk_logf(h, "start-failure: %.12s and the published %.12s don't merge cleanly; leaving it", head, tip);
+        goto out;
+    }
+    h->progress(h, "Updating Stella…", 0.30, 0.40);
+    if (sk_advance_head(h, to) != 0) {
+        if (!on_linux) goto failed;
+        sk_logf(h, "start-failure: moving to %.12s failed: %s", to, sk_err(h));
+        goto out;
+    }
+    sk_logf(h, "start-failure: moved %.12s to %.12s (published %.12s); starting that", head, to, tip);
+    moved = 1;
+    goto out;
+failed:
+    sk_logf(h, "start-failure: couldn't move to a newer version: %s", sk_err(h));
+out:
+    free(head);
+    free(tip);
+    free(fled);
+    free(to);
+    return moved;
+}
+
+/* The next non-empty piece of *rest split at sep (cut in place), or NULL: strtok_r, which C99 and
+ * mingw don't promise. */
+static char *sk_token(char **rest, char sep) {
+    char *start = *rest, *end;
+    if (!start) return NULL;
+    while (*start == sep) start++;
+    if (!*start) {
+        *rest = NULL;
+        return NULL;
+    }
+    if ((end = strchr(start, sep))) {
+        *end = 0;
+        *rest = end + 1;
+    } else {
+        *rest = NULL;
+    }
+    return start;
+}
+
+/* "a b c" into up to max ids (pointers into line). */
+static int sk_ids(char *line, char **ids, int max) {
+    int n = 0;
+    char *rest = line, *id;
+    while (n < max && (id = sk_token(&rest, ' '))) ids[n++] = id;
+    return n;
+}
+
+/* One commit-tree for the replays: *cur moves to the new commit (NULL when tree is NULL or, on Linux,
+ * the commit couldn't be made). 0, or -1. */
+static int sk_replay_commit(const SkHost *h, char **cur, const char *tree, const char *other, const char *message) {
+    char *next = NULL;
+    if (tree)
+        next = other ? sk_git(h, SK_ARGS("commit-tree", tree, "-p", *cur, "-p", other, "-m", message), SK_IDENTITY_ENV)
+                     : sk_git(h, SK_ARGS("commit-tree", tree, "-p", *cur, "-m", message), SK_IDENTITY_ENV);
+    free(*cur);
+    *cur = next;
+    return !tree || next || h->kind == SK_HOST_LINUX ? 0 : -1;
+}
+
+/* parent with each first-parent commit after ret (up to HEAD) applied again in order, then the
+ * published tip merged, into *out: a commit, or NULL when any step doesn't apply cleanly. 0, or -1
+ * when git failed (Windows, macOS; on Linux it doesn't apply). The commits it makes along the way
+ * are only for their trees and merge bases. */
+static int sk_replay_after_return(const SkHost *h, const char *ret, const char *parent, const char *tip, char **out) {
+    int n, i, a;
+    char *range = sk_fmt("%s..HEAD", ret), *list, *line, *save = NULL, *cur = sk_strdup(parent), *tree = NULL, *ids[64];
+    *out = NULL;
+    list = SK_GIT(h, "rev-list", "--first-parent", "--reverse", "--parents", range);
+    free(range);
+    if (!list) {
+        free(cur);
+        return h->kind == SK_HOST_LINUX ? 0 : -1;
+    }
+    for (save = list; cur && (line = sk_token(&save, '\n'));) {
+        if ((n = sk_ids(line, ids, 64)) < 2) continue;
+        if (n == 2) {
+            /* A change of its own: what it changed goes onto cur. */
+            if (sk_clean_merge_tree(h, ids[1], cur, ids[0], &tree) < 0 || sk_replay_commit(h, &cur, tree, NULL, "replay") < 0)
+                goto failed;
+            free(tree);
+            tree = NULL;
+            continue;
+        }
+        /* A merge: what it merged is merged again. */
+        for (i = 2; i < n && cur; i++) {
+            if (sk_clean_merge_tree(h, NULL, cur, ids[i], &tree) < 0 || sk_replay_commit(h, &cur, tree, ids[i], "replay") < 0)
+                goto failed;
+            free(tree);
+            tree = NULL;
+        }
+    }
+    free(list);
+    list = NULL;
+    if (cur) {
+        if ((a = sk_is_ancestor(h, tip, cur)) < 0) goto failed;
+        if (!a) {
+            if (sk_clean_merge_tree(h, NULL, cur, tip, &tree) < 0 || sk_replay_commit(h, &cur, tree, tip, "replay") < 0)
+                goto failed;
+            free(tree);
+        }
+    }
+    *out = cur;
+    return 0;
+failed:
+    free(tree);
+    free(list);
+    free(cur);
+    return -1;
+}
+
+int sk_heal_returned_version(const SkHost *h) {
+    int on_linux = h->kind == SK_HOST_LINUX, rc = 0, n, a;
+    char *history, *ret = NULL, *parent = NULL, *healed = NULL, *head = NULL, *tip = NULL, *back = NULL, *tree = NULL,
+                   *to = NULL, *mark, *spec, **dirty;
+    static const char *const bring_back = "Bring back the version the return to the last working version took out";
+    if (!(history = SK_GIT(h, "log", "--first-parent", "-n", "300", "--format=%H %P%x09%ce%x09%s", "HEAD")))
+        return on_linux ? 0 : -1;
+    sk_find_return(history, &ret, &parent);
+    free(history);
+    if (!ret) {
+        free(parent);
+        return 1;
+    }
+    if (sk_ref_commit(h, SK_HEALED_RETURN_REF, &healed) < 0) goto failed;
+    if (healed && !strcmp(healed, ret)) {
+        rc = 1;
+        goto out;
+    }
+    if ((n = sk_changed_files(h, &dirty)) < 0) goto stopped;
+    sk_lines_free(dirty, n);
+    if (n) goto out;
+    if (!(head = SK_GIT(h, "rev-parse", "HEAD"))) goto stopped;
+    if (!(tip = h->fetch_published(h))) {
+        if (!on_linux) goto failed;
+        sk_logf(h, "heal: couldn't check for a newer version: %s", sk_err(h));
+        goto out;
+    }
+    if ((a = sk_is_ancestor(h, tip, parent)) < 0) goto failed;
+    if (a) {
+        sk_logf(h, "heal: %.12s went back from %.12s; nothing newer is published yet", ret, parent);
+        goto out;
+    }
+    if (!(mark = SK_GIT(h, "update-ref", SK_HEALED_RETURN_REF, ret))) goto stopped;
+    free(mark);
+    /* What came after the return (updates merged, changes made) goes again onto the version it went
+     * back from, then the published version: the result is what the install would run had it never
+     * gone back. Merges since then kept the old files, so re-applying what the return took out onto
+     * HEAD would also undo fixes those merges brought. */
+    if (sk_replay_after_return(h, ret, parent, tip, &back) < 0) goto failed;
+    if (!back) {
+        sk_logf(h, "heal: what came after %.12s doesn't apply cleanly onto %.12s and the published %.12s; leaving it", ret,
+                parent, tip);
+        goto out;
+    }
+    spec = sk_fmt("%s^{tree}", back);
+    tree = SK_GIT(h, "rev-parse", spec);
+    free(spec);
+    if (!tree) goto stopped;
+    if ((a = sk_is_ancestor(h, tip, head)) < 0) goto failed;
+    to = a ? sk_git(h, SK_ARGS("commit-tree", tree, "-p", head, "-m", bring_back), SK_IDENTITY_ENV)
+           : sk_git(h, SK_ARGS("commit-tree", tree, "-p", head, "-p", tip, "-m", bring_back), SK_IDENTITY_ENV);
+    if (!to) goto stopped;
+    h->progress(h, "Updating Stella…", 0.30, 0.40);
+    if (sk_advance_head(h, to) != 0) {
+        if (!on_linux) goto failed;
+        sk_logf(h, "heal: moving to %.12s failed: %s", to, sk_err(h));
+        goto out;
+    }
+    sk_logf(h, "heal: brought back what %.12s took out and took the published %.12s: %.12s -> %.12s", ret, tip, head, to);
+    goto out;
+stopped:
+    /* Linux stops here without a word; the others threw. */
+    if (on_linux) goto out;
+failed:
+    rc = -1;
+out:
+    free(ret);
+    free(parent);
+    free(healed);
+    free(head);
+    free(tip);
+    free(back);
+    free(tree);
+    free(to);
+    return rc;
+}
+
+/* known with HEAD's own changes since it applied again in order, each with its message, into *out:
+ * the commits on HEAD's first-parent line after known that the published history doesn't have
+ * (changes applied here, changes merged from the user's other computers). known itself when there
+ * are none; NULL when the published history isn't here to tell them apart, or one of them doesn't
+ * apply cleanly onto known (or brings published commits newer than known). 0, or -1 when git failed
+ * on Windows (Linux and macOS read that as NULL). */
+static int sk_replay_own_changes(const SkHost *h, const char *known, char **out) {
+    int count = 0, n, a, rc = 0;
+    char *published = NULL, *range, *not_published, *list = NULL, *line, *save = NULL, *cur = NULL, *tree = NULL,
+         *message = NULL, *base, *ids[64];
+    *out = NULL;
+    if (sk_ref_commit(h, h->published_ref, &published) < 0) return -1;
+    if (!published) return 0;
+    range = sk_fmt("%s..HEAD", known);
+    not_published = sk_fmt("^%s", published);
+    list = SK_GIT(h, "rev-list", "--first-parent", "--reverse", "--parents", range, not_published);
+    free(range);
+    free(not_published);
+    if (!list) goto failed;
+    cur = sk_strdup(known);
+    for (save = list; cur && (line = sk_token(&save, '\n'));) {
+        if ((n = sk_ids(line, ids, 64)) < 2) continue;
+        if (n > 2) {
+            if ((a = sk_is_ancestor(h, ids[2], published)) < 0) goto failed;
+            if (a) continue; /* an update */
+            /* A merge from elsewhere: merged again, unless it would bring published commits known
+             * doesn't have (the version being left). Linux merges it again when they have no merge
+             * base. */
+            if ((base = SK_GIT(h, "merge-base", ids[2], published))) {
+                a = sk_is_ancestor(h, base, known);
+                free(base);
+                if (a < 0) goto failed;
+                if (!a) goto none;
+            } else if (h->kind != SK_HOST_LINUX) {
+                goto none;
+            }
+            if (sk_clean_merge_tree(h, NULL, cur, ids[2], &tree) < 0) goto failed;
+        } else if (sk_clean_merge_tree(h, ids[1], cur, ids[0], &tree) < 0) {
+            goto failed;
+        }
+        if (!tree) goto none;
+        if (!(message = SK_GIT(h, "log", "-1", "--format=%B", ids[0]))) goto failed;
+        if (sk_replay_commit(h, &cur, tree, n > 2 ? ids[2] : NULL, message) < 0) goto failed;
+        free(message);
+        free(tree);
+        message = tree = NULL;
+        count++;
+    }
+    if (cur && count) sk_logf(h, "recovery: %d change(s) of this install's own go again onto %.12s", count, known);
+    *out = cur;
+    cur = NULL;
+    goto none;
+failed:
+    if (h->kind == SK_HOST_WINDOWS) rc = -1;
+none:
+    free(cur);
+    free(message);
+    free(tree);
+    free(list);
+    free(published);
+    return rc;
+}
+
+int sk_return_to_known_good(const SkHost *h, int automatic) {
+    int on_linux = h->kind == SK_HOST_LINUX, rc = -1, n, a;
+    char *known = NULL, *at = NULL, *replayed = NULL, *head = NULL, *known_tree = NULL, *head_tree = NULL, *made = NULL,
+         *stamp, *message, **dirty;
+    known = SK_GIT(h, "rev-parse", SK_KNOWN_GOOD_REF "^{commit}");
+    if (!known && !on_linux) goto out;
+    at = SK_GIT(h, "rev-parse", "HEAD");
+    if (!at && !on_linux) goto out;
+    if (known && at && strcmp(known, at) != 0) {
+        if ((a = sk_is_ancestor(h, known, at)) < 0) goto out;
+        if (a) {
+            if (sk_replay_own_changes(h, known, &replayed) < 0) goto out;
+            if (!replayed && automatic) {
+                sk_logf(h, "recovery: this install's own changes since %.12s don't go again onto it; not going back by itself",
+                        known);
+                rc = 1;
+                goto out;
+            }
+        }
+    }
+    free(known);
+    free(at);
+    known = at = NULL;
+    if ((n = sk_changed_files(h, &dirty)) < 0) goto out;
+    sk_lines_free(dirty, n);
+    if (n) {
+        stamp = h->iso_now(h);
+        message = sk_fmt("Stella recovery %s", stamp ? stamp : "");
+        made = sk_git(h, SK_ARGS("stash", "push", "--include-untracked", "-m", message), SK_IDENTITY_ENV);
+        free(stamp);
+        free(message);
+        if (!made) goto out;
+        free(made);
+        made = NULL;
+        sk_logf(h, "recovery: stashed uncommitted changes");
+    }
+    /* Linux asks all three before it looks; the others stop at the first that fails. */
+    if (!(head = SK_GIT(h, "rev-parse", "HEAD")) && !on_linux) goto out;
+    if (!(known_tree = SK_GIT(h, "rev-parse", SK_KNOWN_GOOD_REF "^{tree}")) && !on_linux) goto out;
+    if (!(head_tree = SK_GIT(h, "rev-parse", "HEAD^{tree}")) && !on_linux) goto out;
+    if (!head || !known_tree || !head_tree) goto out;
+    if (strcmp(known_tree, head_tree) != 0) {
+        if (!(known = SK_GIT(h, "rev-parse", SK_KNOWN_GOOD_REF "^{commit}")) && !on_linux) goto out;
+        if ((a = known ? sk_is_ancestor(h, known, head) : 0) < 0) goto out;
+        if (a) {
+            /* Back to that commit itself, not a new one with its tree: later updates then arrive as
+             * they would have, with nothing of the version that broke reverted inside them.
+             * SK_RETURNED_FROM_REF keeps what was left, so a failed start doesn't take it again. */
+            if (!(made = SK_GIT(h, "update-ref", SK_RETURNED_FROM_REF, head))) goto out;
+            free(made);
+            made = NULL;
+            h->note_returned_from(h, head);
+            if (!(made = SK_GIT(h, "reset", "--hard", "--quiet", known))) goto out;
+            free(made);
+            made = NULL;
+            sk_logf(h, "recovery: went back from %.12s to the last working version %.12s", head, known);
+            if (replayed && strcmp(replayed, known) != 0) {
+                if ((made = SK_GIT(h, "merge", "--ff-only", "--quiet", replayed)))
+                    sk_logf(h, "recovery: this install's own changes are back on top: %.12s", replayed);
+                else
+                    sk_logf(h, "recovery: putting this install's own changes back failed: %s", sk_err(h));
+                free(made);
+                made = NULL;
+            }
+        } else {
+            char *merged;
+            if (!(made = sk_git(h, SK_ARGS("commit-tree", known_tree, "-p", head, "-m", SK_RETURN_SUBJECT), SK_IDENTITY_ENV)))
+                goto out;
+            if (!(merged = SK_GIT(h, "merge", "--ff-only", made))) goto out;
+            free(merged);
+            sk_logf(h, "recovery: returned to known-good tree %.12s as %.12s", known_tree, made);
+            free(made);
+            made = NULL;
+        }
+    }
+    h->forget_deps(h);
+    if (!(made = sk_sign_head(h, NULL))) goto out;
+    rc = 0;
+out:
+    free(known);
+    free(at);
+    free(replayed);
+    free(head);
+    free(known_tree);
+    free(head_tree);
+    free(made);
+    return rc;
+}

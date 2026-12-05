@@ -101,6 +101,8 @@
       android:exported="false" />
     <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_stella" />
     <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="default" />
+    <!-- The app draws every push (StellaMessagingService), never Play services on its behalf. -->
+    <meta-data android:name="firebase_messaging_notification_delegation_enabled" android:value="false" />
     <!-- Files the share sheet hands to other apps (picks, downloads, the app's documents). -->
     <provider
       android:name="androidx.core.content.FileProvider"

@@ -194,7 +194,16 @@ object Push {
   }
 
   private fun token(ctx: Context, m: JSONObject) {
-    FirebaseMessaging.getInstance().token.addOnCompleteListener { t ->
+    val fcm = FirebaseMessaging.getInstance()
+    // Play services draws notification messages itself for a delegating app in the background,
+    // without the app's buttons or taps (StellaMessagingService). The manifest turns delegation off
+    // for a new install; one that turned it on before keeps it on (the system's) until told.
+    try {
+      if (fcm.isNotificationDelegationEnabled) fcm.setNotificationDelegationEnabled(false)
+    } catch (t: Throwable) {
+      AppLog.write("warn", "push: notification delegation: ${t.message}")
+    }
+    fcm.token.addOnCompleteListener { t ->
       val token = if (t.isSuccessful) t.result else null
       if (token.isNullOrEmpty()) {
         AppLog.write("warn", "push: no FCM token: ${t.exception?.message}")

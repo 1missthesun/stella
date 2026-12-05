@@ -48,7 +48,7 @@ export const WORLD_CORE_DIRS: ReadonlySet<string> = new Set([".stella", ".stella
 
 const CORE_FILES = new Set([...WORLD_CORE_DIRS, ".stella/PERSONALITY.md", ".stella/core-memory.md"]);
 
-/** Memory and personality, and the user's hosted apps (`apps/<slug>/`), which stay published and editable from any task. */
+/** Memory and personality, and `apps/`, files left from retired cloud apps, shared by every task. */
 export const isWorldCorePath = (relative: string): boolean =>
   CORE_FILES.has(relative) || relative.startsWith(".stella/memories/") || relative.startsWith("apps/");
 

@@ -334,11 +334,11 @@ request and then daily.
 For prod, repeat 1.3–1.5 with the prod names, `--env production`, and the
 `deploy:production` scripts.
 
-Upgrading a server deployed before cloud apps were retired: its
-`<prefix>-apps-host` and `<prefix>-app-compiler` workers keep running their
-last build. Turn off their routes and workers.dev URL in the Cloudflare
-dashboard; leave their Durable Object storage in place. `destroy` still
-removes them.
+Upgrading a server deployed before cloud apps were retired: once
+cloud-builder runs this version (it no longer binds `<prefix>-app-compiler`),
+delete the `<prefix>-apps-host` and `<prefix>-app-compiler` workers
+(`bunx wrangler delete <name>`); nothing uses them. `destroy` also removes
+them.
 
 ### 1.6 Owner mode, devices and sharing
 

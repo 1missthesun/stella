@@ -49,7 +49,7 @@ const QUESTIONS = [
   },
   {
     q: "What does the budget cover?",
-    a: "Everything Stella runs on its servers: its AI, tasks, image, video, music and 3D, live voice, web search, the cloud and hosted apps. One pool for all of it. Spent only on live voice, it lasts about 400 minutes a month on Plus, 1,000 on Pro and 2,000 on Max.",
+    a: "Everything Stella runs on its servers: its AI, tasks, image, video, music and 3D, live voice, web search, the cloud and hosted sites and previews. One pool for all of it. Spent only on live voice, it lasts about 400 minutes a month on Plus, 1,000 on Pro and 2,000 on Max.",
   },
   {
     q: "What happens near a limit?",

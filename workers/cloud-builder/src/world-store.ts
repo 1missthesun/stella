@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { log } from "./build-session/shared/keys.js";
 import { WorldSqlStore } from "./world/store.js";
 import { dependencyBackupPrefix, type StoredDependencyBackup } from "./sandbox-dependencies.js";
 import type { DiskClass } from "./instance-size.js";
@@ -24,6 +25,13 @@ const slotKey = (key: string, slot: DiskClass): string =>
 
 const sandboxKey = (key: string, slot: DiskClass, sandbox: string): string => `${slotKey(key, slot)}@${sandbox}`;
 
+/** Cloud apps are retired: drop the releases, source copies, build attempts and previews they kept in this world. */
+const dropRetiredAppReleases = (storage: DurableObjectStorage): void => {
+  const keys = [...storage.kv.list({ prefix: "workspace-app" })].map(([key]) => key);
+  for (const key of keys) storage.kv.delete(key);
+  if (keys.length > 0) log("info", "world_retired_app_releases_dropped", { keys: keys.length });
+};
+
 export class WorldStore extends DurableObject<Env> {
   private readonly world: WorldSqlStore;
 
@@ -37,6 +45,7 @@ export class WorldStore extends DurableObject<Env> {
     );
     void ctx.blockConcurrencyWhile(() => {
       this.world.initialize();
+      dropRetiredAppReleases(ctx.storage);
       return Promise.resolve();
     });
   }

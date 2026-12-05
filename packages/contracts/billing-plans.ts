@@ -320,7 +320,7 @@ export const BUDGET_COVERS = [
   "Image, video, music and 3D",
   "Voice, read-aloud and dictation",
   "Web search, maps and the cloud browser",
-  "Hosted apps and previews",
+  "Hosted sites and previews",
 ] as const;
 
 export const INCLUDED_IN_EVERY_PLAN = [

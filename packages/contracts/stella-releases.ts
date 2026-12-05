@@ -929,7 +929,7 @@ export const stellaReleases: readonly StellaRelease[] = [
       "Stopping a task always sticks now, even when a message or a move to another computer is on its way at the same moment.",
     ],
     more: [
-      "Stella no longer makes new cloud apps; the apps you already have keep working.",
+      "Cloud apps are retired: Stella no longer makes them, and ones made before no longer open. Ask for an app and Stella builds it as a view.",
       "If an update leaves Stella broken, Undo now also puts back the packages the older version needs.",
       { text: "The launcher checks for a newer version of itself every few hours and moves onto it the next time Stella starts.", product: "Launcher" },
       "On Windows, websites inside Stella keep you signed in after Stella's engine updates.",

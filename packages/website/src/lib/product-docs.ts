@@ -168,7 +168,6 @@ const APPS_FILES_MEDIA = (): string => `## Documents
 ## Apps
 - Ask Stella for an app and she builds it as a view, so it opens in Apps on your computer, the web and your phone.
 - For sites and apps with their own server, Stella builds real projects on your computer that stay running while you use them, under Apps.
-- Cloud apps made before views still open in Apps.
 
 ## Research and maps
 Stella searches and reads the web and answers with sources, and shows places, routes and maps in the chat.
